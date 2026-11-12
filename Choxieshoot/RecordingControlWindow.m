@@ -74,7 +74,7 @@
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSInteger fps = [defaults integerForKey:CSVideoFPSKey];
     if (fps <= 0) fps = 60;
-    NSInteger blur = [defaults objectForKey:CSVideoMotionBlurKey] ? [defaults integerForKey:CSVideoMotionBlurKey] : 1;
+    NSInteger blur = [defaults objectForKey:CSVideoMotionBlurKey] ? [defaults integerForKey:CSVideoMotionBlurKey] : 0;
     BOOL hasBlur = (blur != 0);
 
     CGFloat hudWidth = 448.0;
@@ -174,7 +174,7 @@
     NSString *smoothText = [NSString stringWithFormat:@"%@ %ldfps", hasBlur ? @"✨" : @"⚡", (long)fps];
     self.smoothBadgeLabel = [NSTextField labelWithString:smoothText];
     self.smoothBadgeLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
-    self.smoothBadgeLabel.textColor = [CSTheme accent];
+    self.smoothBadgeLabel.textColor = hasBlur ? [CSTheme accent] : [CSTheme text];
     self.smoothBadgeLabel.alignment = NSTextAlignmentCenter;
     self.smoothBadgeLabel.frame = NSMakeRect(4, 4, 66, 15);
     [smoothPill addSubview:self.smoothBadgeLabel];

@@ -579,7 +579,7 @@
 
     NSInteger blur = [[NSUserDefaults standardUserDefaults] objectForKey:@"CSVideoMotionBlur"]
         ? [[NSUserDefaults standardUserDefaults] integerForKey:@"CSVideoMotionBlur"]
-        : 1;
+        : 0;
     _motionBlurEnabled = (blur != 0);
 
     self.floatingPanel = YES;

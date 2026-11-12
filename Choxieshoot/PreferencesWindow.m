@@ -196,8 +196,8 @@ NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
 
     self.videoMotionBlurPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(160, 206, 230, 28) pullsDown:NO];
     [self.videoMotionBlurPopup addItemsWithTitles:@[
-        @"Off (Raw sharp snapshots)",
-        @"Subtle (180° Shutter - Smooth)",
+        @"Off (Crisp 60 FPS — Default)",
+        @"Subtle (Smooth Mouse + Anti-Ghosting)",
         @"Cinematic (270° Shutter)",
         @"Heavy (360° Shutter)"
     ]];
@@ -220,7 +220,7 @@ NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
                                                     action:@selector(videoSettingsChanged:)];
     [view addSubview:self.videoMicDefaultCheckbox];
 
-    NSTextField *hint = [self labelWithString:@"Motion blur simulates physical camera exposure during movement (window dragging, web scrolling, cursor motion) while preserving 100% razor-sharp clarity for static text."
+    NSTextField *hint = [self labelWithString:@"Motion blur is opt-in for showcase videos: provides smooth mouse motion trails with intelligent scroll anti-ghosting so web pages remain crisp, sharp, and lag-free."
                                          font:[NSFont systemFontOfSize:10 weight:NSFontWeightRegular]
                                         color:[CSTheme mutedText]
                                         frame:NSMakeRect(20, 36, 416, 52)];
@@ -357,9 +357,9 @@ NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
 
     NSInteger blur = [[NSUserDefaults standardUserDefaults] objectForKey:CSVideoMotionBlurKey]
         ? [[NSUserDefaults standardUserDefaults] integerForKey:CSVideoMotionBlurKey]
-        : 1; // Default to Subtle (1)
+        : 0; // Default to Off (0)
     if (blur < 0 || blur > 3) {
-        blur = 1;
+        blur = 0;
     }
     [self.videoMotionBlurPopup selectItemAtIndex:blur];
 

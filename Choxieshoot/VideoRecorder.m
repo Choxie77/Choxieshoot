@@ -66,33 +66,73 @@ static void ApplyMotionBlurToPixelBuffer(
     BOOL *hasHistory,
     CSVideoMotionBlurMode mode
 ) {
-    if (mode == CSVideoMotionBlurModeOff || baseAddress == NULL || prevRaw == NULL || history == NULL) {
+    if (mode == CSVideoMotionBlurModeOff || baseAddress == NULL || prevRaw == NULL) {
         return;
     }
-
-    float blendFactor = 0.32f;
-    if (mode == CSVideoMotionBlurModeCinematic) {
-        blendFactor = 0.45f;
-    } else if (mode == CSVideoMotionBlurModeHeavy) {
-        blendFactor = 0.58f;
-    }
-
-    uint32_t wHist = (uint32_t)(blendFactor * 256.0f + 0.5f);
-    uint32_t wCurr = 256 - wHist;
 
     if (!(*hasHistory)) {
         for (size_t y = 0; y < height; y++) {
             uint8_t *rowSrc = baseAddress + y * bytesPerRow;
-            uint8_t *rowHist = history + y * width * 4;
             uint8_t *rowRaw = prevRaw + y * width * 4;
-            memcpy(rowHist, rowSrc, width * 4);
             memcpy(rowRaw, rowSrc, width * 4);
         }
         *hasHistory = YES;
         return;
     }
 
-    const int threshold = 12;
+    // 1. Fast scroll / scene motion detection across an 80x50 sample grid (4,000 sample points)
+    // When scrolling down a webpage, thousands of pixels shift position simultaneously.
+    // Blending stationary coordinates (x,y) during scrolling creates ugly ghosting and perceived lag.
+    // By detecting scroll motion (> 5% of screen changing), we preserve 100% razor-sharp,
+    // instantaneous clarity with zero ghosting and zero lag!
+    const size_t sampleCols = 80;
+    const size_t sampleRows = 50;
+    const size_t totalSamples = sampleCols * sampleRows;
+    const size_t stepX = width / sampleCols;
+    const size_t stepY = height / sampleRows;
+    size_t changedSamples = 0;
+
+    for (size_t sy = 0; sy < sampleRows; sy++) {
+        size_t y = sy * stepY;
+        const uint8_t *rowSrc = baseAddress + y * bytesPerRow;
+        const uint8_t *rowRaw = prevRaw + y * width * 4;
+        for (size_t sx = 0; sx < sampleCols; sx++) {
+            size_t x = sx * stepX;
+            size_t i = x * 4;
+            int d = abs((int)rowSrc[i]   - (int)rowRaw[i]) +
+                    abs((int)rowSrc[i+1] - (int)rowRaw[i+1]) +
+                    abs((int)rowSrc[i+2] - (int)rowRaw[i+2]);
+            if (d > 22) {
+                changedSamples++;
+            }
+        }
+    }
+
+    BOOL isScrolling = (changedSamples > (totalSamples * 5 / 100)); // > 5% changed
+
+    if (isScrolling) {
+        // Fast scroll active: update prevRaw for baseline continuity, but DO NOT blend baseAddress!
+        // This guarantees ZERO ghosting and ZERO lag when scrolling down webpages!
+        for (size_t y = 0; y < height; y++) {
+            uint8_t *rowSrc = baseAddress + y * bytesPerRow;
+            uint8_t *rowRaw = prevRaw + y * width * 4;
+            memcpy(rowRaw, rowSrc, width * 4);
+        }
+        return;
+    }
+
+    // 2. Subtle local shutter blur (non-scrolling, local movements only)
+    float blendFactor = 0.28f;
+    if (mode == CSVideoMotionBlurModeCinematic) {
+        blendFactor = 0.40f;
+    } else if (mode == CSVideoMotionBlurModeHeavy) {
+        blendFactor = 0.50f;
+    }
+
+    uint32_t wHist = (uint32_t)(blendFactor * 256.0f + 0.5f);
+    uint32_t wCurr = 256 - wHist;
+    const int threshold = 14;
+
     size_t chunks = 4;
     size_t rowsPerChunk = (height + chunks - 1) / chunks;
 
@@ -101,7 +141,6 @@ static void ApplyMotionBlurToPixelBuffer(
         size_t yEnd = MIN(height, yStart + rowsPerChunk);
         for (size_t y = yStart; y < yEnd; y++) {
             uint8_t *rowSrc = baseAddress + y * bytesPerRow;
-            uint8_t *rowHist = history + y * width * 4;
             uint8_t *rowRaw = prevRaw + y * width * 4;
 
             for (size_t x = 0; x < width; x++) {
@@ -116,30 +155,20 @@ static void ApplyMotionBlurToPixelBuffer(
 
                 int d = abs((int)cb - (int)rb) + abs((int)cg - (int)rg) + abs((int)cr - (int)rr);
 
+                // Update raw baseline with current pristine pixel (NO IIR feedback to prevent lingering ghosts!)
                 rowRaw[i]   = cb;
                 rowRaw[i+1] = cg;
                 rowRaw[i+2] = cr;
 
-                if (d <= threshold) {
-                    rowHist[i]   = cb;
-                    rowHist[i+1] = cg;
-                    rowHist[i+2] = cr;
-                } else {
-                    uint8_t hb = rowHist[i];
-                    uint8_t hg = rowHist[i+1];
-                    uint8_t hr = rowHist[i+2];
-
-                    uint8_t nb = (uint8_t)(((uint32_t)cb * wCurr + (uint32_t)hb * wHist + 128) >> 8);
-                    uint8_t ng = (uint8_t)(((uint32_t)cg * wCurr + (uint32_t)hg * wHist + 128) >> 8);
-                    uint8_t nr = (uint8_t)(((uint32_t)cr * wCurr + (uint32_t)hr * wHist + 128) >> 8);
+                if (d > threshold) {
+                    // Blend current pixel with immediate previous raw pixel (FIR 1-frame shutter exposure)
+                    uint8_t nb = (uint8_t)(((uint32_t)cb * wCurr + (uint32_t)rb * wHist + 128) >> 8);
+                    uint8_t ng = (uint8_t)(((uint32_t)cg * wCurr + (uint32_t)rg * wHist + 128) >> 8);
+                    uint8_t nr = (uint8_t)(((uint32_t)cr * wCurr + (uint32_t)rr * wHist + 128) >> 8);
 
                     rowSrc[i]   = nb;
                     rowSrc[i+1] = ng;
                     rowSrc[i+2] = nr;
-
-                    rowHist[i]   = nb;
-                    rowHist[i+1] = ng;
-                    rowHist[i+2] = nr;
                 }
             }
         }
@@ -234,9 +263,9 @@ static void ApplyMotionBlurToPixelBuffer(
     }
     NSInteger blurMode = [defaults objectForKey:CSVideoMotionBlurKey]
         ? [defaults integerForKey:CSVideoMotionBlurKey]
-        : CSVideoMotionBlurModeSubtle;
+        : CSVideoMotionBlurModeOff;
     if (blurMode < 0 || blurMode > 3) {
-        blurMode = CSVideoMotionBlurModeSubtle;
+        blurMode = CSVideoMotionBlurModeOff;
     }
     BOOL recordCursor = [defaults objectForKey:CSVideoRecordCursorKey]
         ? [defaults boolForKey:CSVideoRecordCursorKey]
@@ -244,6 +273,9 @@ static void ApplyMotionBlurToPixelBuffer(
     BOOL cursorBlur = [defaults objectForKey:CSVideoCursorMotionBlurKey]
         ? [defaults boolForKey:CSVideoCursorMotionBlurKey]
         : YES;
+    if (blurMode == CSVideoMotionBlurModeOff) {
+        cursorBlur = NO;
+    }
 
     return [self initWithScreenRect:screenRect
                    recordMicrophone:recordMicrophone
@@ -269,7 +301,7 @@ static void ApplyMotionBlurToPixelBuffer(
         _fps = (fps >= 60) ? 60 : 30;
         _motionBlurMode = motionBlurMode;
         _recordCursor = recordCursor;
-        _cursorMotionBlur = cursorMotionBlur;
+        _cursorMotionBlur = (motionBlurMode != CSVideoMotionBlurModeOff) && cursorMotionBlur;
         _captureCGRect = CGRectForScreenRect(screenRect);
         _writerQueue = dispatch_queue_create("com.choxieshoot.videorecorder.queue", DISPATCH_QUEUE_SERIAL);
         _lastFrameTick = -1;
