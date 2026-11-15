@@ -8,6 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onPauseResume)(void);
 @property (nonatomic, copy, nullable) void (^onStop)(void);
 @property (nonatomic, copy, nullable) void (^onCancel)(void);
+@property (nonatomic, copy, nullable) void (^onTimerTick)(NSTimeInterval elapsed);
 
 /// Window number of the lowest recording overlay window so screen capture can exclude both overlay and HUD.
 @property (nonatomic, readonly) CGWindowID lowestOverlayWindowID;

@@ -978,6 +978,11 @@ static void ResetTCCScreenCaptureForApp(void) {
             self.statusItem.button.image = icon;
             self.statusItem.button.contentTintColor = recording ? [NSColor systemRedColor] : nil;
         }
+        if (!recording) {
+            self.statusItem.button.title = @"";
+        } else if (self.statusItem.button.title.length == 0) {
+            self.statusItem.button.title = @" 00:00";
+        }
     }
 }
 
@@ -1010,6 +1015,15 @@ static void ResetTCCScreenCaptureForApp(void) {
         recorder.onDurationUpdate = ^(NSTimeInterval elapsed) {
             __strong typeof(weakSelf) innerSelf = weakSelf;
             [innerSelf.recordingControlWindow updateElapsedSeconds:elapsed];
+        };
+        hud.onTimerTick = ^(NSTimeInterval elapsed) {
+            __strong typeof(weakSelf) innerSelf = weakSelf;
+            if (innerSelf.statusItem != nil && innerSelf.statusItem.button != nil) {
+                NSInteger totalSeconds = (NSInteger)floor(MAX(0.0, elapsed));
+                NSInteger mins = totalSeconds / 60;
+                NSInteger secs = totalSeconds % 60;
+                innerSelf.statusItem.button.title = [NSString stringWithFormat:@" %02ld:%02ld", (long)mins, (long)secs];
+            }
         };
         hud.onPauseResume = ^{
             __strong typeof(weakSelf) innerSelf = weakSelf;

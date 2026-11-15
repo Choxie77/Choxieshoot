@@ -35,6 +35,7 @@ clang \
   -framework CoreMedia \
   -framework CoreVideo \
   -framework UniformTypeIdentifiers \
+  -weak_framework ScreenCaptureKit \
   -o "${MACOS_DIR}/${APP_NAME}" \
   Choxieshoot/*.m \
   -I Choxieshoot

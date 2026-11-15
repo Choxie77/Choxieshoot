@@ -64,6 +64,10 @@
 @property (nonatomic) BOOL isMinimizedHUD;
 @property (nonatomic) NSRect expandedHUDFrame;
 @property (nonatomic) NSRect targetVisibleFrame;
+@property (nonatomic, strong, nullable) NSTimer *liveTimer;
+@property (nonatomic) CFTimeInterval recordingStartTime;
+@property (nonatomic) CFTimeInterval pauseStartTime;
+@property (nonatomic) CFTimeInterval totalPausedDuration;
 
 @end
 
@@ -258,6 +262,21 @@
     self.regionFrameWindow = regionWin;
     self.regionBorderView = borderView;
 
+    _recordingStartTime = CACurrentMediaTime();
+    _pauseStartTime = 0.0;
+    _totalPausedDuration = 0.0;
+
+    __weak typeof(self) weakSelf = self;
+    self.liveTimer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer * _Nonnull t) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil) {
+            [t invalidate];
+            return;
+        }
+        [strongSelf tickLiveTimer];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.liveTimer forMode:NSRunLoopCommonModes];
+
     [self.regionFrameWindow orderFrontRegardless];
     [self orderFrontRegardless];
 
@@ -274,15 +293,48 @@
     return kCGNullWindowID;
 }
 
-- (void)updateElapsedSeconds:(NSTimeInterval)elapsed {
+- (void)tickLiveTimer {
+    if (self.isPausedState) {
+        return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    NSTimeInterval elapsed = MAX(0.0, (now - self.recordingStartTime) - self.totalPausedDuration);
+    [self updateDisplayWithElapsed:elapsed];
+}
+
+- (void)updateDisplayWithElapsed:(NSTimeInterval)elapsed {
     NSInteger totalSeconds = (NSInteger)floor(MAX(0.0, elapsed));
     NSInteger mins = totalSeconds / 60;
     NSInteger secs = totalSeconds % 60;
     self.timerLabel.stringValue = [NSString stringWithFormat:@"%02ld:%02ld", (long)mins, (long)secs];
+    if (self.onTimerTick != nil) {
+        self.onTimerTick(elapsed);
+    }
+}
+
+- (void)updateElapsedSeconds:(NSTimeInterval)elapsed {
+    if (elapsed > 0.0) {
+        CFTimeInterval expectedStart = CACurrentMediaTime() - elapsed - self.totalPausedDuration;
+        if (fabs(expectedStart - self.recordingStartTime) > 0.25) {
+            self.recordingStartTime = expectedStart;
+        }
+    }
+    [self updateDisplayWithElapsed:elapsed];
 }
 
 - (void)setPaused:(BOOL)paused {
+    if (self.isPausedState == paused) {
+        return;
+    }
     self.isPausedState = paused;
+    if (paused) {
+        self.pauseStartTime = CACurrentMediaTime();
+    } else {
+        if (self.pauseStartTime > 0.0) {
+            self.totalPausedDuration += MAX(0.0, CACurrentMediaTime() - self.pauseStartTime);
+            self.pauseStartTime = 0.0;
+        }
+    }
     self.recordingDot.layer.backgroundColor = (paused
         ? [NSColor colorWithSRGBRed:0.96 green:0.68 blue:0.18 alpha:1.0]
         : [CSTheme danger]).CGColor;
@@ -361,6 +413,11 @@
 }
 
 - (void)dismissAllOverlays {
+    if (self.liveTimer != nil) {
+        [self.liveTimer invalidate];
+        self.liveTimer = nil;
+    }
+    self.onTimerTick = nil;
     self.onPauseResume = nil;
     self.onStop = nil;
     self.onCancel = nil;
