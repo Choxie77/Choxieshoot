@@ -14,6 +14,20 @@ static const CGFloat kCanvasGap = 8.0;
 static const CGFloat kHeaderHeight = 36.0;
 static const CGFloat kMinContentWidth = 640.0;
 
+@interface CSPopupPanel : NSPanel
+@property (nonatomic, copy, nullable) void (^onEscape)(void);
+@end
+
+@implementation CSPopupPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (void)cancelOperation:(id)sender {
+    if (self.onEscape) {
+        self.onEscape();
+    }
+}
+@end
+
 @interface EditorWindow () <CanvasViewDelegate, ToolbarViewDelegate, TextRecognizerViewDelegate, NSWindowDelegate>
 
 @property (nonatomic, strong) NSView *headerBar;
@@ -23,6 +37,9 @@ static const CGFloat kMinContentWidth = 640.0;
 @property (nonatomic, strong) NSButton *headerCancelButton;
 @property (nonatomic, strong) CanvasView *canvasView;
 @property (nonatomic, strong) ToolbarView *toolbarView;
+@property (nonatomic, strong, nullable) CSPopupPanel *popupPanel;
+@property (nonatomic, weak, nullable) NSView *activePopupView;
+@property (nonatomic) NSSize activePopupSize;
 @property (nonatomic, strong, nullable) ColorInspectorView *colorInspector;
 @property (nonatomic, strong, nullable) TextOptionsView *textOptions;
 @property (nonatomic, strong, nullable) TextRecognizerView *textRecognizerView;
@@ -159,17 +176,120 @@ static const CGFloat kMinContentWidth = 640.0;
     return self;
 }
 
+- (CSPopupPanel *)ensurePopupPanel {
+    if (_popupPanel == nil) {
+        _popupPanel = [[CSPopupPanel alloc] initWithContentRect:NSMakeRect(0, 0, 240, 150)
+                                                      styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+        _popupPanel.floatingPanel = NO;
+        _popupPanel.becomesKeyOnlyIfNeeded = YES;
+        _popupPanel.worksWhenModal = YES;
+        _popupPanel.hidesOnDeactivate = NO;
+        _popupPanel.releasedWhenClosed = NO;
+        _popupPanel.opaque = NO;
+        _popupPanel.backgroundColor = [NSColor clearColor];
+        _popupPanel.hasShadow = YES;
+        _popupPanel.level = self.level;
+        NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 150)];
+        holder.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        _popupPanel.contentView = holder;
+        __weak typeof(self) weakSelf = self;
+        _popupPanel.onEscape = ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            if (strongSelf.canvasView.ocrMode) {
+                [strongSelf closeTextRecognizer];
+            } else {
+                [strongSelf hidePopupPanel];
+            }
+        };
+    }
+    return _popupPanel;
+}
+
+- (void)repositionPopupPanelForSize:(NSSize)size {
+    if (_popupPanel == nil) {
+        return;
+    }
+    NSRect edFrame = self.frame;
+    NSScreen *scr = [self screenContainingRect:edFrame];
+    NSRect vis = scr != nil ? scr.visibleFrame : [NSScreen mainScreen].visibleFrame;
+    CGFloat gap = 10.0;
+    CGFloat x = 0.0;
+    CGFloat y = 0.0;
+
+    CGFloat topAlignedY = MIN(MAX(NSMaxY(edFrame) - size.height, NSMinY(vis) + 6.0),
+                              NSMaxY(vis) - size.height - 6.0);
+    CGFloat centerAlignedX = MIN(MAX(floor(NSMidX(edFrame) - size.width * 0.5), NSMinX(vis) + 6.0),
+                                 NSMaxX(vis) - size.width - 6.0);
+
+    if (NSMaxX(edFrame) + gap + size.width <= NSMaxX(vis) - 4.0) {
+        // Preferred: Dock outside right edge of editor
+        x = NSMaxX(edFrame) + gap;
+        y = topAlignedY;
+    } else if (NSMinX(edFrame) - gap - size.width >= NSMinX(vis) + 4.0) {
+        // Second choice: Dock outside left edge of editor
+        x = NSMinX(edFrame) - gap - size.width;
+        y = topAlignedY;
+    } else if (NSMinY(edFrame) - gap - size.height >= NSMinY(vis) + 4.0) {
+        // Third choice: Dock below editor
+        x = centerAlignedX;
+        y = NSMinY(edFrame) - gap - size.height;
+    } else if (NSMaxY(edFrame) + gap + size.height <= NSMaxY(vis) - 4.0) {
+        // Fourth choice: Dock above editor
+        x = centerAlignedX;
+        y = NSMaxY(edFrame) + gap;
+    } else {
+        // Full-screen editor fallback: inside top-right corner below header
+        x = MAX(NSMinX(vis) + 8.0, NSMaxX(edFrame) - size.width - 12.0);
+        y = MAX(NSMinY(vis) + 8.0, NSMaxY(edFrame) - kHeaderHeight - size.height - 12.0);
+    }
+
+    [_popupPanel setFrame:NSMakeRect(round(x), round(y), size.width, size.height) display:YES];
+}
+
+- (void)showPopupView:(NSView *)popupView preferredSize:(NSSize)size {
+    CSPopupPanel *panel = [self ensurePopupPanel];
+    if (self.activePopupView != nil && self.activePopupView != popupView) {
+        self.activePopupView.hidden = YES;
+        [self.activePopupView removeFromSuperview];
+    }
+    popupView.hidden = NO;
+    popupView.frame = NSMakeRect(0, 0, size.width, size.height);
+    if (popupView.superview != panel.contentView) {
+        [panel.contentView addSubview:popupView];
+    }
+    self.activePopupView = popupView;
+    self.activePopupSize = size;
+    panel.level = self.level;
+    [self repositionPopupPanelForSize:size];
+    if (panel.parentWindow != self) {
+        [self addChildWindow:panel ordered:NSWindowAbove];
+    }
+    [panel orderFront:nil];
+}
+
+- (void)hidePopupPanel {
+    _colorInspector.hidden = YES;
+    _textOptions.hidden = YES;
+    _textRecognizerView.hidden = YES;
+    if (self.activePopupView != nil) {
+        [self.activePopupView removeFromSuperview];
+        self.activePopupView = nil;
+    }
+    self.activePopupSize = NSZeroSize;
+    if (_popupPanel != nil) {
+        if (_popupPanel.parentWindow == self) {
+            [self removeChildWindow:_popupPanel];
+        }
+        [_popupPanel orderOut:nil];
+    }
+}
+
 - (ColorInspectorView *)ensureColorInspector {
-    if (_colorInspector == nil && self.contentView != nil) {
-        CGFloat contentWidth = NSWidth(self.contentView.bounds);
-        CGFloat contentHeight = NSHeight(self.contentView.bounds);
-        NSSize displaySize = self.canvasView.frame.size;
-        CGFloat imageInset = self.canvasView.frame.origin.x;
-        CGFloat inspectorX = imageInset + displaySize.width - 240.0 - 10.0;
-        inspectorX = MIN(MAX(inspectorX, 8.0), contentWidth - 248.0);
-        CGFloat inspectorY = self.toolbarHeight + kCanvasGap + displaySize.height - 150.0 - 10.0;
-        inspectorY = MIN(MAX(inspectorY, self.toolbarHeight + kCanvasGap + 8.0), contentHeight - kHeaderHeight - 158.0);
-        _colorInspector = [[ColorInspectorView alloc] initWithFrame:NSMakeRect(inspectorX, inspectorY, 240.0, 150.0)];
+    if (_colorInspector == nil) {
+        _colorInspector = [[ColorInspectorView alloc] initWithFrame:NSMakeRect(0, 0, 240.0, 150.0)];
         _colorInspector.hidden = YES;
         __weak typeof(self) weakSelf = self;
         _colorInspector.onToggleLock = ^{
@@ -184,22 +304,13 @@ static const CGFloat kMinContentWidth = 640.0;
             strongSelf.canvasView.colorPickerLocked = nextLocked;
             [strongSelf->_colorInspector setLocked:nextLocked animated:YES];
         };
-        [self.contentView addSubview:_colorInspector];
     }
     return _colorInspector;
 }
 
 - (TextOptionsView *)ensureTextOptions {
-    if (_textOptions == nil && self.contentView != nil) {
-        CGFloat contentWidth = NSWidth(self.contentView.bounds);
-        CGFloat contentHeight = NSHeight(self.contentView.bounds);
-        NSSize displaySize = self.canvasView.frame.size;
-        CGFloat imageInset = self.canvasView.frame.origin.x;
-        CGFloat textX = imageInset + 10.0;
-        textX = MIN(MAX(textX, 8.0), contentWidth - 238.0);
-        CGFloat textY = self.toolbarHeight + kCanvasGap + displaySize.height - 160.0 - 10.0;
-        textY = MIN(MAX(textY, self.toolbarHeight + kCanvasGap + 8.0), contentHeight - kHeaderHeight - 168.0);
-        _textOptions = [[TextOptionsView alloc] initWithFrame:NSMakeRect(textX, textY, 230.0, 160.0)];
+    if (_textOptions == nil) {
+        _textOptions = [[TextOptionsView alloc] initWithFrame:NSMakeRect(0, 0, 232.0, 138.0)];
         _textOptions.hidden = YES;
         __weak typeof(self) weakSelf = self;
         _textOptions.onChange = ^(CGFloat fontSize, BOOL bold, BOOL background) {
@@ -235,27 +346,18 @@ static const CGFloat kMinContentWidth = 640.0;
             __strong typeof(weakSelf) strongSelf = weakSelf;
             strongSelf.canvasView.loupeMagnification = magnification;
         };
-        [self.contentView addSubview:_textOptions];
+        _textOptions.onRequestClose = ^{
+            [weakSelf hidePopupPanel];
+        };
     }
     return _textOptions;
 }
 
 - (TextRecognizerView *)ensureTextRecognizerView {
-    if (_textRecognizerView == nil && self.contentView != nil) {
-        CGFloat contentWidth = NSWidth(self.contentView.bounds);
-        CGFloat contentHeight = NSHeight(self.contentView.bounds);
-        NSSize displaySize = self.canvasView.frame.size;
-        CGFloat imageInset = self.canvasView.frame.origin.x;
-        CGFloat ocrWidth = MIN(310.0, MAX(240.0, contentWidth - 16.0));
-        CGFloat ocrHeight = MIN(220.0, MAX(150.0, displaySize.height - 16.0));
-        CGFloat ocrX = imageInset + displaySize.width - ocrWidth - 10.0;
-        ocrX = MIN(MAX(ocrX, 8.0), contentWidth - ocrWidth - 8.0);
-        CGFloat ocrY = self.toolbarHeight + kCanvasGap + displaySize.height - ocrHeight - 10.0;
-        ocrY = MIN(MAX(ocrY, self.toolbarHeight + kCanvasGap + 8.0), contentHeight - kHeaderHeight - ocrHeight - 8.0);
-        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(ocrX, ocrY, ocrWidth, ocrHeight)];
+    if (_textRecognizerView == nil) {
+        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 310.0, 220.0)];
         _textRecognizerView.delegate = self;
         _textRecognizerView.hidden = YES;
-        [self.contentView addSubview:_textRecognizerView];
     }
     return _textRecognizerView;
 }
@@ -318,6 +420,9 @@ static const CGFloat kMinContentWidth = 640.0;
     _pinnedOnTop = pinnedOnTop;
     self.floatingPanel = pinnedOnTop;
     self.level = pinnedOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    if (_popupPanel != nil) {
+        _popupPanel.level = self.level;
+    }
     [self enableTrafficLightMinimizeButton];
     self.toolbarView.pinnedOnTop = pinnedOnTop;
     self.headerPinButton.title = pinnedOnTop ? @"Pinned" : @"Pin";
@@ -346,6 +451,12 @@ static const CGFloat kMinContentWidth = 640.0;
         [thumb unlockFocus];
         self.miniwindowImage = thumb;
     }
+    if (_popupPanel != nil && _popupPanel.isVisible) {
+        if (_popupPanel.parentWindow == self) {
+            [self removeChildWindow:_popupPanel];
+        }
+        [_popupPanel orderOut:nil];
+    }
     self.floatingPanel = NO;
     self.level = NSNormalWindowLevel;
     self.collectionBehavior = NSWindowCollectionBehaviorDefault;
@@ -354,6 +465,9 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
     self.miniwindowImage = nil;
+    if (self.activePopupView != nil && !NSEqualSizes(self.activePopupSize, NSZeroSize)) {
+        [self showPopupView:self.activePopupView preferredSize:self.activePopupSize];
+    }
 }
 
 - (void)performMiniaturize:(nullable id)sender {
@@ -638,24 +752,34 @@ static const CGFloat kMinContentWidth = 640.0;
 }
 
 - (BOOL)saveCompositeToURL:(NSURL *)url error:(NSError **)error {
-    NSImage *image = [self.canvasView renderCompositeImage];
-    NSData *pngData = [self pngDataFromImage:image];
-    if (pngData == nil) {
-        if (error != NULL) {
-            *error = [NSError errorWithDomain:@"Choxieshoot"
-                                         code:1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"The image could not be encoded as PNG."}];
+    __block BOOL ok = NO;
+    @autoreleasepool {
+        NSImage *image = [self.canvasView renderCompositeImage];
+        NSData *pngData = [self pngDataFromImage:image];
+        if (pngData == nil) {
+            if (error != NULL) {
+                *error = [NSError errorWithDomain:@"Choxieshoot"
+                                             code:1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"The image could not be encoded as PNG."}];
+            }
+            return NO;
         }
-        return NO;
+        ok = [pngData writeToURL:url options:NSDataWritingAtomic error:error];
     }
-    return [pngData writeToURL:url options:NSDataWritingAtomic error:error];
+    malloc_zone_pressure_relief(NULL, 0);
+    return ok;
 }
 
 - (BOOL)copyImageToPasteboard {
-    NSImage *image = [self.canvasView renderCompositeImage];
-    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-    [pasteboard clearContents];
-    return [pasteboard writeObjects:@[image]];
+    __block BOOL ok = NO;
+    @autoreleasepool {
+        NSImage *image = [self.canvasView renderCompositeImage];
+        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        [pasteboard clearContents];
+        ok = [pasteboard writeObjects:@[image]];
+    }
+    malloc_zone_pressure_relief(NULL, 0);
+    return ok;
 }
 
 - (void)copyImage {
@@ -676,6 +800,7 @@ static const CGFloat kMinContentWidth = 640.0;
         return;
     }
     self.ocrInProgress = NO;
+    [TextRecognizer cancelActiveRecognition];
     [self.toolbarView setOCRBusy:NO];
     [self showToast:@"Text recognition cancelled" duration:1.5];
 }
@@ -694,7 +819,11 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)closeTextRecognizer {
     self.canvasView.ocrMode = NO;
-    _textRecognizerView.hidden = YES;
+    if (self.activePopupView == _textRecognizerView) {
+        [self hidePopupPanel];
+    } else {
+        _textRecognizerView.hidden = YES;
+    }
     [self.toolbarView setOCRActive:NO];
     [self makeFirstResponder:self.canvasView];
 }
@@ -706,13 +835,11 @@ static const CGFloat kMinContentWidth = 640.0;
     self.canvasView.ocrBarcodes = result.barcodes;
     self.canvasView.selectedOCRIndexes = allIndexes;
     self.canvasView.ocrMode = YES;
-    _colorInspector.hidden = YES;
-    _textOptions.hidden = YES;
     [self.toolbarView setOCRActive:YES];
 
     TextRecognizerView *ocrView = [self ensureTextRecognizerView];
     [ocrView updateWithResult:result selectedIndexes:allIndexes];
-    ocrView.hidden = NO;
+    [self showPopupView:ocrView preferredSize:NSMakeSize(310.0, 220.0)];
     if (result.barcodes.count > 0 && result.observations.count > 0) {
         [self showToast:[NSString stringWithFormat:@"Found %lu text %@ & %lu QR/barcode — select and press Copy",
                          (unsigned long)result.observations.count,
@@ -902,8 +1029,11 @@ static const CGFloat kMinContentWidth = 640.0;
     if (width > maxWidth) {
         width = maxWidth;
     }
+    CGFloat toastY = (NSHeight(self.canvasView.frame) < 140.0)
+        ? floor((self.toolbarHeight - height) * 0.5)
+        : (self.toolbarHeight + kCanvasGap + 16.0);
     label.frame = NSMakeRect((NSWidth(bounds) - width) / 2.0,
-                             self.toolbarHeight + kCanvasGap + 16.0,
+                             toastY,
                              width, height);
     label.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin;
     [self.contentView addSubview:label];
@@ -944,10 +1074,9 @@ static const CGFloat kMinContentWidth = 640.0;
     self.canvasView.currentTool = ToolTypeColorPicker;
     self.canvasView.colorPickerLocked = YES;
     ColorInspectorView *inspector = [self ensureColorInspector];
-    inspector.hidden = NO;
-    _textOptions.hidden = YES;
     [inspector updateWithColor:color];
     [inspector setLocked:YES animated:YES];
+    [self showPopupView:inspector preferredSize:NSMakeSize(240.0, 150.0)];
 }
 
 - (void)showTextToolForTesting {
@@ -955,11 +1084,29 @@ static const CGFloat kMinContentWidth = 640.0;
     self.toolbarView.currentTool = ToolTypeText;
     self.canvasView.currentTool = ToolTypeText;
     TextOptionsView *opts = [self ensureTextOptions];
-    opts.hidden = NO;
-    _colorInspector.hidden = YES;
     [opts setFontSize:self.canvasView.textFontSize
                  bold:self.canvasView.textBold
            background:self.canvasView.textBackground];
+    [self showPopupView:opts preferredSize:[opts preferredSize]];
+}
+
+- (void)selectToolForTesting:(NSInteger)toolType {
+    [self selectTool:(ToolType)toolType];
+}
+
+- (NSRect)activePopupScreenFrameForTesting {
+    if (_popupPanel != nil && _popupPanel.isVisible && self.activePopupView != nil) {
+        return _popupPanel.frame;
+    }
+    return NSZeroRect;
+}
+
+- (NSRect)canvasScreenFrameForTesting {
+    if (self.canvasView == nil) {
+        return NSZeroRect;
+    }
+    NSRect winRect = [self.canvasView convertRect:self.canvasView.bounds toView:nil];
+    return [self convertRectToScreen:winRect];
 }
 
 - (void)addSampleTextForTesting {
@@ -1050,6 +1197,9 @@ static const CGFloat kMinContentWidth = 640.0;
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
     self.canvasView.frame = NSMakeRect(imageInset, toolbarHeight + kCanvasGap, displaySize.width, displaySize.height);
     self.toolbarView.frame = NSMakeRect(0, 0, contentWidth, toolbarHeight);
+    if (self.activePopupView != nil && !NSEqualSizes(self.activePopupSize, NSZeroSize)) {
+        [self repositionPopupPanelForSize:self.activePopupSize];
+    }
 
     [self showToast:[NSString stringWithFormat:@"Canvas %ld × %ld",
                      (long)lround(displaySize.width), (long)lround(displaySize.height)]
@@ -1090,63 +1240,63 @@ static const CGFloat kMinContentWidth = 640.0;
     BOOL sampling = (tool == ToolTypeColorPicker);
     if (sampling) {
         ColorInspectorView *inspector = [self ensureColorInspector];
-        inspector.hidden = NO;
         self.canvasView.colorPickerLocked = NO;
         [inspector setLocked:NO animated:NO];
         [inspector updateWithColor:nil];
-    } else {
-        _colorInspector.hidden = YES;
+        [self showPopupView:inspector preferredSize:NSMakeSize(240.0, 150.0)];
+        [self makeFirstResponder:self.canvasView];
+        return;
     }
 
     switch (tool) {
         case ToolTypeText: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts setFontSize:self.canvasView.textFontSize
                          bold:self.canvasView.textBold
                    background:self.canvasView.textBackground];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypeSpotlight: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForSpotlightShape:self.canvasView.spotlightShape
                                   dimOpacity:self.canvasView.spotlightDimOpacity
                                      feather:self.canvasView.spotlightFeather];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypePixelate: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForRedactMode:self.canvasView.redactMode];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypeArrow: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForArrowCurved:self.canvasView.arrowCurved];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypeRectangle: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForRectangleRounded:self.canvasView.shapeRounded];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypeCallout: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForCalloutSpeechBubble:self.canvasView.calloutSpeechBubble];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         case ToolTypeLoupe: {
             TextOptionsView *opts = [self ensureTextOptions];
-            opts.hidden = NO;
             [opts configureForLoupeMagnification:self.canvasView.loupeMagnification];
+            [self showPopupView:opts preferredSize:[opts preferredSize]];
             break;
         }
         default:
-            _textOptions.hidden = YES;
+            [self hidePopupPanel];
             break;
     }
     [self makeFirstResponder:self.canvasView];
@@ -1237,6 +1387,15 @@ static const CGFloat kMinContentWidth = 640.0;
     _textOptions.onRectChange = nil;
     _textOptions.onCalloutChange = nil;
     _textOptions.onLoupeChange = nil;
+    _textOptions.onRequestClose = nil;
+
+    [self hidePopupPanel];
+    if (_popupPanel != nil) {
+        _popupPanel.onEscape = nil;
+        _popupPanel.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        [_popupPanel close];
+        _popupPanel = nil;
+    }
 
     NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
     miniBtn.target = nil;

@@ -38,6 +38,9 @@ typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 - (void)showColorInspectorForTesting:(NSColor *)color;
 - (void)showTextToolForTesting;
 - (void)addSampleTextForTesting;
+- (void)selectToolForTesting:(NSInteger)toolType;
+- (NSRect)activePopupScreenFrameForTesting;
+- (NSRect)canvasScreenFrameForTesting;
 
 @end
 

@@ -20,6 +20,7 @@
 @property (nonatomic, strong) NSButton *barcodeCopyButton;
 @property (nonatomic, strong) NSButton *openBarcodeButton;
 @property (nonatomic) BOOL draggingHeader;
+@property (nonatomic) BOOL draggingChildWindow;
 @property (nonatomic) NSPoint dragStartInSuperview;
 @property (nonatomic) NSPoint initialOrigin;
 
@@ -37,19 +38,11 @@
 
 - (void)build {
     self.wantsLayer = YES;
+    self.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
     self.layer.cornerRadius = CSRadiusLarge;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = [CSTheme border].CGColor;
-    self.layer.shadowColor = [NSColor blackColor].CGColor;
-    self.layer.shadowOpacity = 0.28;
-    self.layer.shadowRadius = 12.0;
-    self.layer.shadowOffset = CGSizeMake(0, -4);
-
-    NSVisualEffectView *glassBackdrop = [CSTheme glassViewWithFrame:self.bounds
-                                                           material:NSVisualEffectMaterialHUDWindow
-                                                       cornerRadius:CSRadiusLarge];
-    glassBackdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [self addSubview:glassBackdrop];
+    self.layer.masksToBounds = YES;
 
     CGFloat width = NSWidth(self.bounds);
     CGFloat height = NSHeight(self.bounds);
@@ -206,15 +199,32 @@
     NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
     if (local.y >= NSHeight(self.bounds) - 48.0) {
         self.draggingHeader = YES;
-        self.dragStartInSuperview = [self.superview convertPoint:event.locationInWindow fromView:nil];
-        self.initialOrigin = self.frame.origin;
+        self.draggingChildWindow = (self.window.parentWindow != nil);
+        if (self.draggingChildWindow) {
+            self.dragStartInSuperview = [NSEvent mouseLocation];
+            self.initialOrigin = self.window.frame.origin;
+        } else {
+            self.dragStartInSuperview = [self.superview convertPoint:event.locationInWindow fromView:nil];
+            self.initialOrigin = self.frame.origin;
+        }
         return;
     }
     [super mouseDown:event];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (!self.draggingHeader || self.superview == nil) {
+    if (!self.draggingHeader) {
+        [super mouseDragged:event];
+        return;
+    }
+    if (self.draggingChildWindow && self.window != nil) {
+        NSPoint current = [NSEvent mouseLocation];
+        CGFloat dx = current.x - self.dragStartInSuperview.x;
+        CGFloat dy = current.y - self.dragStartInSuperview.y;
+        [self.window setFrameOrigin:NSMakePoint(self.initialOrigin.x + dx, self.initialOrigin.y + dy)];
+        return;
+    }
+    if (self.superview == nil) {
         [super mouseDragged:event];
         return;
     }
@@ -230,6 +240,7 @@
 - (void)mouseUp:(NSEvent *)event {
     if (self.draggingHeader) {
         self.draggingHeader = NO;
+        self.draggingChildWindow = NO;
         return;
     }
     [super mouseUp:event];

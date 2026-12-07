@@ -1,7 +1,12 @@
 #import "TextRecognizer.h"
 #import <Vision/Vision.h>
 #import <CoreImage/CoreImage.h>
+#import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <malloc/malloc.h>
+
+static NSTask *gActiveOCRTask = nil;
+static BOOL gOCRTaskCancelled = NO;
 
 @implementation CSTextObservation
 
@@ -115,15 +120,47 @@
 
 @implementation TextRecognizer
 
++ (void)cancelActiveRecognition {
+    @synchronized (self) {
+        gOCRTaskCancelled = YES;
+        if (gActiveOCRTask != nil) {
+            @try {
+                if (gActiveOCRTask.isRunning) {
+                    [gActiveOCRTask terminate];
+                }
+            } @catch (NSException *e) {}
+            gActiveOCRTask = nil;
+        }
+    }
+}
+
 + (void)recognizeObservationsInImage:(NSImage *)image
                           completion:(void (^)(CSTextRecognitionResult * _Nullable, NSError * _Nullable))completion {
+    @synchronized (self) {
+        gOCRTaskCancelled = NO;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         __block CSTextRecognitionResult *result = nil;
         __block NSError *error = nil;
         @autoreleasepool {
             result = [self recognizeObservationsViaWorkerWithImage:image error:&error];
-            if (result == nil && error == nil) {
+            BOOL allowInProcessFallback = (getenv("CS_TEST_MODE") != NULL);
+            if (result == nil && error == nil && allowInProcessFallback) {
                 result = [self recognizeObservationsInImageSync:image error:&error];
+            } else if (result == nil && error == nil) {
+                BOOL wasCancelled = NO;
+                @synchronized (self) {
+                    wasCancelled = gOCRTaskCancelled;
+                }
+                if (wasCancelled) {
+                    error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
+                                                code:NSUserCancelledError
+                                            userInfo:@{NSLocalizedDescriptionKey: @"Text recognition was cancelled."}];
+                } else {
+                    error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
+                                                code:10
+                                            userInfo:@{NSLocalizedDescriptionKey: @"Text recognition worker failed to complete."}];
+                }
             }
         }
         malloc_zone_pressure_relief(NULL, 0);
@@ -150,11 +187,17 @@
 
     NSString *tempName = [NSString stringWithFormat:@"choxieshoot-ocr-%@.png", [NSUUID UUID].UUIDString];
     NSString *tempPath = [NSTemporaryDirectory() stringByAppendingPathComponent:tempName];
+    NSURL *tempURL = [NSURL fileURLWithPath:tempPath];
     @autoreleasepool {
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cgImage];
-        NSData *pngData = [rep representationUsingType:NSBitmapImageFileTypePNG
-                                            properties:@{NSImageCompressionFactor: @(0.1)}];
-        if (pngData.length == 0 || ![pngData writeToFile:tempPath atomically: NO]) {
+        CFStringRef pngType = (__bridge CFStringRef)UTTypePNG.identifier;
+        CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)tempURL, pngType, 1, NULL);
+        if (dest == NULL) {
+            return nil;
+        }
+        CGImageDestinationAddImage(dest, cgImage, NULL);
+        BOOL finalized = CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+        if (!finalized) {
             [[NSFileManager defaultManager] removeItemAtPath:tempPath error:NULL];
             return nil;
         }
@@ -167,8 +210,21 @@
     task.standardOutput = outPipe;
     task.standardError = [NSFileHandle fileHandleWithNullDevice];
 
+    @synchronized (self) {
+        if (gOCRTaskCancelled) {
+            [[NSFileManager defaultManager] removeItemAtPath:tempPath error:NULL];
+            return nil;
+        }
+        gActiveOCRTask = task;
+    }
+
     NSError *launchError = nil;
     if (![task launchAndReturnError:&launchError]) {
+        @synchronized (self) {
+            if (gActiveOCRTask == task) {
+                gActiveOCRTask = nil;
+            }
+        }
         [[NSFileManager defaultManager] removeItemAtPath:tempPath error:NULL];
         return nil;
     }
@@ -182,6 +238,11 @@
     });
 
     intptr_t timedOut = dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)));
+    @synchronized (self) {
+        if (gActiveOCRTask == task) {
+            gActiveOCRTask = nil;
+        }
+    }
     [[NSFileManager defaultManager] removeItemAtPath:tempPath error:NULL];
 
     if (timedOut != 0) {

@@ -5,6 +5,7 @@
 #import "VideoEditorEngine.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <malloc/malloc.h>
 
@@ -65,6 +66,7 @@
 @property (nonatomic, readwrite) BOOL audioMuted;
 
 @property (nonatomic) BOOL isExporting;
+@property (nonatomic) BOOL didCleanUp;
 @property (nonatomic, strong, nullable) AVAssetExportSession *activeExportSession;
 @property (nonatomic, copy, nullable) void (^activeExportCancelBlock)(void);
 @property (nonatomic, strong, nullable) NSView *exportHUDView;
@@ -133,7 +135,7 @@
 
     CGFloat contentWidth = MAX(displaySize.width + 32.0, 880.0);
     CGFloat headerHeight = 36.0;
-    CGFloat timelineHeight = 56.0;
+    CGFloat timelineHeight = 64.0;
     CGFloat toolbarHeight = 50.0;
     CGFloat contentHeight = displaySize.height + headerHeight + timelineHeight + toolbarHeight + 20.0;
 
@@ -248,7 +250,9 @@
     [container addSubview:self.playerContainer];
 
     // Video player
-    self.player = [AVPlayer playerWithURL:videoURL];
+    AVPlayerItem *initialItem = [AVPlayerItem playerItemWithAsset:asset];
+    initialItem.preferredForwardBufferDuration = 1.0;
+    self.player = [AVPlayer playerWithPlayerItem:initialItem];
     self.playerView = [[AVPlayerView alloc] initWithFrame:self.playerContainer.bounds];
     self.playerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.playerView.controlsStyle = AVPlayerViewControlsStyleNone;
@@ -293,6 +297,14 @@
         }
     };
 
+    self.timelineView.onCutsChanged = ^(NSArray<CSVideoCutSegment *> *cutSegments) {
+        (void)cutSegments;
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf != nil) {
+            [strongSelf updateEditStatus];
+        }
+    };
+
     self.timelineView.onScrubbingStateChanged = ^(BOOL isScrubbing) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (strongSelf != nil && strongSelf.player != nil) {
@@ -316,8 +328,11 @@
             strongSelf.timelineView.isPlaying = NO;
         } else {
             Float64 currentSec = CMTimeGetSeconds(strongSelf.player.currentTime);
-            if (currentSec >= strongSelf.trimEndTime || currentSec < strongSelf.trimStartTime) {
-                [strongSelf.player seekToTime:CMTimeMakeWithSeconds(strongSelf.trimStartTime, 600)];
+            NSTimeInterval targetSec = [strongSelf nextKeptTimeFrom:currentSec];
+            if (fabs(targetSec - currentSec) > 0.02) {
+                [strongSelf.player seekToTime:CMTimeMakeWithSeconds(targetSec, 600)
+                              toleranceBefore:kCMTimeZero
+                               toleranceAfter:kCMTimeZero];
             }
             [strongSelf.player play];
             strongSelf.player.rate = (float)strongSelf.playbackSpeed;
@@ -336,9 +351,22 @@
         Float64 currentSec = CMTimeGetSeconds(time);
         strongSelf.timelineView.currentTime = currentSec;
 
+        if (strongSelf.player.rate > 0.0) {
+            for (CSVideoCutSegment *seg in strongSelf.timelineView.cutSegments) {
+                if (currentSec >= seg.startTime - 0.01 && currentSec < seg.endTime - 0.02) {
+                    NSTimeInterval skipTo = [strongSelf nextKeptTimeFrom:seg.endTime];
+                    [strongSelf.player seekToTime:CMTimeMakeWithSeconds(skipTo, 600)
+                                  toleranceBefore:kCMTimeZero
+                                   toleranceAfter:kCMTimeZero];
+                    return;
+                }
+            }
+        }
+
         if (strongSelf.loopPlayback) {
             if (currentSec >= strongSelf.trimEndTime) {
-                CMTime loopStart = CMTimeMakeWithSeconds(strongSelf.trimStartTime, 600);
+                NSTimeInterval loopSec = [strongSelf nextKeptTimeFrom:strongSelf.trimStartTime];
+                CMTime loopStart = CMTimeMakeWithSeconds(loopSec, 600);
                 [strongSelf.player seekToTime:loopStart toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
                 [strongSelf.player play];
                 strongSelf.player.rate = (float)strongSelf.playbackSpeed;
@@ -353,14 +381,15 @@
                 usingBlock:^(NSNotification *note) {
                     __strong typeof(weakSelf) strongSelf = weakSelf;
                     if (strongSelf != nil && strongSelf.loopPlayback && strongSelf.player != nil) {
-                        CMTime loopStart = CMTimeMakeWithSeconds(strongSelf.trimStartTime, 600);
+                        NSTimeInterval loopSec = [strongSelf nextKeptTimeFrom:strongSelf.trimStartTime];
+                        CMTime loopStart = CMTimeMakeWithSeconds(loopSec, 600);
                         [strongSelf.player seekToTime:loopStart toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
                         [strongSelf.player play];
                         strongSelf.player.rate = (float)strongSelf.playbackSpeed;
                     }
                 }];
 
-    [self updateAudioButtonAvailability];
+    [self updateAudioButtonAvailabilityWithAsset:asset];
     [self layoutToolbar];
     [self updateEditStatus];
 
@@ -372,13 +401,36 @@
     return self;
 }
 
-- (void)updateAudioButtonAvailability {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:self.videoURL options:nil];
+- (NSTimeInterval)nextKeptTimeFrom:(NSTimeInterval)time {
+    NSTimeInterval t = time;
+    if (t < self.trimStartTime || t >= self.trimEndTime - 0.02) {
+        t = self.trimStartTime;
+    }
+    for (CSVideoCutSegment *seg in self.timelineView.cutSegments) {
+        if (t >= seg.startTime - 0.01 && t < seg.endTime - 0.02) {
+            t = seg.endTime;
+        }
+    }
+    if (t >= self.trimEndTime - 0.02) {
+        t = self.trimStartTime;
+        for (CSVideoCutSegment *seg in self.timelineView.cutSegments) {
+            if (t >= seg.startTime - 0.01 && t < seg.endTime - 0.02) {
+                t = seg.endTime;
+            }
+        }
+    }
+    return t;
+}
+
+- (void)updateAudioButtonAvailabilityWithAsset:(AVURLAsset *)asset {
     BOOL hasAudio = ([asset tracksWithMediaType:AVMediaTypeAudio].count > 0);
     self.audioButton.enabled = hasAudio;
     if (!hasAudio) {
         self.audioButton.title = @"No Audio";
         self.audioButton.toolTip = @"Source video has no audio track";
+    } else {
+        self.audioButton.title = self.audioMuted ? @"Muted" : @"Audio";
+        self.audioButton.toolTip = @"Toggle audio mute for playback and export (M)";
     }
 }
 
@@ -621,8 +673,14 @@
 
     NSMutableArray<NSString *> *tags = [NSMutableArray array];
     if (isTrimmed) {
-        NSTimeInterval cut = self.duration - [self.timelineView trimmedDuration];
-        [tags addObject:[NSString stringWithFormat:@"✂ Cut %.1fs", cut]];
+        NSTimeInterval cut = self.duration - [self.timelineView keptDuration];
+        NSUInteger cutCount = self.timelineView.cutSegments.count;
+        if (cutCount > 0) {
+            [tags addObject:[NSString stringWithFormat:@"✂ %lu %@ (-%.1fs)",
+                             (unsigned long)cutCount, cutCount == 1 ? @"cut" : @"cuts", cut]];
+        } else {
+            [tags addObject:[NSString stringWithFormat:@"✂ Cut %.1fs", cut]];
+        }
     }
     if (isCropped) {
         CGRect px = [self.cropOverlay pixelCropRect];
@@ -844,6 +902,7 @@
     _cropPixelRect = CGRectMake(0, 0, videoSize.width, videoSize.height);
 
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    item.preferredForwardBufferDuration = 1.0;
     [self.player replaceCurrentItemWithPlayerItem:item];
 
     if (self.endTimeObserver != nil) {
@@ -858,7 +917,8 @@
                 usingBlock:^(NSNotification *note) {
                     __strong typeof(weakSelf) strongSelf = weakSelf;
                     if (strongSelf != nil && strongSelf.loopPlayback && strongSelf.player != nil) {
-                        CMTime loopStart = CMTimeMakeWithSeconds(strongSelf.trimStartTime, 600);
+                        NSTimeInterval loopSec = [strongSelf nextKeptTimeFrom:strongSelf.trimStartTime];
+                        CMTime loopStart = CMTimeMakeWithSeconds(loopSec, 600);
                         [strongSelf.player seekToTime:loopStart toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
                         [strongSelf.player play];
                         strongSelf.player.rate = (float)strongSelf.playbackSpeed;
@@ -874,7 +934,7 @@
     self.metaLabel.stringValue = [self metadataSummaryForAsset:asset url:newURL];
     self.title = [NSString stringWithFormat:@"Video Editor — %@", newURL.lastPathComponent];
     [self updateCropUI];
-    [self updateAudioButtonAvailability];
+    [self updateAudioButtonAvailabilityWithAsset:asset];
     [self updateEditStatus];
 
     [self.player seekToTime:kCMTimeZero];
@@ -1037,27 +1097,39 @@
 }
 
 - (void)captureFrameClicked:(nullable id)sender {
-    NSImage *img = [self currentFrameImage];
-    if (img == nil) {
-        [self showToast:@"Could not capture frame"];
-        return;
+    @autoreleasepool {
+        NSImage *img = [self currentFrameImage];
+        if (img == nil) {
+            [self showToast:@"Could not capture frame"];
+            return;
+        }
+
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        [pb writeObjects:@[img]];
+
+        CGImageRef cgImg = [img CGImageForProposedRect:NULL context:NULL hints:nil];
+        if (cgImg != NULL) {
+            NSMutableData *pngData = [NSMutableData data];
+            CFStringRef pngType = (__bridge CFStringRef)UTTypePNG.identifier;
+            CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)pngData, pngType, 1, NULL);
+            if (dest != NULL) {
+                CGImageDestinationAddImage(dest, cgImg, NULL);
+                if (CGImageDestinationFinalize(dest) && pngData.length > 0) {
+                    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+                    df.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss";
+                    NSString *filename = [NSString stringWithFormat:@"Video Frame %@.png", [df stringFromDate:[NSDate date]]];
+                    NSURL *destURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:filename];
+                    [pngData writeToURL:destURL atomically:YES];
+                    [pb setPropertyList:@[destURL.path] forType:NSFilenamesPboardType];
+                }
+                CFRelease(dest);
+            }
+        }
+
+        [self showToast:[NSString stringWithFormat:@"Captured frame %.0f×%.0f to clipboard", img.size.width, img.size.height]];
     }
-
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
-    [pb clearContents];
-    [pb writeObjects:@[img]];
-
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[img TIFFRepresentation]];
-    NSData *pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss";
-    NSString *filename = [NSString stringWithFormat:@"Video Frame %@.png", [df stringFromDate:[NSDate date]]];
-    NSURL *destURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:filename];
-    [pngData writeToURL:destURL atomically:YES];
-    [pb setPropertyList:@[destURL.path] forType:NSFilenamesPboardType];
-
-    [self showToast:[NSString stringWithFormat:@"Captured frame %.0f×%.0f to clipboard", img.size.width, img.size.height]];
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 - (nullable NSImage *)currentFrameImage {
@@ -1111,6 +1183,21 @@
     [self updateEditStatus];
 }
 
+- (NSArray<NSValue *> *)keptTimeRanges {
+    return [self.timelineView keptTimeRanges];
+}
+
+- (BOOL)addCutStart:(NSTimeInterval)start end:(NSTimeInterval)end {
+    BOOL ok = [self.timelineView addCutFrom:start to:end];
+    [self updateEditStatus];
+    return ok;
+}
+
+- (void)clearCuts {
+    [self.timelineView clearCuts];
+    [self updateEditStatus];
+}
+
 - (void)setCropPixelRect:(CGRect)pixelRect {
     [self.cropOverlay setPixelCropRect:pixelRect];
     _cropPixelRect = [self.cropOverlay pixelCropRect];
@@ -1122,8 +1209,7 @@
                                           progressHandler:(nullable void (^)(float progress))progressHandler
                                                completion:(void (^)(BOOL success, NSError * _Nullable error))completion {
     return [VideoEditorEngine exportVideoAtURL:self.videoURL
-                                 trimStartTime:self.trimStartTime
-                                   trimEndTime:self.trimEndTime
+                                keptTimeRanges:[self keptTimeRanges]
                                       cropRect:self.cropPixelRect
                                       rotation:self.rotationDegrees
                                  playbackSpeed:self.playbackSpeed
@@ -1149,14 +1235,13 @@
     }
 
     BOOL ok = [VideoEditorEngine exportVideoSynchronousAtURL:self.videoURL
-                                               trimStartTime:self.trimStartTime
-                                                 trimEndTime:self.trimEndTime
-                                                    cropRect:self.cropPixelRect
-                                                    rotation:self.rotationDegrees
-                                               playbackSpeed:self.playbackSpeed
-                                                   muteAudio:self.audioMuted
-                                              destinationURL:destinationURL
-                                                       error:error];
+                                             keptTimeRanges:[self keptTimeRanges]
+                                                   cropRect:self.cropPixelRect
+                                                   rotation:self.rotationDegrees
+                                              playbackSpeed:self.playbackSpeed
+                                                  muteAudio:self.audioMuted
+                                             destinationURL:destinationURL
+                                                      error:error];
     if (ok) {
         self.lastSavedURL = destinationURL;
     }
@@ -1169,8 +1254,7 @@
         destinationURL = [destinationURL URLByAppendingPathExtension:@"gif"];
     }
     return [VideoEditorEngine exportGifSynchronousAtURL:self.videoURL
-                                          trimStartTime:self.trimStartTime
-                                            trimEndTime:self.trimEndTime
+                                         keptTimeRanges:[self keptTimeRanges]
                                                cropRect:self.cropPixelRect
                                                rotation:self.rotationDegrees
                                           playbackSpeed:self.playbackSpeed
@@ -1344,39 +1428,42 @@
 
         strongSelf.activeExportSession = [strongSelf exportEditedVideoToURL:destURL
                            progressHandler:^(float progress) {
-            [strongSelf updateExportHUDProgress:progress];
+            __strong typeof(weakSelf) innerSelf = weakSelf;
+            [innerSelf updateExportHUDProgress:progress];
         }
                                 completion:^(BOOL success, NSError * _Nullable error) {
-            [strongSelf hideExportHUD];
-            strongSelf.isExporting = NO;
-            strongSelf.activeExportSession = nil;
+            __strong typeof(weakSelf) innerSelf = weakSelf;
+            if (innerSelf == nil) return;
+            [innerSelf hideExportHUD];
+            innerSelf.isExporting = NO;
+            innerSelf.activeExportSession = nil;
 
             if (error != nil && error.code == NSUserCancelledError) {
-                [strongSelf showToast:@"Export cancelled"];
+                [innerSelf showToast:@"Export cancelled"];
                 return;
             }
 
             if (!success) {
-                if (strongSelf.isVisible && strongSelf.contentView != nil) {
+                if (innerSelf.isVisible && innerSelf.contentView != nil) {
                     NSAlert *alert = [[NSAlert alloc] init];
                     alert.messageText = @"Could not save video";
                     alert.informativeText = error.localizedDescription ?: @"An unknown error occurred while exporting.";
-                    [alert beginSheetModalForWindow:strongSelf completionHandler:nil];
+                    [alert beginSheetModalForWindow:innerSelf completionHandler:nil];
                 }
                 return;
             }
 
-            strongSelf.lastSavedURL = destURL;
+            innerSelf.lastSavedURL = destURL;
             BOOL alsoCopy = (copyCheckbox.state == NSControlStateValueOn);
             if (alsoCopy) {
-                [strongSelf copyTargetURLToPasteboard:destURL];
-                [strongSelf showToast:[NSString stringWithFormat:@"Saved & copied %@", destURL.lastPathComponent]];
+                [innerSelf copyTargetURLToPasteboard:destURL];
+                [innerSelf showToast:[NSString stringWithFormat:@"Saved & copied %@", destURL.lastPathComponent]];
             } else {
-                [strongSelf showToast:[NSString stringWithFormat:@"Saved %@", destURL.lastPathComponent]];
+                [innerSelf showToast:[NSString stringWithFormat:@"Saved %@", destURL.lastPathComponent]];
             }
 
-            strongSelf.title = [NSString stringWithFormat:@"Video Editor — %@", destURL.lastPathComponent];
-            strongSelf.miniwindowTitle = destURL.lastPathComponent;
+            innerSelf.title = [NSString stringWithFormat:@"Video Editor — %@", destURL.lastPathComponent];
+            innerSelf.miniwindowTitle = destURL.lastPathComponent;
         }];
     }];
 }
@@ -1432,42 +1519,44 @@
         [strongSelf showExportHUDWithTitle:@"Creating GIF…"];
 
         strongSelf.activeExportCancelBlock = [VideoEditorEngine exportGifAtURL:strongSelf.videoURL
-                            trimStartTime:strongSelf.trimStartTime
-                              trimEndTime:strongSelf.trimEndTime
-                                 cropRect:strongSelf.cropPixelRect
-                                 rotation:strongSelf.rotationDegrees
-                            playbackSpeed:strongSelf.playbackSpeed
-                                      fps:15.0
-                           destinationURL:destURL
-                          progressHandler:^(float progress) {
-            [strongSelf updateExportHUDProgress:progress];
+                            keptTimeRanges:[strongSelf keptTimeRanges]
+                                  cropRect:strongSelf.cropPixelRect
+                                  rotation:strongSelf.rotationDegrees
+                             playbackSpeed:strongSelf.playbackSpeed
+                                       fps:15.0
+                            destinationURL:destURL
+                           progressHandler:^(float progress) {
+            __strong typeof(weakSelf) innerSelf = weakSelf;
+            [innerSelf updateExportHUDProgress:progress];
         }
-                          completionQueue:dispatch_get_main_queue()
-                               completion:^(BOOL success, NSError * _Nullable error) {
-            [strongSelf hideExportHUD];
-            strongSelf.isExporting = NO;
-            strongSelf.activeExportCancelBlock = nil;
+                           completionQueue:dispatch_get_main_queue()
+                                completion:^(BOOL success, NSError * _Nullable error) {
+            __strong typeof(weakSelf) innerSelf = weakSelf;
+            if (innerSelf == nil) return;
+            [innerSelf hideExportHUD];
+            innerSelf.isExporting = NO;
+            innerSelf.activeExportCancelBlock = nil;
 
             if (error != nil && error.code == NSUserCancelledError) {
-                [strongSelf showToast:@"GIF export cancelled"];
+                [innerSelf showToast:@"GIF export cancelled"];
                 return;
             }
 
             if (!success) {
-                if (strongSelf.isVisible && strongSelf.contentView != nil) {
+                if (innerSelf.isVisible && innerSelf.contentView != nil) {
                     NSAlert *alert = [[NSAlert alloc] init];
                     alert.messageText = @"Could not export GIF";
                     alert.informativeText = error.localizedDescription ?: @"An unknown error occurred.";
-                    [alert beginSheetModalForWindow:strongSelf completionHandler:nil];
+                    [alert beginSheetModalForWindow:innerSelf completionHandler:nil];
                 }
                 return;
             }
 
             if (copyCheckbox.state == NSControlStateValueOn) {
-                [strongSelf copyTargetURLToPasteboard:destURL];
-                [strongSelf showToast:[NSString stringWithFormat:@"Exported & copied %@", destURL.lastPathComponent]];
+                [innerSelf copyTargetURLToPasteboard:destURL];
+                [innerSelf showToast:[NSString stringWithFormat:@"Exported & copied %@", destURL.lastPathComponent]];
             } else {
-                [strongSelf showToast:[NSString stringWithFormat:@"Exported %@", destURL.lastPathComponent]];
+                [innerSelf showToast:[NSString stringWithFormat:@"Exported %@", destURL.lastPathComponent]];
             }
         }];
     }];
@@ -1670,14 +1759,25 @@
             self.timelineView.isPlaying = NO;
         } else {
             Float64 currentSec = CMTimeGetSeconds(self.player.currentTime);
-            if (currentSec >= self.trimEndTime || currentSec < self.trimStartTime) {
-                [self.player seekToTime:CMTimeMakeWithSeconds(self.trimStartTime, 600)];
+            NSTimeInterval targetSec = [self nextKeptTimeFrom:currentSec];
+            if (fabs(targetSec - currentSec) > 0.02) {
+                [self.player seekToTime:CMTimeMakeWithSeconds(targetSec, 600)
+                              toleranceBefore:kCMTimeZero
+                               toleranceAfter:kCMTimeZero];
             }
             [self.player play];
             self.player.rate = (float)self.playbackSpeed;
             self.timelineView.isPlaying = YES;
         }
         return;
+    }
+
+    if ((event.keyCode == 51 || event.keyCode == 117) && flags == 0) { // Delete/Backspace removes selected cut
+        if (self.timelineView.selectedCutIndex != NSNotFound) {
+            [self.timelineView removeSelectedCut];
+            [self showToast:@"Restored cut section"];
+            return;
+        }
     }
 
     if (event.keyCode == 123) { // Left arrow
@@ -1698,6 +1798,11 @@
         if ([chars isEqualToString:@"]"] || [chars isEqualToString:@"o"]) {
             [self.timelineView setOutPointToCurrentTime];
             [self showToast:@"Set Out-Point (Cut End)"];
+            return;
+        }
+        if ([chars isEqualToString:@"x"]) {
+            [self.timelineView addCutAtCurrentTime];
+            [self showToast:@"Added cut section — drag red edges to adjust (Delete to restore)"];
             return;
         }
         if ([chars isEqualToString:@"c"]) {
@@ -1756,11 +1861,15 @@
     [super keyDown:event];
 }
 
-- (void)close {
+- (void)performCleanupOnClose {
+    if (self.didCleanUp) {
+        return;
+    }
+    self.didCleanUp = YES;
+
     if (self.isExporting) {
         [self cancelActiveExport];
     }
-    [self orderOut:nil];
 
     if (self.timeObserver != nil && self.player != nil) {
         [self.player removeTimeObserver:self.timeObserver];
@@ -1784,22 +1893,29 @@
     NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
     miniBtn.target = nil;
     self.onNewRecording = nil;
+    self.timelineView.onSeek = nil;
+    self.timelineView.onTrimChanged = nil;
+    self.timelineView.onCutsChanged = nil;
+    self.timelineView.onScrubbingStateChanged = nil;
+    self.timelineView.onPlayPauseToggle = nil;
+    self.cropOverlay.onCropChanged = nil;
     self.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
     VideoPreviewCloseBlock closeBlock = self.onClose;
     self.onClose = nil;
-    [super close];
     if (closeBlock != nil) {
         closeBlock(self);
     }
     malloc_zone_pressure_relief(NULL, 0);
 }
 
+- (void)close {
+    [self orderOut:nil];
+    [self performCleanupOnClose];
+    [super close];
+}
+
 - (void)windowWillClose:(NSNotification *)notification {
-    VideoPreviewCloseBlock closeBlock = self.onClose;
-    self.onClose = nil;
-    if (closeBlock != nil) {
-        closeBlock(self);
-    }
+    [self performCleanupOnClose];
 }
 
 - (void)dealloc {

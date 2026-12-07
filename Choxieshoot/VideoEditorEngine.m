@@ -44,11 +44,72 @@
                                        error:error];
 }
 
+#pragma mark - Range Helpers
+
++ (NSArray<NSValue *> *)singleRangeArrayFromStart:(NSTimeInterval)startTime end:(NSTimeInterval)endTime {
+    NSTimeInterval safeStart = MAX(0.0, startTime);
+    NSTimeInterval safeDur = MAX(0.05, endTime - safeStart);
+    CMTimeRange r = CMTimeRangeMake(CMTimeMakeWithSeconds(safeStart, 600),
+                                    CMTimeMakeWithSeconds(safeDur, 600));
+    return @[[NSValue valueWithCMTimeRange:r]];
+}
+
++ (NSArray<NSValue *> *)sanitizedRangesFromKeptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
+                                            totalDuration:(Float64)totalDuration {
+    NSMutableArray<NSValue *> *valid = [NSMutableArray array];
+    for (NSValue *val in keptTimeRanges) {
+        CMTimeRange r = val.CMTimeRangeValue;
+        Float64 s = CMTimeGetSeconds(r.start);
+        Float64 d = CMTimeGetSeconds(r.duration);
+        if (isnan(s) || isnan(d)) continue;
+        s = MIN(MAX(s, 0.0), totalDuration);
+        Float64 e = MIN(MAX(s + d, 0.0), totalDuration);
+        if (e - s >= 0.05) {
+            CMTimeRange clamped = CMTimeRangeMake(CMTimeMakeWithSeconds(s, 600),
+                                                  CMTimeMakeWithSeconds(e - s, 600));
+            [valid addObject:[NSValue valueWithCMTimeRange:clamped]];
+        }
+    }
+    [valid sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+        Float64 sa = CMTimeGetSeconds(a.CMTimeRangeValue.start);
+        Float64 sb = CMTimeGetSeconds(b.CMTimeRangeValue.start);
+        return (sa < sb) ? NSOrderedAscending : ((sa > sb) ? NSOrderedDescending : NSOrderedSame);
+    }];
+    if (valid.count == 0) {
+        CMTimeRange full = CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(MAX(0.05, totalDuration), 600));
+        [valid addObject:[NSValue valueWithCMTimeRange:full]];
+    }
+    return valid;
+}
+
 #pragma mark - Full Video Export
 
 + (nullable AVAssetExportSession *)exportVideoAtURL:(NSURL *)sourceURL
                                       trimStartTime:(NSTimeInterval)startTime
                                         trimEndTime:(NSTimeInterval)endTime
+                                           cropRect:(CGRect)cropPixelRect
+                                           rotation:(NSInteger)rotationDegrees
+                                      playbackSpeed:(CGFloat)playbackSpeed
+                                          muteAudio:(BOOL)muteAudio
+                                     destinationURL:(NSURL *)destinationURL
+                                    progressHandler:(nullable void (^)(float progress))progressHandler
+                                    completionQueue:(nullable dispatch_queue_t)completionQueue
+                                         completion:(void (^)(BOOL success, NSError * _Nullable error))completion {
+    NSArray<NSValue *> *ranges = [self singleRangeArrayFromStart:startTime end:endTime];
+    return [self exportVideoAtURL:sourceURL
+                   keptTimeRanges:ranges
+                         cropRect:cropPixelRect
+                         rotation:rotationDegrees
+                    playbackSpeed:playbackSpeed
+                        muteAudio:muteAudio
+                   destinationURL:destinationURL
+                  progressHandler:progressHandler
+                  completionQueue:completionQueue
+                       completion:completion];
+}
+
++ (nullable AVAssetExportSession *)exportVideoAtURL:(NSURL *)sourceURL
+                                     keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
                                            cropRect:(CGRect)cropPixelRect
                                            rotation:(NSInteger)rotationDegrees
                                       playbackSpeed:(CGFloat)playbackSpeed
@@ -119,11 +180,15 @@
         totalDuration = 1.0;
     }
 
-    // Sanitize trim bounds
-    NSTimeInterval safeStart = MIN(MAX(startTime, 0.0), totalDuration);
-    NSTimeInterval safeEnd = MAX(MIN(endTime, totalDuration), safeStart + 0.05);
-
-    BOOL isTrimmed = (safeStart > 0.05 || (totalDuration - safeEnd) > 0.05);
+    // Sanitize kept ranges
+    NSArray<NSValue *> *sanitizedRanges = [self sanitizedRangesFromKeptTimeRanges:keptTimeRanges totalDuration:totalDuration];
+    BOOL isTrimmed = (sanitizedRanges.count != 1);
+    if (sanitizedRanges.count == 1) {
+        CMTimeRange onlyRange = sanitizedRanges.firstObject.CMTimeRangeValue;
+        Float64 s = CMTimeGetSeconds(onlyRange.start);
+        Float64 e = s + CMTimeGetSeconds(onlyRange.duration);
+        isTrimmed = (s > 0.05 || (totalDuration - e) > 0.05);
+    }
 
     // Sanitize crop bounds
     BOOL hasCrop = NO;
@@ -168,36 +233,42 @@
         return nil;
     }
 
-    // Build AVMutableComposition
+    // Build AVMutableComposition across all kept segments
     AVMutableComposition *composition = [AVMutableComposition composition];
     AVMutableCompositionTrack *compVideoTrack = [composition addMutableTrackWithMediaType:AVMediaTypeVideo
                                                                           preferredTrackID:kCMPersistentTrackID_Invalid];
 
-    CMTime startCM = CMTimeMakeWithSeconds(safeStart, 600);
-    CMTime durationCM = CMTimeMakeWithSeconds(safeEnd - safeStart, 600);
-    CMTimeRange trimRange = CMTimeRangeMake(startCM, durationCM);
+    NSArray<AVAssetTrack *> *audioTracks = [asset tracksWithMediaType:AVMediaTypeAudio];
+    AVAssetTrack *audioTrack = (!muteAudio && audioTracks.count > 0) ? audioTracks.firstObject : nil;
+    AVMutableCompositionTrack *compAudioTrack = (audioTrack != nil)
+        ? [composition addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid]
+        : nil;
 
-    NSError *insertErr = nil;
-    [compVideoTrack insertTimeRange:trimRange ofTrack:videoTrack atTime:kCMTimeZero error:&insertErr];
-    if (insertErr) {
-        deliverCompletion(NO, insertErr);
-        return nil;
+    CMTime insertCursor = kCMTimeZero;
+    for (NSValue *rangeVal in sanitizedRanges) {
+        CMTimeRange segRange = rangeVal.CMTimeRangeValue;
+        NSError *insertErr = nil;
+        [compVideoTrack insertTimeRange:segRange ofTrack:videoTrack atTime:insertCursor error:&insertErr];
+        if (insertErr) {
+            deliverCompletion(NO, insertErr);
+            return nil;
+        }
+        if (compAudioTrack != nil) {
+            CMTimeRange audioSeg = CMTimeRangeGetIntersection(segRange, audioTrack.timeRange);
+            if (!CMTIMERANGE_IS_EMPTY(audioSeg) && CMTimeGetSeconds(audioSeg.duration) > 0.01) {
+                [compAudioTrack insertTimeRange:audioSeg ofTrack:audioTrack atTime:insertCursor error:nil];
+            }
+        }
+        insertCursor = CMTimeAdd(insertCursor, segRange.duration);
     }
 
-    Float64 scaledDurationSec = (safeEnd - safeStart) / safeSpeed;
+    CMTime durationCM = insertCursor;
+    Float64 keptDurationSec = MAX(0.05, CMTimeGetSeconds(durationCM));
+    Float64 scaledDurationSec = keptDurationSec / safeSpeed;
     CMTime scaledDurationCM = CMTimeMakeWithSeconds(scaledDurationSec, 600);
     if (hasSpeed) {
         [compVideoTrack scaleTimeRange:CMTimeRangeMake(kCMTimeZero, durationCM) toDuration:scaledDurationCM];
-    }
-
-    // Include audio track if audio is not muted
-    NSArray<AVAssetTrack *> *audioTracks = [asset tracksWithMediaType:AVMediaTypeAudio];
-    if (!muteAudio && audioTracks.count > 0) {
-        AVAssetTrack *audioTrack = audioTracks.firstObject;
-        AVMutableCompositionTrack *compAudioTrack = [composition addMutableTrackWithMediaType:AVMediaTypeAudio
-                                                                              preferredTrackID:kCMPersistentTrackID_Invalid];
-        [compAudioTrack insertTimeRange:trimRange ofTrack:audioTrack atTime:kCMTimeZero error:nil];
-        if (hasSpeed) {
+        if (compAudioTrack != nil) {
             [compAudioTrack scaleTimeRange:CMTimeRangeMake(kCMTimeZero, durationCM) toDuration:scaledDurationCM];
         }
     }
@@ -313,8 +384,10 @@
     });
     dispatch_resume(watchdogTimer);
 
-    fprintf(stderr, "[VideoEditorEngine] Starting export... source=%s dest=%s trim=%.2f-%.2fs crop=%d rot=%ld spd=%.2f mute=%d\n",
-            sourceURL.path.UTF8String, destinationURL.path.UTF8String, safeStart, safeEnd, hasCrop, (long)normRotation, safeSpeed, muteAudio);
+    fprintf(stderr, "[VideoEditorEngine] Starting export... source=%s dest=%s segments=%lu kept=%.2fs crop=%d rot=%ld spd=%.2f mute=%d\n",
+            sourceURL.path.UTF8String, destinationURL.path.UTF8String,
+            (unsigned long)sanitizedRanges.count, keptDurationSec,
+            hasCrop, (long)normRotation, safeSpeed, muteAudio);
 
     [exportSession exportAsynchronouslyWithCompletionHandler:^{
         completedOrCancelled = YES;
@@ -357,14 +430,32 @@
                           muteAudio:(BOOL)muteAudio
                      destinationURL:(NSURL *)destinationURL
                               error:(NSError * _Nullable * _Nullable)error {
+    NSArray<NSValue *> *ranges = [self singleRangeArrayFromStart:startTime end:endTime];
+    return [self exportVideoSynchronousAtURL:sourceURL
+                              keptTimeRanges:ranges
+                                    cropRect:cropPixelRect
+                                    rotation:rotationDegrees
+                               playbackSpeed:playbackSpeed
+                                   muteAudio:muteAudio
+                              destinationURL:destinationURL
+                                       error:error];
+}
+
++ (BOOL)exportVideoSynchronousAtURL:(NSURL *)sourceURL
+                     keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
+                           cropRect:(CGRect)cropPixelRect
+                           rotation:(NSInteger)rotationDegrees
+                      playbackSpeed:(CGFloat)playbackSpeed
+                          muteAudio:(BOOL)muteAudio
+                     destinationURL:(NSURL *)destinationURL
+                              error:(NSError * _Nullable * _Nullable)error {
     __block BOOL succeeded = NO;
     __block NSError *exportErr = nil;
     dispatch_semaphore_t sema = dispatch_semaphore_create(0);
 
     fprintf(stderr, "[VideoEditorEngine] Synchronous export requested\n");
     AVAssetExportSession *session = [self exportVideoAtURL:sourceURL
-                                             trimStartTime:startTime
-                                               trimEndTime:endTime
+                                            keptTimeRanges:keptTimeRanges
                                                   cropRect:cropPixelRect
                                                   rotation:rotationDegrees
                                              playbackSpeed:playbackSpeed
@@ -402,6 +493,29 @@
 + (nullable void (^)(void))exportGifAtURL:(NSURL *)sourceURL
                             trimStartTime:(NSTimeInterval)startTime
                               trimEndTime:(NSTimeInterval)endTime
+                                 cropRect:(CGRect)cropPixelRect
+                                 rotation:(NSInteger)rotationDegrees
+                            playbackSpeed:(CGFloat)playbackSpeed
+                                      fps:(CGFloat)fps
+                           destinationURL:(NSURL *)destinationURL
+                          progressHandler:(nullable void (^)(float progress))progressHandler
+                          completionQueue:(nullable dispatch_queue_t)completionQueue
+                               completion:(void (^)(BOOL success, NSError * _Nullable error))completion {
+    NSArray<NSValue *> *ranges = [self singleRangeArrayFromStart:startTime end:endTime];
+    return [self exportGifAtURL:sourceURL
+                 keptTimeRanges:ranges
+                       cropRect:cropPixelRect
+                       rotation:rotationDegrees
+                  playbackSpeed:playbackSpeed
+                            fps:fps
+                 destinationURL:destinationURL
+                progressHandler:progressHandler
+                completionQueue:completionQueue
+                     completion:completion];
+}
+
++ (nullable void (^)(void))exportGifAtURL:(NSURL *)sourceURL
+                           keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
                                  cropRect:(CGRect)cropPixelRect
                                  rotation:(NSInteger)rotationDegrees
                             playbackSpeed:(CGFloat)playbackSpeed
@@ -458,26 +572,28 @@
         Float64 totalDuration = CMTimeGetSeconds(asset.duration);
         if (isnan(totalDuration) || totalDuration <= 0) totalDuration = 1.0;
 
-        NSTimeInterval safeStart = MIN(MAX(startTime, 0.0), totalDuration);
-        NSTimeInterval safeEnd = MAX(MIN(endTime, totalDuration), safeStart + 0.1);
-        Float64 clipDuration = safeEnd - safeStart;
+        NSArray<NSValue *> *sanitizedRanges = [self sanitizedRangesFromKeptTimeRanges:keptTimeRanges totalDuration:totalDuration];
 
+        // Build temporary composition to handle multi-segment cuts/cropping/rotation/speed
+        AVMutableComposition *composition = [AVMutableComposition composition];
+        AVMutableCompositionTrack *compVideoTrack = [composition addMutableTrackWithMediaType:AVMediaTypeVideo
+                                                                              preferredTrackID:kCMPersistentTrackID_Invalid];
+
+        CMTime insertCursor = kCMTimeZero;
+        for (NSValue *rangeVal in sanitizedRanges) {
+            CMTimeRange segRange = rangeVal.CMTimeRangeValue;
+            [compVideoTrack insertTimeRange:segRange ofTrack:videoTrack atTime:insertCursor error:nil];
+            insertCursor = CMTimeAdd(insertCursor, segRange.duration);
+        }
+
+        CMTime durationCM = insertCursor;
+        Float64 clipDuration = MAX(0.1, CMTimeGetSeconds(durationCM));
         CGFloat targetFps = (fps >= 5.0 && fps <= 30.0) ? fps : 15.0;
         CGFloat safeSpeed = (playbackSpeed >= 0.25 && playbackSpeed <= 4.0) ? playbackSpeed : 1.0;
         Float64 finalDuration = clipDuration / safeSpeed;
         NSInteger frameCount = (NSInteger)ceil(finalDuration * targetFps);
         if (frameCount < 2) frameCount = 2;
         if (frameCount > 600) frameCount = 600; // Cap to 600 frames to prevent huge memory usage
-
-        // Build temporary composition to handle cropping/rotation/speed
-        AVMutableComposition *composition = [AVMutableComposition composition];
-        AVMutableCompositionTrack *compVideoTrack = [composition addMutableTrackWithMediaType:AVMediaTypeVideo
-                                                                              preferredTrackID:kCMPersistentTrackID_Invalid];
-
-        CMTime startCM = CMTimeMakeWithSeconds(safeStart, 600);
-        CMTime durationCM = CMTimeMakeWithSeconds(clipDuration, 600);
-        CMTimeRange trimRange = CMTimeRangeMake(startCM, durationCM);
-        [compVideoTrack insertTimeRange:trimRange ofTrack:videoTrack atTime:kCMTimeZero error:nil];
 
         CMTime scaledDurationCM = CMTimeMakeWithSeconds(finalDuration, 600);
         if (fabs(safeSpeed - 1.0) > 0.02) {
@@ -588,13 +704,15 @@
                                                       userInfo:@{NSLocalizedDescriptionKey: @"GIF export was cancelled."}]);
                 return;
             }
-            Float64 timeSec = (Float64)i * (finalDuration / (Float64)frameCount);
-            CMTime frameTime = CMTimeMakeWithSeconds(timeSec, 600);
-            NSError *frameErr = nil;
-            CGImageRef img = [generator copyCGImageAtTime:frameTime actualTime:NULL error:&frameErr];
-            if (img != NULL) {
-                CGImageDestinationAddImage(dest, img, (__bridge CFDictionaryRef)frameProperties);
-                CGImageRelease(img);
+            @autoreleasepool {
+                Float64 timeSec = (Float64)i * (finalDuration / (Float64)frameCount);
+                CMTime frameTime = CMTimeMakeWithSeconds(timeSec, 600);
+                NSError *frameErr = nil;
+                CGImageRef img = [generator copyCGImageAtTime:frameTime actualTime:NULL error:&frameErr];
+                if (img != NULL) {
+                    CGImageDestinationAddImage(dest, img, (__bridge CFDictionaryRef)frameProperties);
+                    CGImageRelease(img);
+                }
             }
             if (progressHandler) {
                 float p = (float)(i + 1) / (float)frameCount;
@@ -639,21 +757,39 @@
                               fps:(CGFloat)fps
                    destinationURL:(NSURL *)destinationURL
                             error:(NSError * _Nullable * _Nullable)error {
+    NSArray<NSValue *> *ranges = [self singleRangeArrayFromStart:startTime end:endTime];
+    return [self exportGifSynchronousAtURL:sourceURL
+                            keptTimeRanges:ranges
+                                  cropRect:cropPixelRect
+                                  rotation:rotationDegrees
+                             playbackSpeed:playbackSpeed
+                                       fps:fps
+                            destinationURL:destinationURL
+                                     error:error];
+}
+
++ (BOOL)exportGifSynchronousAtURL:(NSURL *)sourceURL
+                   keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
+                         cropRect:(CGRect)cropPixelRect
+                         rotation:(NSInteger)rotationDegrees
+                    playbackSpeed:(CGFloat)playbackSpeed
+                              fps:(CGFloat)fps
+                   destinationURL:(NSURL *)destinationURL
+                            error:(NSError * _Nullable * _Nullable)error {
     __block BOOL succeeded = NO;
     __block NSError *exportErr = nil;
     dispatch_semaphore_t sema = dispatch_semaphore_create(0);
 
     void (^cancelBlock)(void) = [self exportGifAtURL:sourceURL
-                                       trimStartTime:startTime
-                                         trimEndTime:endTime
-                                            cropRect:cropPixelRect
-                                            rotation:rotationDegrees
-                                       playbackSpeed:playbackSpeed
-                                                 fps:fps
-                                      destinationURL:destinationURL
-                                     progressHandler:nil
-                                     completionQueue:NULL
-                                          completion:^(BOOL success, NSError * _Nullable err) {
+                                       keptTimeRanges:keptTimeRanges
+                                             cropRect:cropPixelRect
+                                             rotation:rotationDegrees
+                                        playbackSpeed:playbackSpeed
+                                                  fps:fps
+                                       destinationURL:destinationURL
+                                      progressHandler:nil
+                                      completionQueue:NULL
+                                           completion:^(BOOL success, NSError * _Nullable err) {
         succeeded = success;
         exportErr = err;
         dispatch_semaphore_signal(sema);

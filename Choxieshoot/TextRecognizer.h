@@ -76,6 +76,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Entry point for the short-lived `--ocr-worker <imagePath>` subprocess so Vision/Espresso/ANE caches are reclaimed by macOS immediately after OCR completes.
 + (int)runOCRWorkerWithImagePath:(NSString *)imagePath;
 
+/// Terminates any in-flight `--ocr-worker` subprocess immediately.
++ (void)cancelActiveRecognition;
+
 @end
 
 NS_ASSUME_NONNULL_END

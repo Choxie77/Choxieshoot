@@ -3,8 +3,8 @@
 
 @interface TextOptionsView ()
 
-@property (nonatomic, strong) NSVisualEffectView *glassBackdrop;
 @property (nonatomic, strong) NSTextField *titleLabel;
+@property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSTextField *hintLabel;
 
 // Text controls
@@ -30,8 +30,9 @@
 
 @property (nonatomic) BOOL updating;
 @property (nonatomic) BOOL draggingHeader;
-@property (nonatomic) NSPoint dragStartInSuperview;
+@property (nonatomic) NSPoint dragStartScreen;
 @property (nonatomic) NSPoint initialOrigin;
+@property (nonatomic) BOOL draggingChildWindow;
 
 @end
 
@@ -39,6 +40,7 @@
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
+        _activeContextTool = ToolTypeText;
         [self build];
     }
     return self;
@@ -48,27 +50,44 @@
     return NO;
 }
 
+- (NSSize)preferredSize {
+    if (!self.spotlightGroup.hidden) {
+        return NSMakeSize(232.0, 154.0);
+    }
+    if (!self.textGroup.hidden) {
+        return NSMakeSize(232.0, 138.0);
+    }
+    return NSMakeSize(232.0, 98.0);
+}
+
 - (void)build {
     self.wantsLayer = YES;
+    self.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
     self.layer.cornerRadius = CSRadiusLarge;
     self.layer.borderWidth = 1.0;
     self.layer.borderColor = [CSTheme border].CGColor;
-    self.layer.shadowColor = [NSColor blackColor].CGColor;
-    self.layer.shadowOpacity = 0.28;
-    self.layer.shadowRadius = 12.0;
-    self.layer.shadowOffset = CGSizeMake(0, -4);
-
-    self.glassBackdrop = [CSTheme glassViewWithFrame:self.bounds
-                                            material:NSVisualEffectMaterialHUDWindow
-                                        cornerRadius:CSRadiusLarge];
-    self.glassBackdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [self addSubview:self.glassBackdrop];
+    self.layer.masksToBounds = YES;
 
     self.titleLabel = [NSTextField labelWithString:@"TEXT OPTIONS"];
     self.titleLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
     self.titleLabel.textColor = [CSTheme accent];
-    self.titleLabel.frame = NSMakeRect(14, 134, 200, 13);
     [self addSubview:self.titleLabel];
+
+    self.closeButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+    self.closeButton.bordered = NO;
+    self.closeButton.bezelStyle = NSBezelStyleInline;
+    NSImage *closeImg = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close Options"];
+    if (closeImg != nil) {
+        self.closeButton.image = closeImg;
+        self.closeButton.imagePosition = NSImageOnly;
+    } else {
+        self.closeButton.title = @"×";
+    }
+    self.closeButton.contentTintColor = [CSTheme mutedText];
+    self.closeButton.toolTip = @"Hide tool options";
+    self.closeButton.target = self;
+    self.closeButton.action = @selector(closeClicked:);
+    [self addSubview:self.closeButton];
 
     [self buildTextGroup];
     [self buildSpotlightGroup];
@@ -77,23 +96,83 @@
     self.hintLabel = [NSTextField labelWithString:@"Click canvas to type. Return commits;\nShift+Return adds line. Double-click edits."];
     self.hintLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightRegular];
     self.hintLabel.textColor = [CSTheme mutedText];
-    self.hintLabel.frame = NSMakeRect(14, 10, 206, 28);
     self.hintLabel.maximumNumberOfLines = 2;
     self.hintLabel.lineBreakMode = NSLineBreakByWordWrapping;
     [self addSubview:self.hintLabel];
+
+    [self layoutControls];
+}
+
+- (void)closeClicked:(id)sender {
+    if (self.onRequestClose != nil) {
+        self.onRequestClose();
+    } else {
+        self.hidden = YES;
+    }
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [self layoutControls];
+}
+
+- (void)layoutControls {
+    CGFloat w = MAX(NSWidth(self.bounds), 220.0);
+    CGFloat h = MAX(NSHeight(self.bounds), 90.0);
+
+    self.titleLabel.frame = NSMakeRect(12.0, h - 22.0, w - 42.0, 13.0);
+    self.closeButton.frame = NSMakeRect(w - 26.0, h - 25.0, 18.0, 18.0);
+    self.hintLabel.frame = NSMakeRect(12.0, 8.0, w - 24.0, 26.0);
+
+    CGFloat groupY = 36.0;
+    CGFloat groupH = MAX(28.0, h - 62.0);
+    self.textGroup.frame = NSMakeRect(0, groupY, w, groupH);
+    self.spotlightGroup.frame = NSMakeRect(0, groupY, w, groupH);
+    self.contextGroup.frame = NSMakeRect(0, groupY, w, groupH);
+
+    // Subviews inside textGroup
+    if (groupH >= 64.0) {
+        self.sizeSlider.frame = NSMakeRect(50.0, groupH - 28.0, w - 106.0, 20.0);
+        self.sizeValueLabel.frame = NSMakeRect(w - 54.0, groupH - 25.0, 42.0, 14.0);
+        for (NSView *v in self.textGroup.subviews) {
+            if ([v isKindOfClass:[NSTextField class]] && v != self.sizeValueLabel) {
+                v.frame = NSMakeRect(12.0, groupH - 25.0, 36.0, 14.0);
+            }
+        }
+        self.boldCheckbox.frame = NSMakeRect(12.0, 6.0, 98.0, 20.0);
+        self.backgroundCheckbox.frame = NSMakeRect(114.0, 6.0, 108.0, 20.0);
+    }
+
+    // Subviews inside spotlightGroup
+    if (groupH >= 80.0) {
+        self.spotlightShapeSegment.frame = NSMakeRect(12.0, groupH - 26.0, w - 24.0, 22.0);
+        self.spotlightDimSlider.frame = NSMakeRect(48.0, groupH - 54.0, w - 104.0, 20.0);
+        self.spotlightDimValueLabel.frame = NSMakeRect(w - 54.0, groupH - 51.0, 42.0, 14.0);
+        for (NSView *v in self.spotlightGroup.subviews) {
+            if ([v isKindOfClass:[NSTextField class]] && v != self.spotlightDimValueLabel) {
+                v.frame = NSMakeRect(12.0, groupH - 51.0, 34.0, 14.0);
+            }
+        }
+        self.spotlightFeatherCheckbox.frame = NSMakeRect(12.0, 4.0, w - 24.0, 20.0);
+    }
+
+    // Subviews inside contextGroup (compact 1-row)
+    CGFloat midY = floor((groupH - 24.0) * 0.5);
+    self.contextSegment.frame = NSMakeRect(12.0, midY, w - 24.0, 24.0);
+    self.loupeSlider.frame = NSMakeRect(12.0, midY + 2.0, w - 70.0, 20.0);
+    self.loupeValueLabel.frame = NSMakeRect(w - 56.0, midY + 5.0, 44.0, 15.0);
 }
 
 - (void)buildTextGroup {
-    self.textGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 40, 234, 90)];
+    self.textGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 36, 232, 74)];
     [self addSubview:self.textGroup];
 
     NSTextField *sizeLabel = [NSTextField labelWithString:@"Size"];
     sizeLabel.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     sizeLabel.textColor = [CSTheme mutedText];
-    sizeLabel.frame = NSMakeRect(14, 62, 38, 14);
     [self.textGroup addSubview:sizeLabel];
 
-    self.sizeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(52, 59, 120, 20)];
+    self.sizeSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
     self.sizeSlider.minValue = 10;
     self.sizeSlider.maxValue = 72;
     self.sizeSlider.doubleValue = 18;
@@ -105,24 +184,21 @@
     self.sizeValueLabel.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightSemibold];
     self.sizeValueLabel.textColor = [CSTheme text];
     self.sizeValueLabel.alignment = NSTextAlignmentRight;
-    self.sizeValueLabel.frame = NSMakeRect(176, 62, 42, 14);
     [self.textGroup addSubview:self.sizeValueLabel];
 
     self.boldCheckbox = [NSButton checkboxWithTitle:@"Bold weight" target:self action:@selector(styleChanged:)];
     self.boldCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     self.boldCheckbox.state = NSControlStateValueOn;
-    self.boldCheckbox.frame = NSMakeRect(14, 32, 100, 20);
     [self.textGroup addSubview:self.boldCheckbox];
 
     self.backgroundCheckbox = [NSButton checkboxWithTitle:@"Pill backdrop" target:self action:@selector(styleChanged:)];
     self.backgroundCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     self.backgroundCheckbox.state = NSControlStateValueOff;
-    self.backgroundCheckbox.frame = NSMakeRect(116, 32, 108, 20);
     [self.textGroup addSubview:self.backgroundCheckbox];
 }
 
 - (void)buildSpotlightGroup {
-    self.spotlightGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 40, 234, 90)];
+    self.spotlightGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 36, 232, 90)];
     self.spotlightGroup.hidden = YES;
     [self addSubview:self.spotlightGroup];
 
@@ -132,16 +208,14 @@
                                                                          action:@selector(spotlightChanged:)];
     self.spotlightShapeSegment.controlSize = NSControlSizeSmall;
     self.spotlightShapeSegment.selectedSegment = 0;
-    self.spotlightShapeSegment.frame = NSMakeRect(14, 62, 202, 22);
     [self.spotlightGroup addSubview:self.spotlightShapeSegment];
 
     NSTextField *dimLabel = [NSTextField labelWithString:@"Dim"];
     dimLabel.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     dimLabel.textColor = [CSTheme mutedText];
-    dimLabel.frame = NSMakeRect(14, 34, 36, 14);
     [self.spotlightGroup addSubview:dimLabel];
 
-    self.spotlightDimSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(50, 31, 120, 20)];
+    self.spotlightDimSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
     self.spotlightDimSlider.minValue = 0.25;
     self.spotlightDimSlider.maxValue = 0.85;
     self.spotlightDimSlider.doubleValue = 0.58;
@@ -153,7 +227,6 @@
     self.spotlightDimValueLabel.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightSemibold];
     self.spotlightDimValueLabel.textColor = [CSTheme text];
     self.spotlightDimValueLabel.alignment = NSTextAlignmentRight;
-    self.spotlightDimValueLabel.frame = NSMakeRect(174, 34, 42, 14);
     [self.spotlightGroup addSubview:self.spotlightDimValueLabel];
 
     self.spotlightFeatherCheckbox = [NSButton checkboxWithTitle:@"Soft feather & glow rim"
@@ -161,12 +234,11 @@
                                                          action:@selector(spotlightChanged:)];
     self.spotlightFeatherCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     self.spotlightFeatherCheckbox.state = NSControlStateValueOn;
-    self.spotlightFeatherCheckbox.frame = NSMakeRect(14, 6, 196, 20);
     [self.spotlightGroup addSubview:self.spotlightFeatherCheckbox];
 }
 
 - (void)buildContextGroup {
-    self.contextGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 40, 234, 90)];
+    self.contextGroup = [[NSView alloc] initWithFrame:NSMakeRect(0, 36, 232, 34)];
     self.contextGroup.hidden = YES;
     [self addSubview:self.contextGroup];
 
@@ -176,10 +248,9 @@
                                                                   action:@selector(contextSegmentChanged:)];
     self.contextSegment.controlSize = NSControlSizeSmall;
     self.contextSegment.selectedSegment = 0;
-    self.contextSegment.frame = NSMakeRect(14, 54, 202, 24);
     [self.contextGroup addSubview:self.contextSegment];
 
-    self.loupeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(14, 52, 152, 20)];
+    self.loupeSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
     self.loupeSlider.minValue = 1.5;
     self.loupeSlider.maxValue = 4.0;
     self.loupeSlider.doubleValue = 2.2;
@@ -192,7 +263,6 @@
     self.loupeValueLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold];
     self.loupeValueLabel.textColor = [CSTheme text];
     self.loupeValueLabel.alignment = NSTextAlignmentRight;
-    self.loupeValueLabel.frame = NSMakeRect(172, 55, 44, 15);
     self.loupeValueLabel.hidden = YES;
     [self.contextGroup addSubview:self.loupeValueLabel];
 }
@@ -201,23 +271,40 @@
 
 - (void)mouseDown:(NSEvent *)event {
     NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
-    if (local.y >= NSHeight(self.bounds) - 34.0) {
+    if (local.y >= NSHeight(self.bounds) - 28.0) {
         self.draggingHeader = YES;
-        self.dragStartInSuperview = [self.superview convertPoint:event.locationInWindow fromView:nil];
-        self.initialOrigin = self.frame.origin;
+        self.draggingChildWindow = (self.window.parentWindow != nil);
+        if (self.draggingChildWindow) {
+            self.dragStartScreen = [NSEvent mouseLocation];
+            self.initialOrigin = self.window.frame.origin;
+        } else {
+            self.dragStartScreen = [self.superview convertPoint:event.locationInWindow fromView:nil];
+            self.initialOrigin = self.frame.origin;
+        }
         return;
     }
     [super mouseDown:event];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (!self.draggingHeader || self.superview == nil) {
+    if (!self.draggingHeader) {
+        [super mouseDragged:event];
+        return;
+    }
+    if (self.draggingChildWindow && self.window != nil) {
+        NSPoint current = [NSEvent mouseLocation];
+        CGFloat dx = current.x - self.dragStartScreen.x;
+        CGFloat dy = current.y - self.dragStartScreen.y;
+        [self.window setFrameOrigin:NSMakePoint(self.initialOrigin.x + dx, self.initialOrigin.y + dy)];
+        return;
+    }
+    if (self.superview == nil) {
         [super mouseDragged:event];
         return;
     }
     NSPoint current = [self.superview convertPoint:event.locationInWindow fromView:nil];
-    CGFloat dx = current.x - self.dragStartInSuperview.x;
-    CGFloat dy = current.y - self.dragStartInSuperview.y;
+    CGFloat dx = current.x - self.dragStartScreen.x;
+    CGFloat dy = current.y - self.dragStartScreen.y;
     NSRect superBounds = self.superview.bounds;
     CGFloat newX = MIN(MAX(self.initialOrigin.x + dx, 6.0), MAX(6.0, NSWidth(superBounds) - NSWidth(self.frame) - 6.0));
     CGFloat newY = MIN(MAX(self.initialOrigin.y + dy, 6.0), MAX(6.0, NSHeight(superBounds) - NSHeight(self.frame) - 6.0));
@@ -227,6 +314,7 @@
 - (void)mouseUp:(NSEvent *)event {
     if (self.draggingHeader) {
         self.draggingHeader = NO;
+        self.draggingChildWindow = NO;
         return;
     }
     [super mouseUp:event];
@@ -245,6 +333,7 @@
     self.boldCheckbox.state = bold ? NSControlStateValueOn : NSControlStateValueOff;
     self.backgroundCheckbox.state = background ? NSControlStateValueOn : NSControlStateValueOff;
     self.hintLabel.stringValue = @"Click canvas to type. Return commits;\nShift+Return adds line. Double-click edits.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -259,6 +348,7 @@
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dimOpacity * 100.0)];
     self.spotlightFeatherCheckbox.state = feather ? NSControlStateValueOn : NSControlStateValueOff;
     self.hintLabel.stringValue = @"Drag to highlight multiple areas.\nClick an existing spotlight to move or resize.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -276,6 +366,7 @@
     [self.contextSegment setLabel:@"Frosted Blur" forSegment:1];
     self.contextSegment.selectedSegment = (NSInteger)mode;
     self.hintLabel.stringValue = @"Drag over sensitive text or faces.\nStroke width adjusts mosaic/blur strength.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -293,6 +384,7 @@
     [self.contextSegment setLabel:@"Curved Arc" forSegment:1];
     self.contextSegment.selectedSegment = curved ? 1 : 0;
     self.hintLabel.stringValue = @"Hold Shift to snap angles.\nSelect an arrow to drag its curve handle.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -310,6 +402,7 @@
     [self.contextSegment setLabel:@"Rounded Box" forSegment:1];
     self.contextSegment.selectedSegment = rounded ? 1 : 0;
     self.hintLabel.stringValue = @"Hold Option (⌥) or press F to fill.\nHold Shift for a perfect square.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -327,6 +420,7 @@
     [self.contextSegment setLabel:@"Speech Bubble" forSegment:1];
     self.contextSegment.selectedSegment = speechBubble ? 1 : 0;
     self.hintLabel.stringValue = @"Click to place or drag to add a pointer tail.\nSpeech bubbles open an inline label editor.";
+    [self layoutControls];
     self.updating = NO;
 }
 
@@ -343,6 +437,7 @@
     self.loupeSlider.doubleValue = magnification;
     self.loupeValueLabel.stringValue = [NSString stringWithFormat:@"%.1f×", magnification];
     self.hintLabel.stringValue = @"Click or drag to place a zoom lens.\nUse Select (V) to reposition or resize.";
+    [self layoutControls];
     self.updating = NO;
 }
 

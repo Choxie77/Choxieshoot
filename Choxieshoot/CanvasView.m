@@ -27,6 +27,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 
 @property (nonatomic, strong) NSMutableArray<Annotation *> *annotations;
 @property (nonatomic, strong) NSMutableArray<CSCanvasSnapshot *> *history;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, id> *redactionCache;
 @property (nonatomic) NSInteger historyIndex;
 @property (nonatomic, strong, nullable) Annotation *previewAnnotation;
 @property (nonatomic) BOOL dragging;
@@ -102,6 +103,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     _editingAnnotationIndex = NSNotFound;
     _selectedOCRIndexes = [NSIndexSet indexSet];
     _hoveredOCRIndex = NSNotFound;
+    _redactionCache = [NSMutableDictionary dictionary];
     self.wantsLayer = YES;
 }
 
@@ -114,12 +116,14 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     }
     [self cancelActiveTextEditor];
     _backgroundImage = nil;
+    [self.redactionCache removeAllObjects];
     [self.history removeAllObjects];
     [_annotations removeAllObjects];
     self.previewAnnotation = nil;
     self.ocrObservations = nil;
     self.ocrBarcodes = nil;
     self.hoverColor = nil;
+    self.layer.contents = nil;
 }
 
 - (void)dealloc {
@@ -128,6 +132,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 
 - (void)setBackgroundImage:(NSImage *)backgroundImage {
     _backgroundImage = backgroundImage;
+    [self.redactionCache removeAllObjects];
     if (self.history.count == 1 && self.historyIndex == 0 && self.history[0].annotations.count == 0) {
         self.history[0].backgroundImage = backgroundImage;
         self.history[0].canvasSize = self.bounds.size;
@@ -425,6 +430,9 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     if (snap.backgroundImage != nil) {
         _backgroundImage = snap.backgroundImage;
     }
+    if (imageChanged) {
+        [self.redactionCache removeAllObjects];
+    }
     if (imageChanged && !NSEqualSizes(snap.canvasSize, NSZeroSize)) {
         [self setFrameSize:snap.canvasSize];
         if ([self.delegate respondsToSelector:@selector(canvasView:didResizeCanvasToImage:)] && _backgroundImage != nil) {
@@ -544,6 +552,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     }
 
     _backgroundImage = croppedImage;
+    [self.redactionCache removeAllObjects];
     [self setFrameSize:clamped.size];
     [self recordSnapshot];
     self.currentTool = ToolTypeSelect;
@@ -1014,102 +1023,140 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
         return;
     }
 
-    size_t imgW = CGImageGetWidth(cgImage);
-    size_t imgH = CGImageGetHeight(cgImage);
-    if (imgW == 0 || imgH == 0) {
-        return;
-    }
+    NSString *cacheKey = [NSString stringWithFormat:@"%p:%.1f,%.1f,%.1f,%.1f:%.1f:%ld",
+                          annotation, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height,
+                          annotation.lineWidth, (long)annotation.redactMode];
+    CGImageRef cachedPatch = !isPreview ? (__bridge CGImageRef)self.redactionCache[cacheKey] : NULL;
+    CGImageRef createdPatch = NULL;
 
-    CGFloat scaleX = (CGFloat)imgW / MAX(NSWidth(self.bounds), 1.0);
-    CGFloat scaleY = (CGFloat)imgH / MAX(NSHeight(self.bounds), 1.0);
+    if (cachedPatch == NULL) {
+        @autoreleasepool {
+            size_t imgW = CGImageGetWidth(cgImage);
+            size_t imgH = CGImageGetHeight(cgImage);
+            if (imgW == 0 || imgH == 0) {
+                return;
+            }
 
-    NSInteger padPx = (annotation.redactMode == CSRedactModeBlur)
-        ? (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX)) + 2
-        : 2;
-    NSInteger cropMinX = MAX(0, (NSInteger)floor(NSMinX(rect) * scaleX) - padPx);
-    NSInteger cropMinY = MAX(0, (NSInteger)floor((NSHeight(self.bounds) - NSMaxY(rect)) * scaleY) - padPx);
-    NSInteger cropMaxX = MIN((NSInteger)imgW, (NSInteger)ceil(NSMaxX(rect) * scaleX) + padPx);
-    NSInteger cropMaxY = MIN((NSInteger)imgH, (NSInteger)ceil((NSHeight(self.bounds) - NSMinY(rect)) * scaleY) + padPx);
-    size_t cropW = (size_t)MAX(1, cropMaxX - cropMinX);
-    size_t cropH = (size_t)MAX(1, cropMaxY - cropMinY);
+            CGFloat scaleX = (CGFloat)imgW / MAX(NSWidth(self.bounds), 1.0);
+            CGFloat scaleY = (CGFloat)imgH / MAX(NSHeight(self.bounds), 1.0);
 
-    CGImageRef subImage = CGImageCreateWithImageInRect(cgImage, CGRectMake(cropMinX, cropMinY, cropW, cropH));
-    if (subImage == NULL) {
-        return;
-    }
+            NSInteger padPx = (annotation.redactMode == CSRedactModeBlur)
+                ? (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX)) + 2
+                : 2;
+            NSInteger cropMinX = MAX(0, (NSInteger)floor(NSMinX(rect) * scaleX) - padPx);
+            NSInteger cropMinY = MAX(0, (NSInteger)floor((NSHeight(self.bounds) - NSMaxY(rect)) * scaleY) - padPx);
+            NSInteger cropMaxX = MIN((NSInteger)imgW, (NSInteger)ceil(NSMaxX(rect) * scaleX) + padPx);
+            NSInteger cropMaxY = MIN((NSInteger)imgH, (NSInteger)ceil((NSHeight(self.bounds) - NSMinY(rect)) * scaleY) + padPx);
+            size_t cropW = (size_t)MAX(1, cropMaxX - cropMinX);
+            size_t cropH = (size_t)MAX(1, cropMaxY - cropMinY);
 
-    size_t bytesPerRow = cropW * 4;
-    uint8_t *buf = (uint8_t *)calloc(cropH, bytesPerRow);
-    if (buf == NULL) {
-        CGImageRelease(subImage);
-        return;
-    }
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef bmp = CGBitmapContextCreate(buf, cropW, cropH, 8, bytesPerRow, cs, kCGImageAlphaPremultipliedLast);
-    if (bmp != NULL) {
-        CGContextDrawImage(bmp, CGRectMake(0, 0, cropW, cropH), subImage);
-        CGContextRelease(bmp);
-    }
-    CGColorSpaceRelease(cs);
-    CGImageRelease(subImage);
+            CGImageRef subImage = CGImageCreateWithImageInRect(cgImage, CGRectMake(cropMinX, cropMinY, cropW, cropH));
+            if (subImage == NULL) {
+                return;
+            }
 
-    if (annotation.redactMode == CSRedactModeBlur) {
-        // Smooth Frosted Blur sampling over a local neighborhood kernel
-        CGFloat step = 3.0;
-        NSInteger radiusPx = (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX));
-        NSInteger stride = MAX(1, radiusPx / 3);
-        [NSGraphicsContext saveGraphicsState];
-        NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4.0 yRadius:4.0];
-        [clip addClip];
-        for (CGFloat y = NSMinY(rect); y < NSMaxY(rect); y += step) {
-            CGFloat bh = MIN(step + 0.5, NSMaxY(rect) - y);
-            for (CGFloat x = NSMinX(rect); x < NSMaxX(rect); x += step) {
-                CGFloat bw = MIN(step + 0.5, NSMaxX(rect) - x);
-                NSPoint samplePt = NSMakePoint(x + bw * 0.5, y + bh * 0.5);
-                NSInteger cx = (NSInteger)lround(samplePt.x * scaleX) - cropMinX;
-                NSInteger cy = (NSInteger)lround((NSHeight(self.bounds) - samplePt.y) * scaleY) - cropMinY;
-                NSInteger sumR = 0, sumG = 0, sumB = 0, count = 0;
-                for (NSInteger dy = -radiusPx; dy <= radiusPx; dy += stride) {
-                    NSInteger py = MIN(MAX(cy + dy, 0), (NSInteger)cropH - 1);
-                    for (NSInteger dx = -radiusPx; dx <= radiusPx; dx += stride) {
-                        NSInteger px = MIN(MAX(cx + dx, 0), (NSInteger)cropW - 1);
-                        size_t off = (size_t)py * bytesPerRow + (size_t)px * 4;
-                        sumR += buf[off];
-                        sumG += buf[off + 1];
-                        sumB += buf[off + 2];
-                        count++;
+            size_t bytesPerRow = cropW * 4;
+            uint8_t *buf = (uint8_t *)calloc(cropH, bytesPerRow);
+            if (buf == NULL) {
+                CGImageRelease(subImage);
+                return;
+            }
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef bmp = CGBitmapContextCreate(buf, cropW, cropH, 8, bytesPerRow, cs, kCGImageAlphaPremultipliedLast);
+            if (bmp != NULL) {
+                CGContextDrawImage(bmp, CGRectMake(0, 0, cropW, cropH), subImage);
+                CGContextRelease(bmp);
+            }
+            CGImageRelease(subImage);
+
+            BOOL isBlur = (annotation.redactMode == CSRedactModeBlur);
+            CGFloat step = isBlur ? 3.0 : MAX(6.0, round(annotation.lineWidth * 2.5));
+            size_t cols = (size_t)MAX(1, (NSInteger)ceil(NSWidth(rect) / step));
+            size_t rows = (size_t)MAX(1, (NSInteger)ceil(NSHeight(rect) / step));
+            size_t outBytesPerRow = cols * 4;
+            uint8_t *outBuf = (uint8_t *)calloc(rows, outBytesPerRow);
+
+            if (outBuf != NULL) {
+                NSInteger radiusPx = isBlur ? (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX)) : 0;
+                NSInteger stride = isBlur ? MAX(1, radiusPx / 3) : 1;
+
+                for (size_t gy = 0; gy < rows; gy++) {
+                    CGFloat yTopView = NSMaxY(rect) - ((CGFloat)gy + 0.5) * step;
+                    yTopView = MAX(NSMinY(rect), MIN(NSMaxY(rect), yTopView));
+                    NSInteger cy = MIN(MAX((NSInteger)lround((NSHeight(self.bounds) - yTopView) * scaleY) - cropMinY, 0), (NSInteger)cropH - 1);
+
+                    for (size_t gx = 0; gx < cols; gx++) {
+                        CGFloat xView = NSMinX(rect) + ((CGFloat)gx + 0.5) * step;
+                        xView = MAX(NSMinX(rect), MIN(NSMaxX(rect), xView));
+                        NSInteger cx = MIN(MAX((NSInteger)lround(xView * scaleX) - cropMinX, 0), (NSInteger)cropW - 1);
+
+                        size_t dstOff = gy * outBytesPerRow + gx * 4;
+                        if (isBlur) {
+                            NSInteger sumR = 0, sumG = 0, sumB = 0, count = 0;
+                            for (NSInteger dy = -radiusPx; dy <= radiusPx; dy += stride) {
+                                NSInteger py = MIN(MAX(cy + dy, 0), (NSInteger)cropH - 1);
+                                for (NSInteger dx = -radiusPx; dx <= radiusPx; dx += stride) {
+                                    NSInteger px = MIN(MAX(cx + dx, 0), (NSInteger)cropW - 1);
+                                    size_t off = (size_t)py * bytesPerRow + (size_t)px * 4;
+                                    sumR += buf[off];
+                                    sumG += buf[off + 1];
+                                    sumB += buf[off + 2];
+                                    count++;
+                                }
+                            }
+                            if (count > 0) {
+                                outBuf[dstOff]     = (uint8_t)(sumR / count);
+                                outBuf[dstOff + 1] = (uint8_t)(sumG / count);
+                                outBuf[dstOff + 2] = (uint8_t)(sumB / count);
+                                outBuf[dstOff + 3] = 255;
+                            }
+                        } else {
+                            size_t srcOff = (size_t)cy * bytesPerRow + (size_t)cx * 4;
+                            outBuf[dstOff]     = buf[srcOff];
+                            outBuf[dstOff + 1] = buf[srcOff + 1];
+                            outBuf[dstOff + 2] = buf[srcOff + 2];
+                            outBuf[dstOff + 3] = 255;
+                        }
                     }
                 }
-                if (count > 0) {
-                    [[NSColor colorWithSRGBRed:(sumR / (CGFloat)count) / 255.0
-                                         green:(sumG / (CGFloat)count) / 255.0
-                                          blue:(sumB / (CGFloat)count) / 255.0
-                                         alpha:1.0] setFill];
-                    NSRectFill(NSMakeRect(x, y, bw, bh));
+
+                CGContextRef outCtx = CGBitmapContextCreate(outBuf, cols, rows, 8, outBytesPerRow, cs, kCGImageAlphaPremultipliedLast);
+                if (outCtx != NULL) {
+                    createdPatch = CGBitmapContextCreateImage(outCtx);
+                    CGContextRelease(outCtx);
                 }
+                free(outBuf);
             }
-        }
-        [NSGraphicsContext restoreGraphicsState];
-    } else {
-        CGFloat blockSize = MAX(6.0, round(annotation.lineWidth * 2.5));
-        for (CGFloat y = NSMinY(rect); y < NSMaxY(rect); y += blockSize) {
-            CGFloat bh = MIN(blockSize, NSMaxY(rect) - y);
-            for (CGFloat x = NSMinX(rect); x < NSMaxX(rect); x += blockSize) {
-                CGFloat bw = MIN(blockSize, NSMaxX(rect) - x);
-                NSPoint samplePt = NSMakePoint(x + bw * 0.5, y + bh * 0.5);
-                NSInteger px = MIN(MAX((NSInteger)lround(samplePt.x * scaleX) - cropMinX, 0), (NSInteger)cropW - 1);
-                NSInteger py = MIN(MAX((NSInteger)lround((NSHeight(self.bounds) - samplePt.y) * scaleY) - cropMinY, 0), (NSInteger)cropH - 1);
-                size_t offset = (size_t)py * bytesPerRow + (size_t)px * 4;
-                CGFloat r = buf[offset] / 255.0;
-                CGFloat g = buf[offset + 1] / 255.0;
-                CGFloat b = buf[offset + 2] / 255.0;
-                [[NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0] setFill];
-                NSRectFill(NSMakeRect(x, y, bw, bh));
+
+            CGColorSpaceRelease(cs);
+            free(buf);
+
+            if (createdPatch != NULL && !isPreview) {
+                if (self.redactionCache.count > 32) {
+                    [self.redactionCache removeAllObjects];
+                }
+                self.redactionCache[cacheKey] = (__bridge id)createdPatch;
             }
         }
     }
 
-    free(buf);
+    CGImageRef patchToDraw = cachedPatch ?: createdPatch;
+    if (patchToDraw != NULL) {
+        CGContextRef cgCtx = [[NSGraphicsContext currentContext] CGContext];
+        CGContextSaveGState(cgCtx);
+        if (annotation.redactMode == CSRedactModeBlur) {
+            NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4.0 yRadius:4.0];
+            [clip addClip];
+            CGContextSetInterpolationQuality(cgCtx, kCGInterpolationDefault);
+        } else {
+            CGContextSetInterpolationQuality(cgCtx, kCGInterpolationNone);
+        }
+        CGContextDrawImage(cgCtx, NSRectToCGRect(rect), patchToDraw);
+        CGContextRestoreGState(cgCtx);
+    }
+    if (createdPatch != NULL) {
+        CGImageRelease(createdPatch);
+    }
 
     if (isPreview) {
         NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4.0 yRadius:4.0];
@@ -1524,6 +1571,9 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 
 - (void)drawSizeBadge {
     if (self.backgroundImage == nil) {
+        return;
+    }
+    if (NSWidth(self.bounds) < 220.0 || NSHeight(self.bounds) < 120.0) {
         return;
     }
     NSSize imageSize = self.backgroundImage.size;

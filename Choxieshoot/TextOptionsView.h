@@ -13,7 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onRectChange)(BOOL rounded);
 @property (nonatomic, copy, nullable) void (^onCalloutChange)(BOOL speechBubble);
 @property (nonatomic, copy, nullable) void (^onLoupeChange)(CGFloat magnification);
+@property (nonatomic, copy, nullable) void (^onRequestClose)(void);
 
+- (NSSize)preferredSize;
 - (void)setFontSize:(CGFloat)fontSize bold:(BOOL)bold background:(BOOL)background;
 - (void)configureForSpotlightShape:(CSSpotlightShape)shape dimOpacity:(CGFloat)dimOpacity feather:(BOOL)feather;
 - (void)configureForRedactMode:(CSRedactMode)mode;

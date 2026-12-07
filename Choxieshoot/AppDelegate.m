@@ -585,6 +585,7 @@ static void ResetTCCScreenCaptureForApp(void) {
                 if (strongSelf.launcher == closing) {
                     strongSelf.launcher = nil;
                 }
+                [strongSelf trimMemoryIfIdle];
             });
         };
         self.launcher = launcher;
@@ -883,17 +884,49 @@ static void ResetTCCScreenCaptureForApp(void) {
     });
 }
 
+- (void)trimMemoryIfIdle {
+    if (self.editingWindows.count == 0 &&
+        self.videoPreviewWindows.count == 0 &&
+        self.selectionWindow == nil &&
+        !self.isSelecting &&
+        self.activeVideoRecorder == nil &&
+        self.launcher == nil &&
+        self.preferencesWindow == nil) {
+        [[NSURLCache sharedURLCache] removeAllCachedResponses];
+        malloc_zone_pressure_relief(NULL, 0);
+    }
+}
+
+- (NSDictionary<NSValue *, id> *)captureFrozenSnapshotsForAllScreens {
+    NSMutableDictionary<NSValue *, id> *snapshots = [NSMutableDictionary dictionary];
+    for (NSScreen *screen in [NSScreen screens]) {
+        CGImageRef img = CaptureDisplayFrozenExcludingSelf(screen);
+        if (img != NULL) {
+            snapshots[[NSValue valueWithRect:screen.frame]] = CFBridgingRelease(img);
+        }
+    }
+    return snapshots;
+}
+
 - (void)captureFullScreen:(id)sender {
     NSScreen *screen = [self activeScreenForMouse];
     if (screen == nil) {
         return;
+    }
+    NSImage *frozenImage = nil;
+    if (getenv("CS_TEST_MODE") == NULL) {
+        CGImageRef cg = CaptureDisplayFrozenExcludingSelf(screen);
+        if (cg != NULL) {
+            NSDictionary *snap = @{[NSValue valueWithRect:screen.frame]: CFBridgingRelease(cg)};
+            frozenImage = CropTightNSImageFromFrozenImages(snap, screen.frame);
+        }
     }
     CGWindowID belowID = (self.launcher != nil && self.launcher.isVisible && self.launcher.windowNumber > 0)
         ? (CGWindowID)self.launcher.windowNumber
         : kCGNullWindowID;
     [self hideLauncher];
     [self hideEditorsForCapture];
-    [self captureAndEditScreenRect:screen.frame belowWindowID:belowID];
+    [self openEditorForScreenRect:screen.frame preCapturedImage:frozenImage belowWindowID:belowID];
     [self restoreEditorsAfterCaptureToFront:NO];
 }
 
@@ -922,6 +955,14 @@ static void ResetTCCScreenCaptureForApp(void) {
         return;
     }
     self.isSelecting = YES;
+
+    // Freeze the screen BEFORE hiding/activating any window so open menus,
+    // right-click context menus, popovers, and tooltips stay intact!
+    NSDictionary<NSValue *, id> *frozenSnapshots = nil;
+    if (initialMode == CSCaptureModeScreenshot && getenv("CS_TEST_MODE") == NULL) {
+        frozenSnapshots = [self captureFrozenSnapshotsForAllScreens];
+    }
+
     [self hideLauncher];
     [self hideEditorsForCapture];
 
@@ -942,6 +983,7 @@ static void ResetTCCScreenCaptureForApp(void) {
                      : kCGNullWindowID;
                  dispatch_async(dispatch_get_main_queue(), ^{
                      strongSelf.selectionWindow = nil;
+                     [strongSelf trimMemoryIfIdle];
                  });
                  if (mode == CSCaptureModeVideo) {
                      [strongSelf restoreEditorsAfterCaptureToFront:NO];
@@ -959,9 +1001,31 @@ static void ResetTCCScreenCaptureForApp(void) {
                          strongSelf.isSelecting = NO;
                          dispatch_async(dispatch_get_main_queue(), ^{
                              strongSelf.selectionWindow = nil;
+                             [strongSelf trimMemoryIfIdle];
                          });
                          [strongSelf restoreEditorsAfterCaptureToFront:YES];
                      }];
+
+    window.screenshotCompletion = ^(NSRect screenRect, NSImage * _Nullable frozenCroppedImage) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil) {
+            return;
+        }
+        strongSelf.isSelecting = NO;
+        CGWindowID selectionWindowID = (strongSelf.selectionWindow != nil && strongSelf.selectionWindow.windowNumber > 0)
+            ? (CGWindowID)strongSelf.selectionWindow.windowNumber
+            : kCGNullWindowID;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            strongSelf.selectionWindow = nil;
+            [strongSelf trimMemoryIfIdle];
+        });
+        [strongSelf openEditorForScreenRect:screenRect preCapturedImage:frozenCroppedImage belowWindowID:selectionWindowID];
+        [strongSelf restoreEditorsAfterCaptureToFront:NO];
+    };
+
+    if (frozenSnapshots.count > 0) {
+        [window setFrozenScreenSnapshots:frozenSnapshots];
+    }
 
     self.selectionWindow = window;
     [window orderFrontRegardless];
@@ -1116,6 +1180,7 @@ static void ResetTCCScreenCaptureForApp(void) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         dispatch_async(dispatch_get_main_queue(), ^{
             [strongSelf.videoPreviewWindows removeObjectIdenticalTo:window];
+            [strongSelf trimMemoryIfIdle];
             malloc_zone_pressure_relief(NULL, 0);
         });
     };
@@ -1167,10 +1232,20 @@ static void ResetTCCScreenCaptureForApp(void) {
 }
 
 - (void)captureAndEditScreenRect:(NSRect)screenRect belowWindowID:(CGWindowID)belowWindowID {
+    [self openEditorForScreenRect:screenRect preCapturedImage:nil belowWindowID:belowWindowID];
+}
+
+- (void)openEditorForScreenRect:(NSRect)screenRect
+               preCapturedImage:(nullable NSImage *)preCapturedImage
+                  belowWindowID:(CGWindowID)belowWindowID {
     BOOL testMode = getenv("CS_TEST_MODE") != NULL;
-    self.lastProbeTime = 0;
-    BOOL granted = [self screenRecordingGranted];
-    NSImage *image = CaptureScreenRectBelowWindow(screenRect, belowWindowID);
+    NSImage *image = preCapturedImage;
+    BOOL granted = YES;
+    if (image == nil) {
+        self.lastProbeTime = 0;
+        granted = [self screenRecordingGranted];
+        image = CaptureScreenRectBelowWindow(screenRect, belowWindowID);
+    }
     if (image == nil || (!testMode && !granted)) {
         self.isSelecting = NO;
         self.captureVerified = NO;
@@ -1190,6 +1265,7 @@ static void ResetTCCScreenCaptureForApp(void) {
         // window while AppKit is still finishing the close; defer one turn.
         dispatch_async(dispatch_get_main_queue(), ^{
             [strongSelf.editingWindows removeObjectIdenticalTo:window];
+            [strongSelf trimMemoryIfIdle];
             malloc_zone_pressure_relief(NULL, 0);
         });
     };
@@ -1218,6 +1294,7 @@ static void ResetTCCScreenCaptureForApp(void) {
                 if (strongSelf.preferencesWindow == closing) {
                     strongSelf.preferencesWindow = nil;
                 }
+                [strongSelf trimMemoryIfIdle];
             });
         };
         self.preferencesWindow = prefs;

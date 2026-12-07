@@ -63,7 +63,6 @@ static void ApplyMotionBlurToPixelBuffer(
     size_t height,
     size_t bytesPerRow,
     uint8_t * __restrict prevRaw,
-    uint8_t * __restrict history,
     BOOL *hasHistory,
     CSVideoMotionBlurMode mode
 ) {
@@ -218,8 +217,8 @@ static void ApplyMotionBlurToPixelBuffer(
 @property (nonatomic) CFTimeInterval firstAudioWallOffset;
 
 @property (nonatomic) uint8_t *motionPrevRawBuffer;
-@property (nonatomic) uint8_t *motionHistoryBuffer;
 @property (nonatomic) BOOL hasMotionHistory;
+@property (nonatomic) OSType capturePixelFormat;
 
 @property (nonatomic) CGPoint lastCursorPoint;
 @property (nonatomic) BOOL hasLastCursorPoint;
@@ -317,6 +316,10 @@ static void ApplyMotionBlurToPixelBuffer(
     return self;
 }
 
+- (void)dealloc {
+    [self cleanupMotionBuffers];
+}
+
 - (NSTimeInterval)elapsedSeconds {
     if (!self.isRecording || self.startTime <= 0) {
         return 0.0;
@@ -399,13 +402,29 @@ static void ApplyMotionBlurToPixelBuffer(
     }
     [writer addInput:videoInput];
 
-    NSDictionary *pixelBufferAttrs = @{
-        (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
-        (id)kCVPixelBufferWidthKey: @(rawW),
-        (id)kCVPixelBufferHeightKey: @(rawH),
-        (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
-        (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES
-    };
+    BOOL isTestMode = (getenv("CS_TEST_MODE") != NULL);
+    BOOL useNV12 = NO;
+    if (!isTestMode && self.motionBlurMode == CSVideoMotionBlurModeOff) {
+        if (@available(macOS 12.3, *)) {
+            useNV12 = YES;
+        }
+    }
+    OSType pixFmt = useNV12 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
+    self.capturePixelFormat = pixFmt;
+
+    NSDictionary *pixelBufferAttrs = useNV12
+        ? @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(pixFmt),
+            (id)kCVPixelBufferWidthKey: @(rawW),
+            (id)kCVPixelBufferHeightKey: @(rawH)
+          }
+        : @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(pixFmt),
+            (id)kCVPixelBufferWidthKey: @(rawW),
+            (id)kCVPixelBufferHeightKey: @(rawH),
+            (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
+            (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES
+          };
     AVAssetWriterInputPixelBufferAdaptor *adaptor =
         [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:videoInput
                                                                          sourcePixelBufferAttributes:pixelBufferAttrs];
@@ -441,11 +460,10 @@ static void ApplyMotionBlurToPixelBuffer(
     self.isPaused = NO;
     self.isRecording = YES;
 
-    // Allocate motion blur buffers if enabled
+    // Allocate single motion blur buffer if enabled
     if (self.motionBlurMode != CSVideoMotionBlurModeOff) {
         size_t bufSize = (size_t)rawW * (size_t)rawH * 4;
         self.motionPrevRawBuffer = malloc(bufSize);
-        self.motionHistoryBuffer = malloc(bufSize);
         self.hasMotionHistory = NO;
     }
     self.hasLastCursorPoint = NO;
@@ -459,7 +477,6 @@ static void ApplyMotionBlurToPixelBuffer(
         });
     }
 
-    BOOL isTestMode = (getenv("CS_TEST_MODE") != NULL);
     BOOL startedSCK = NO;
     if (!isTestMode) {
         if (@available(macOS 12.3, *)) {
@@ -542,8 +559,8 @@ static void ApplyMotionBlurToPixelBuffer(
         config.width = strongSelf.outputWidth;
         config.height = strongSelf.outputHeight;
         config.minimumFrameInterval = CMTimeMake(1, (int32_t)strongSelf.fps);
-        config.queueDepth = 5;
-        config.pixelFormat = kCVPixelFormatType_32BGRA;
+        config.queueDepth = 3;
+        config.pixelFormat = strongSelf.capturePixelFormat;
         config.showsCursor = strongSelf.recordCursor;
 
         NSError *streamErr = nil;
@@ -714,10 +731,6 @@ static void ApplyMotionBlurToPixelBuffer(
         free(self.motionPrevRawBuffer);
         self.motionPrevRawBuffer = NULL;
     }
-    if (self.motionHistoryBuffer != NULL) {
-        free(self.motionHistoryBuffer);
-        self.motionHistoryBuffer = NULL;
-    }
     self.hasMotionHistory = NO;
     self.hasLastCursorPoint = NO;
 }
@@ -794,15 +807,13 @@ static void ApplyMotionBlurToPixelBuffer(
 
         // Apply motion-adaptive shutter blur across baseAddress
         if (self.motionBlurMode != CSVideoMotionBlurModeOff &&
-            self.motionPrevRawBuffer != NULL &&
-            self.motionHistoryBuffer != NULL) {
+            self.motionPrevRawBuffer != NULL) {
             BOOL hasHist = self.hasMotionHistory;
             ApplyMotionBlurToPixelBuffer((uint8_t *)baseAddress,
                                          self.outputWidth,
                                          self.outputHeight,
                                          bytesPerRow,
                                          self.motionPrevRawBuffer,
-                                         self.motionHistoryBuffer,
                                          &hasHist,
                                          self.motionBlurMode);
             self.hasMotionHistory = hasHist;
@@ -929,7 +940,6 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                              self.outputHeight,
                                              bytesPerRow,
                                              self.motionPrevRawBuffer,
-                                             self.motionHistoryBuffer,
                                              &hasHist,
                                              self.motionBlurMode);
                 self.hasMotionHistory = hasHist;

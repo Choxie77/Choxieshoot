@@ -1,25 +1,54 @@
 #import "VideoTimelineTrimmerView.h"
 #import "CSTheme.h"
+#import <AVFoundation/AVFoundation.h>
+
+@implementation CSVideoCutSegment
+
+- (instancetype)initWithStartTime:(NSTimeInterval)startTime endTime:(NSTimeInterval)endTime {
+    if ((self = [super init])) {
+        _startTime = startTime;
+        _endTime = endTime;
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[[self class] allocWithZone:zone] initWithStartTime:self.startTime endTime:self.endTime];
+}
+
+@end
 
 typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     CSTrimDragNone = 0,
     CSTrimDragInHandle,
     CSTrimDragOutHandle,
     CSTrimDragPlayhead,
-    CSTrimDragRange
+    CSTrimDragCutLeftHandle,
+    CSTrimDragCutRightHandle,
+    CSTrimDragCutBody,
+    CSTrimDragNewCut
 };
 
 @interface VideoTimelineTrimmerView ()
 
 @property (nonatomic) CSTrimDragTarget activeDrag;
 @property (nonatomic) NSPoint dragStartPoint;
+@property (nonatomic) NSTimeInterval dragStartTime;
 @property (nonatomic) NSTimeInterval dragInitialStartTime;
 @property (nonatomic) NSTimeInterval dragInitialEndTime;
+@property (nonatomic) NSInteger dragCutIndex;
+@property (nonatomic) BOOL hasPreviewNewCut;
+@property (nonatomic) NSTimeInterval previewNewCutStart;
+@property (nonatomic) NSTimeInterval previewNewCutEnd;
+
+@property (nonatomic, strong) NSMutableArray<CSVideoCutSegment *> *mutableCuts;
 @property (nonatomic, strong, nullable) NSTrackingArea *trackingArea;
 
 @property (nonatomic, strong) NSButton *playPauseButton;
 @property (nonatomic, strong) NSButton *inButton;
 @property (nonatomic, strong) NSButton *outButton;
+@property (nonatomic, strong) NSButton *cutButton;
+@property (nonatomic, strong) NSButton *restoreCutButton;
 @property (nonatomic, strong) NSButton *prevFrameButton;
 @property (nonatomic, strong) NSButton *nextFrameButton;
 @property (nonatomic, strong) NSButton *resetButton;
@@ -37,12 +66,20 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
         _trimEndTime = _duration;
         _activeDrag = CSTrimDragNone;
         _isPlaying = NO;
+        _mutableCuts = [NSMutableArray array];
+        _selectedCutIndex = NSNotFound;
+        _dragCutIndex = NSNotFound;
         self.wantsLayer = YES;
 
         [self setupButtons];
         [self layoutButtons];
+        [self updateCutButtonsState];
     }
     return self;
+}
+
+- (NSArray<CSVideoCutSegment *> *)cutSegments {
+    return [self.mutableCuts copy];
 }
 
 - (void)setupButtons {
@@ -65,6 +102,19 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
                                            action:@selector(outClicked:)];
     [self addSubview:self.outButton];
 
+    self.cutButton = [self createButtonWithSymbol:@"scissors"
+                                            title:@"Cut"
+                                          tooltip:@"Cut out a moment at playhead (X) — or Shift+drag on timeline"
+                                           action:@selector(cutClicked:)];
+    self.cutButton.bezelColor = [CSTheme danger];
+    [self addSubview:self.cutButton];
+
+    self.restoreCutButton = [self createButtonWithSymbol:@"trash"
+                                                   title:@""
+                                                 tooltip:@"Remove selected cut section (Delete)"
+                                                  action:@selector(restoreCutClicked:)];
+    [self addSubview:self.restoreCutButton];
+
     self.prevFrameButton = [self createButtonWithSymbol:@"chevron.backward"
                                                   title:@""
                                                 tooltip:@"Step Back 1 Frame (←)"
@@ -79,7 +129,7 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
     self.resetButton = [self createButtonWithSymbol:@"arrow.counterclockwise"
                                               title:@""
-                                            tooltip:@"Reset Trim to Full Video"
+                                            tooltip:@"Reset Trim & All Cuts"
                                              action:@selector(resetClicked:)];
     [self addSubview:self.resetButton];
 }
@@ -103,6 +153,10 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     return btn;
 }
 
+- (void)updateCutButtonsState {
+    self.restoreCutButton.enabled = (self.mutableCuts.count > 0);
+}
+
 - (void)playPauseClicked:(id)sender {
     if (self.onPlayPauseToggle) {
         self.onPlayPauseToggle();
@@ -115,6 +169,14 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
 - (void)outClicked:(id)sender {
     [self setOutPointToCurrentTime];
+}
+
+- (void)cutClicked:(id)sender {
+    [self addCutAtCurrentTime];
+}
+
+- (void)restoreCutClicked:(id)sender {
+    [self removeSelectedCut];
 }
 
 - (void)prevFrameClicked:(id)sender {
@@ -145,13 +207,15 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     CGFloat totalW = NSWidth(self.bounds);
     if (totalW <= 0) { return; }
 
-    CGFloat btnY = 5.0;
+    CGFloat btnY = 6.0;
     CGFloat btnH = 26.0;
 
     // Left buttons
     self.playPauseButton.frame = NSMakeRect(8.0, btnY, 30.0, btnH);
-    self.inButton.frame = NSMakeRect(42.0, btnY, 44.0, btnH);
-    self.outButton.frame = NSMakeRect(90.0, btnY, 44.0, btnH);
+    self.inButton.frame = NSMakeRect(42.0, btnY, 40.0, btnH);
+    self.outButton.frame = NSMakeRect(86.0, btnY, 44.0, btnH);
+    self.cutButton.frame = NSMakeRect(134.0, btnY, 54.0, btnH);
+    self.restoreCutButton.frame = NSMakeRect(192.0, btnY, 26.0, btnH);
 
     // Right buttons
     CGFloat rightX = totalW - 8.0;
@@ -189,6 +253,7 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
         _trimStartTime = 0.0;
     }
     _currentTime = MIN(MAX(_currentTime, 0.0), _duration);
+    [self sanitizeCutsAndNotify:NO];
     self.needsDisplay = YES;
 }
 
@@ -199,20 +264,215 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
 - (void)setTrimStartTime:(NSTimeInterval)trimStartTime {
     _trimStartTime = MIN(MAX(trimStartTime, 0.0), _trimEndTime - 0.05);
+    [self sanitizeCutsAndNotify:YES];
     self.needsDisplay = YES;
 }
 
 - (void)setTrimEndTime:(NSTimeInterval)trimEndTime {
     _trimEndTime = MAX(MIN(trimEndTime, _duration), _trimStartTime + 0.05);
+    [self sanitizeCutsAndNotify:YES];
     self.needsDisplay = YES;
 }
 
 - (BOOL)isTrimmed {
-    return (_trimStartTime > 0.05 || (_duration - _trimEndTime) > 0.05);
+    return (_trimStartTime > 0.05 || (_duration - _trimEndTime) > 0.05 || self.mutableCuts.count > 0);
+}
+
+- (NSTimeInterval)keptDuration {
+    NSTimeInterval span = MAX(0.0, _trimEndTime - _trimStartTime);
+    NSTimeInterval removed = 0.0;
+    for (CSVideoCutSegment *seg in self.mutableCuts) {
+        removed += MAX(0.0, seg.endTime - seg.startTime);
+    }
+    return MAX(0.0, span - removed);
 }
 
 - (NSTimeInterval)trimmedDuration {
-    return MAX(0.0, _trimEndTime - _trimStartTime);
+    return [self keptDuration];
+}
+
+- (NSArray<NSValue *> *)keptTimeRanges {
+    NSTimeInterval s0 = MAX(0.0, _trimStartTime);
+    NSTimeInterval s1 = MAX(s0 + 0.05, MIN(_duration, _trimEndTime));
+    NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+
+    NSTimeInterval cursor = s0;
+    for (CSVideoCutSegment *cut in self.mutableCuts) {
+        NSTimeInterval cStart = MAX(s0, MIN(s1, cut.startTime));
+        NSTimeInterval cEnd = MAX(cStart, MIN(s1, cut.endTime));
+        if (cStart - cursor >= 0.05) {
+            CMTimeRange r = CMTimeRangeMake(CMTimeMakeWithSeconds(cursor, 600),
+                                            CMTimeMakeWithSeconds(cStart - cursor, 600));
+            [ranges addObject:[NSValue valueWithCMTimeRange:r]];
+        }
+        if (cEnd > cursor) {
+            cursor = cEnd;
+        }
+    }
+    if (s1 - cursor >= 0.05) {
+        CMTimeRange r = CMTimeRangeMake(CMTimeMakeWithSeconds(cursor, 600),
+                                        CMTimeMakeWithSeconds(s1 - cursor, 600));
+        [ranges addObject:[NSValue valueWithCMTimeRange:r]];
+    }
+    if (ranges.count == 0) {
+        CMTimeRange fallback = CMTimeRangeMake(CMTimeMakeWithSeconds(s0, 600),
+                                               CMTimeMakeWithSeconds(s1 - s0, 600));
+        [ranges addObject:[NSValue valueWithCMTimeRange:fallback]];
+    }
+    return ranges;
+}
+
+- (void)sanitizeCutsAndNotify:(BOOL)notify {
+    if (self.mutableCuts.count == 0) {
+        self.selectedCutIndex = NSNotFound;
+        [self updateCutButtonsState];
+        return;
+    }
+    NSMutableArray<CSVideoCutSegment *> *valid = [NSMutableArray array];
+    for (CSVideoCutSegment *seg in self.mutableCuts) {
+        NSTimeInterval s = MAX(_trimStartTime, MIN(_trimEndTime, seg.startTime));
+        NSTimeInterval e = MAX(_trimStartTime, MIN(_trimEndTime, seg.endTime));
+        if (e - s >= 0.08) {
+            [valid addObject:[[CSVideoCutSegment alloc] initWithStartTime:s endTime:e]];
+        }
+    }
+    [valid sortUsingComparator:^NSComparisonResult(CSVideoCutSegment *a, CSVideoCutSegment *b) {
+        if (a.startTime < b.startTime) return NSOrderedAscending;
+        if (a.startTime > b.startTime) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+
+    // Merge overlapping or nearly touching cuts
+    NSMutableArray<CSVideoCutSegment *> *merged = [NSMutableArray array];
+    for (CSVideoCutSegment *seg in valid) {
+        CSVideoCutSegment *last = merged.lastObject;
+        if (last != nil && seg.startTime <= last.endTime + 0.02) {
+            last.endTime = MAX(last.endTime, seg.endTime);
+        } else {
+            [merged addObject:seg];
+        }
+    }
+
+    self.mutableCuts = merged;
+    if (self.selectedCutIndex != NSNotFound &&
+        (self.selectedCutIndex < 0 || self.selectedCutIndex >= (NSInteger)self.mutableCuts.count)) {
+        self.selectedCutIndex = self.mutableCuts.count > 0 ? (NSInteger)self.mutableCuts.count - 1 : NSNotFound;
+    }
+    [self updateCutButtonsState];
+    if (notify && self.onCutsChanged) {
+        self.onCutsChanged([self.mutableCuts copy]);
+    }
+}
+
+- (void)addCutAtCurrentTime {
+    NSTimeInterval activeSpan = _trimEndTime - _trimStartTime;
+    if (activeSpan < 0.25) {
+        return;
+    }
+    NSTimeInterval defaultLen = MIN(MAX(self.duration * 0.12, 0.35), MIN(2.0, activeSpan * 0.35));
+    NSTimeInterval candidateStart = MIN(MAX(self.currentTime, _trimStartTime + 0.05), _trimEndTime - 0.15);
+
+    // If playhead is already inside an existing cut, shift start right after it
+    for (CSVideoCutSegment *seg in self.mutableCuts) {
+        if (candidateStart >= seg.startTime - 0.02 && candidateStart < seg.endTime) {
+            candidateStart = MIN(seg.endTime + 0.05, _trimEndTime - 0.15);
+        }
+    }
+    NSTimeInterval candidateEnd = MIN(_trimEndTime - 0.05, candidateStart + defaultLen);
+    if (candidateEnd - candidateStart < 0.10) {
+        // Fallback: try placing right before trimEndTime or in the largest kept range
+        NSArray<NSValue *> *kept = [self keptTimeRanges];
+        CMTimeRange best = kCMTimeRangeZero;
+        Float64 bestDur = 0.0;
+        for (NSValue *v in kept) {
+            CMTimeRange r = v.CMTimeRangeValue;
+            Float64 d = CMTimeGetSeconds(r.duration);
+            if (d > bestDur) {
+                bestDur = d;
+                best = r;
+            }
+        }
+        if (bestDur < 0.20) {
+            return;
+        }
+        Float64 bs = CMTimeGetSeconds(best.start);
+        candidateStart = bs + bestDur * 0.25;
+        candidateEnd = MIN(bs + bestDur * 0.75, candidateStart + defaultLen);
+    }
+    [self addCutFrom:candidateStart to:candidateEnd];
+}
+
+- (BOOL)addCutFrom:(NSTimeInterval)startTime to:(NSTimeInterval)endTime {
+    NSTimeInterval s = MAX(_trimStartTime, MIN(_trimEndTime, MIN(startTime, endTime)));
+    NSTimeInterval e = MAX(_trimStartTime, MIN(_trimEndTime, MAX(startTime, endTime)));
+    if (e - s < 0.08) {
+        return NO;
+    }
+
+    // Check that adding this cut still leaves >= 0.08s of kept video
+    NSMutableArray<CSVideoCutSegment *> *backup = [[NSMutableArray alloc] initWithArray:self.mutableCuts copyItems:YES];
+    [self.mutableCuts addObject:[[CSVideoCutSegment alloc] initWithStartTime:s endTime:e]];
+    [self sanitizeCutsAndNotify:NO];
+    if ([self keptDuration] < 0.08) {
+        self.mutableCuts = backup;
+        [self updateCutButtonsState];
+        return NO;
+    }
+
+    // Select the segment containing (s + e) * 0.5
+    NSTimeInterval mid = (s + e) * 0.5;
+    self.selectedCutIndex = NSNotFound;
+    for (NSInteger i = 0; i < (NSInteger)self.mutableCuts.count; i++) {
+        CSVideoCutSegment *seg = self.mutableCuts[i];
+        if (mid >= seg.startTime - 0.01 && mid <= seg.endTime + 0.01) {
+            self.selectedCutIndex = i;
+            break;
+        }
+    }
+    if (self.selectedCutIndex == NSNotFound && self.mutableCuts.count > 0) {
+        self.selectedCutIndex = (NSInteger)self.mutableCuts.count - 1;
+    }
+
+    [self updateCutButtonsState];
+    if (self.onCutsChanged) {
+        self.onCutsChanged([self.mutableCuts copy]);
+    }
+    self.needsDisplay = YES;
+    return YES;
+}
+
+- (void)removeSelectedCut {
+    if (self.mutableCuts.count == 0) {
+        return;
+    }
+    NSInteger idx = self.selectedCutIndex;
+    if (idx == NSNotFound || idx < 0 || idx >= (NSInteger)self.mutableCuts.count) {
+        idx = (NSInteger)self.mutableCuts.count - 1;
+    }
+    [self.mutableCuts removeObjectAtIndex:(NSUInteger)idx];
+    if (self.mutableCuts.count == 0) {
+        self.selectedCutIndex = NSNotFound;
+    } else {
+        self.selectedCutIndex = MIN(idx, (NSInteger)self.mutableCuts.count - 1);
+    }
+    [self updateCutButtonsState];
+    if (self.onCutsChanged) {
+        self.onCutsChanged([self.mutableCuts copy]);
+    }
+    self.needsDisplay = YES;
+}
+
+- (void)clearCuts {
+    if (self.mutableCuts.count == 0) {
+        return;
+    }
+    [self.mutableCuts removeAllObjects];
+    self.selectedCutIndex = NSNotFound;
+    [self updateCutButtonsState];
+    if (self.onCutsChanged) {
+        self.onCutsChanged(@[]);
+    }
+    self.needsDisplay = YES;
 }
 
 - (void)setInPointToCurrentTime {
@@ -234,10 +494,16 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 }
 
 - (void)resetTrim {
-    self.trimStartTime = 0.0;
-    self.trimEndTime = self.duration;
+    _trimStartTime = 0.0;
+    _trimEndTime = self.duration;
+    [self.mutableCuts removeAllObjects];
+    self.selectedCutIndex = NSNotFound;
+    [self updateCutButtonsState];
     if (self.onTrimChanged) {
         self.onTrimChanged(self.trimStartTime, self.trimEndTime);
+    }
+    if (self.onCutsChanged) {
+        self.onCutsChanged(@[]);
     }
     self.needsDisplay = YES;
 }
@@ -256,9 +522,9 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 #pragma mark - Geometry Helpers
 
 - (NSRect)trackRect {
-    CGFloat leftMargin = 142.0;
-    CGFloat rightMargin = 100.0;
-    CGFloat trackH = 24.0;
+    CGFloat leftMargin = 226.0;
+    CGFloat rightMargin = 102.0;
+    CGFloat trackH = 26.0;
     CGFloat padBottom = 6.0;
     CGFloat totalW = NSWidth(self.bounds);
     CGFloat trackW = MAX(60.0, totalW - leftMargin - rightMargin);
@@ -304,34 +570,68 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
 #pragma mark - Hit Testing
 
-- (CSTrimDragTarget)targetAtPoint:(NSPoint)point {
+- (CSTrimDragTarget)targetAtPoint:(NSPoint)point modifiers:(NSEventModifierFlags)flags cutIndexOut:(NSInteger *)cutIndexOut {
+    if (cutIndexOut != NULL) {
+        *cutIndexOut = NSNotFound;
+    }
     if (NSPointInRect(point, [self inHandleRect])) {
         return CSTrimDragInHandle;
     }
     if (NSPointInRect(point, [self outHandleRect])) {
         return CSTrimDragOutHandle;
     }
+
+    NSRect track = [self trackRect];
+    if (point.y >= track.origin.y - 4.0 && point.y <= NSMaxY(track) + 4.0) {
+        // Check cut edge handles first
+        for (NSInteger i = 0; i < (NSInteger)self.mutableCuts.count; i++) {
+            CSVideoCutSegment *seg = self.mutableCuts[i];
+            CGFloat x0 = [self xForTime:seg.startTime];
+            CGFloat x1 = [self xForTime:seg.endTime];
+            if (fabs(point.x - x0) <= 5.5) {
+                if (cutIndexOut) *cutIndexOut = i;
+                return CSTrimDragCutLeftHandle;
+            }
+            if (fabs(point.x - x1) <= 5.5) {
+                if (cutIndexOut) *cutIndexOut = i;
+                return CSTrimDragCutRightHandle;
+            }
+        }
+    }
+
     if (NSPointInRect(point, [self playheadRect])) {
         return CSTrimDragPlayhead;
     }
-    NSRect track = [self trackRect];
+
     if (NSPointInRect(point, track)) {
-        CGFloat xIn = [self xForTime:self.trimStartTime];
-        CGFloat xOut = [self xForTime:self.trimEndTime];
-        if (point.x > xIn + 8.0 && point.x < xOut - 8.0) {
-            return CSTrimDragPlayhead;
+        for (NSInteger i = 0; i < (NSInteger)self.mutableCuts.count; i++) {
+            CSVideoCutSegment *seg = self.mutableCuts[i];
+            CGFloat x0 = [self xForTime:seg.startTime];
+            CGFloat x1 = [self xForTime:seg.endTime];
+            if (point.x > x0 + 5.5 && point.x < x1 - 5.5) {
+                if (cutIndexOut) *cutIndexOut = i;
+                return CSTrimDragCutBody;
+            }
         }
+        if ((flags & NSEventModifierFlagShift) != 0) {
+            return CSTrimDragNewCut;
+        }
+        return CSTrimDragPlayhead;
     }
     return CSTrimDragNone;
 }
 
 - (void)cursorUpdate:(NSEvent *)event {
     NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
-    CSTrimDragTarget target = [self targetAtPoint:loc];
-    if (target == CSTrimDragInHandle || target == CSTrimDragOutHandle) {
+    NSInteger cutIdx = NSNotFound;
+    CSTrimDragTarget target = [self targetAtPoint:loc modifiers:event.modifierFlags cutIndexOut:&cutIdx];
+    if (target == CSTrimDragInHandle || target == CSTrimDragOutHandle ||
+        target == CSTrimDragCutLeftHandle || target == CSTrimDragCutRightHandle) {
         [[NSCursor resizeLeftRightCursor] set];
-    } else if (target == CSTrimDragPlayhead) {
-        [[NSCursor arrowCursor] set];
+    } else if (target == CSTrimDragCutBody) {
+        [[NSCursor openHandCursor] set];
+    } else if (target == CSTrimDragNewCut) {
+        [[NSCursor crosshairCursor] set];
     } else {
         [[NSCursor arrowCursor] set];
     }
@@ -343,27 +643,70 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
 #pragma mark - Mouse Events
 
+- (void)rightMouseDown:(NSEvent *)event {
+    NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect track = [self trackRect];
+    if (NSPointInRect(loc, track)) {
+        NSTimeInterval t = [self timeForX:loc.x];
+        NSInteger hitCut = NSNotFound;
+        for (NSInteger i = 0; i < (NSInteger)self.mutableCuts.count; i++) {
+            CSVideoCutSegment *seg = self.mutableCuts[i];
+            if (t >= seg.startTime && t <= seg.endTime) {
+                hitCut = i;
+                break;
+            }
+        }
+        if (hitCut != NSNotFound) {
+            self.selectedCutIndex = hitCut;
+            self.needsDisplay = YES;
+            NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Cut"];
+            NSMenuItem *delItem = [[NSMenuItem alloc] initWithTitle:@"Remove This Cut"
+                                                             action:@selector(removeSelectedCut)
+                                                      keyEquivalent:@""];
+            delItem.target = self;
+            [menu addItem:delItem];
+            if (self.mutableCuts.count > 1) {
+                NSMenuItem *clearItem = [[NSMenuItem alloc] initWithTitle:@"Clear All Cuts"
+                                                                   action:@selector(clearCuts)
+                                                            keyEquivalent:@""];
+                clearItem.target = self;
+                [menu addItem:clearItem];
+            }
+            [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+            return;
+        }
+    }
+    [super rightMouseDown:event];
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
     self.dragStartPoint = loc;
+    self.dragStartTime = [self timeForX:loc.x];
     self.dragInitialStartTime = self.trimStartTime;
     self.dragInitialEndTime = self.trimEndTime;
 
-    self.activeDrag = [self targetAtPoint:loc];
+    NSInteger cutIdx = NSNotFound;
+    self.activeDrag = [self targetAtPoint:loc modifiers:event.modifierFlags cutIndexOut:&cutIdx];
+    self.dragCutIndex = cutIdx;
 
-    if (self.activeDrag == CSTrimDragNone) {
-        NSRect track = [self trackRect];
-        if (NSPointInRect(loc, track)) {
-            NSTimeInterval t = [self timeForX:loc.x];
-            self.currentTime = t;
-            self.activeDrag = CSTrimDragPlayhead;
-            if (self.onSeek) {
-                self.onSeek(t);
-            }
+    if (cutIdx != NSNotFound && cutIdx >= 0 && cutIdx < (NSInteger)self.mutableCuts.count) {
+        self.selectedCutIndex = cutIdx;
+        self.dragInitialStartTime = self.mutableCuts[cutIdx].startTime;
+        self.dragInitialEndTime = self.mutableCuts[cutIdx].endTime;
+    } else if (self.activeDrag == CSTrimDragPlayhead) {
+        NSTimeInterval t = [self timeForX:loc.x];
+        self.currentTime = t;
+        if (self.onSeek) {
+            self.onSeek(t);
         }
+    } else if (self.activeDrag == CSTrimDragNewCut) {
+        self.hasPreviewNewCut = YES;
+        self.previewNewCutStart = self.dragStartTime;
+        self.previewNewCutEnd = self.dragStartTime;
     }
 
-    if (self.onScrubbingStateChanged && self.activeDrag != CSTrimDragNone) {
+    if (self.onScrubbingStateChanged && self.activeDrag != CSTrimDragNone && self.activeDrag != CSTrimDragNewCut) {
         self.onScrubbingStateChanged(YES);
     }
     self.needsDisplay = YES;
@@ -406,23 +749,71 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
             }
             break;
         }
-        case CSTrimDragRange: {
-            NSRect track = [self trackRect];
-            CGFloat deltaFrac = (loc.x - self.dragStartPoint.x) / track.size.width;
-            NSTimeInterval deltaT = deltaFrac * self.duration;
-            NSTimeInterval span = self.dragInitialEndTime - self.dragInitialStartTime;
-            NSTimeInterval newIn = self.dragInitialStartTime + deltaT;
-            if (newIn < 0.0) {
-                newIn = 0.0;
+        case CSTrimDragCutLeftHandle: {
+            if (self.dragCutIndex >= 0 && self.dragCutIndex < (NSInteger)self.mutableCuts.count) {
+                CSVideoCutSegment *seg = self.mutableCuts[self.dragCutIndex];
+                NSTimeInterval minBound = self.trimStartTime;
+                if (self.dragCutIndex > 0) {
+                    minBound = MAX(minBound, self.mutableCuts[self.dragCutIndex - 1].endTime + 0.05);
+                }
+                NSTimeInterval nextStart = MIN(MAX(t, minBound), seg.endTime - 0.08);
+                seg.startTime = nextStart;
+                self.currentTime = nextStart;
+                if (self.onSeek) {
+                    self.onSeek(nextStart);
+                }
+                if (self.onCutsChanged) {
+                    self.onCutsChanged([self.mutableCuts copy]);
+                }
             }
-            if (newIn + span > self.duration) {
-                newIn = self.duration - span;
+            break;
+        }
+        case CSTrimDragCutRightHandle: {
+            if (self.dragCutIndex >= 0 && self.dragCutIndex < (NSInteger)self.mutableCuts.count) {
+                CSVideoCutSegment *seg = self.mutableCuts[self.dragCutIndex];
+                NSTimeInterval maxBound = self.trimEndTime;
+                if (self.dragCutIndex + 1 < (NSInteger)self.mutableCuts.count) {
+                    maxBound = MIN(maxBound, self.mutableCuts[self.dragCutIndex + 1].startTime - 0.05);
+                }
+                NSTimeInterval nextEnd = MAX(MIN(t, maxBound), seg.startTime + 0.08);
+                seg.endTime = nextEnd;
+                self.currentTime = nextEnd;
+                if (self.onSeek) {
+                    self.onSeek(nextEnd);
+                }
+                if (self.onCutsChanged) {
+                    self.onCutsChanged([self.mutableCuts copy]);
+                }
             }
-            self.trimStartTime = newIn;
-            self.trimEndTime = newIn + span;
-            if (self.onTrimChanged) {
-                self.onTrimChanged(self.trimStartTime, self.trimEndTime);
+            break;
+        }
+        case CSTrimDragCutBody: {
+            if (self.dragCutIndex >= 0 && self.dragCutIndex < (NSInteger)self.mutableCuts.count) {
+                CSVideoCutSegment *seg = self.mutableCuts[self.dragCutIndex];
+                NSTimeInterval deltaT = t - self.dragStartTime;
+                NSTimeInterval span = self.dragInitialEndTime - self.dragInitialStartTime;
+                NSTimeInterval minBound = self.trimStartTime;
+                if (self.dragCutIndex > 0) {
+                    minBound = MAX(minBound, self.mutableCuts[self.dragCutIndex - 1].endTime + 0.05);
+                }
+                NSTimeInterval maxBound = self.trimEndTime;
+                if (self.dragCutIndex + 1 < (NSInteger)self.mutableCuts.count) {
+                    maxBound = MIN(maxBound, self.mutableCuts[self.dragCutIndex + 1].startTime - 0.05);
+                }
+                NSTimeInterval newStart = MIN(MAX(self.dragInitialStartTime + deltaT, minBound), maxBound - span);
+                seg.startTime = newStart;
+                seg.endTime = newStart + span;
+                if (self.onCutsChanged) {
+                    self.onCutsChanged([self.mutableCuts copy]);
+                }
             }
+            break;
+        }
+        case CSTrimDragNewCut: {
+            NSTimeInterval clampedT = MIN(MAX(t, self.trimStartTime), self.trimEndTime);
+            NSTimeInterval clampedStart = MIN(MAX(self.dragStartTime, self.trimStartTime), self.trimEndTime);
+            self.previewNewCutStart = MIN(clampedStart, clampedT);
+            self.previewNewCutEnd = MAX(clampedStart, clampedT);
             break;
         }
         default:
@@ -432,11 +823,19 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    if (self.activeDrag != CSTrimDragNone) {
-        self.activeDrag = CSTrimDragNone;
-        if (self.onScrubbingStateChanged) {
-            self.onScrubbingStateChanged(NO);
+    CSTrimDragTarget finishedDrag = self.activeDrag;
+    self.activeDrag = CSTrimDragNone;
+    self.dragCutIndex = NSNotFound;
+
+    if (finishedDrag == CSTrimDragNewCut && self.hasPreviewNewCut) {
+        NSTimeInterval s = self.previewNewCutStart;
+        NSTimeInterval e = self.previewNewCutEnd;
+        self.hasPreviewNewCut = NO;
+        if (e - s >= 0.08) {
+            [self addCutFrom:s to:e];
         }
+    } else if (finishedDrag != CSTrimDragNone && self.onScrubbingStateChanged) {
+        self.onScrubbingStateChanged(NO);
     }
     self.needsDisplay = YES;
 }
@@ -454,12 +853,48 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 
 #pragma mark - Drawing
 
+- (void)drawCutOverlayRect:(NSRect)cutRect selected:(BOOL)selected inTrack:(NSRect)track {
+    if (NSWidth(cutRect) < 2.0) {
+        return;
+    }
+    NSColor *danger = [CSTheme danger];
+    [[danger colorWithAlphaComponent:(selected ? 0.44 : 0.34)] setFill];
+    NSRectFillUsingOperation(cutRect, NSCompositingOperationSourceOver);
+
+    // Diagonal hatch stripes inside cut segment
+    [NSGraphicsContext saveGraphicsState];
+    [[NSBezierPath bezierPathWithRect:cutRect] addClip];
+    NSBezierPath *hatch = [NSBezierPath bezierPath];
+    CGFloat h = NSHeight(cutRect);
+    for (CGFloat hx = NSMinX(cutRect) - h; hx < NSMaxX(cutRect) + h; hx += 8.0) {
+        [hatch moveToPoint:NSMakePoint(hx, NSMinY(cutRect))];
+        [hatch lineToPoint:NSMakePoint(hx + h, NSMaxY(cutRect))];
+    }
+    hatch.lineWidth = 1.2;
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.25] setStroke];
+    [hatch stroke];
+    [NSGraphicsContext restoreGraphicsState];
+
+    // Cut border & edge grips
+    NSBezierPath *border = [NSBezierPath bezierPathWithRect:cutRect];
+    border.lineWidth = selected ? 1.8 : 1.2;
+    [(selected ? [NSColor whiteColor] : danger) setStroke];
+    [border stroke];
+
+    CGFloat gripW = 4.0;
+    NSRect leftGrip = NSMakeRect(NSMinX(cutRect), NSMinY(track), MIN(gripW, NSWidth(cutRect) * 0.4), NSHeight(track));
+    NSRect rightGrip = NSMakeRect(NSMaxX(cutRect) - MIN(gripW, NSWidth(cutRect) * 0.4), NSMinY(track), MIN(gripW, NSWidth(cutRect) * 0.4), NSHeight(track));
+    [danger setFill];
+    NSRectFill(leftGrip);
+    NSRectFill(rightGrip);
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     [self layoutButtons];
     NSRect track = [self trackRect];
 
     // 1. Text Labels Header (Time Readouts)
-    CGFloat labelY = NSMaxY(track) + 3.0;
+    CGFloat labelY = NSMaxY(track) + 5.0;
     NSDictionary *labelAttr = @{
         NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium],
         NSForegroundColorAttributeName: [CSTheme mutedText]
@@ -478,17 +913,24 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     [inStr drawAtPoint:NSMakePoint(track.origin.x, labelY) withAttributes:labelAttr];
 
     // Center label: Playhead & cut info
-    NSTimeInterval cutDuration = self.duration - [self trimmedDuration];
+    NSTimeInterval kept = [self keptDuration];
+    NSTimeInterval cutDuration = self.duration - kept;
     NSString *centerStr;
-    if (cutDuration > 0.05) {
+    if (self.mutableCuts.count > 0) {
+        centerStr = [NSString stringWithFormat:@"✂ Kept %@ (%lu %@ · -%.1fs)",
+                     [self stringForSeconds:kept],
+                     (unsigned long)self.mutableCuts.count,
+                     self.mutableCuts.count == 1 ? @"cut" : @"cuts",
+                     cutDuration];
+    } else if (cutDuration > 0.05) {
         centerStr = [NSString stringWithFormat:@"✂ %@ (cut %.1fs)",
-                     [self stringForSeconds:[self trimmedDuration]], cutDuration];
+                     [self stringForSeconds:kept], cutDuration];
     } else {
         centerStr = [NSString stringWithFormat:@"▶ %@", [self stringForSeconds:self.currentTime]];
     }
     NSSize centerSize = [centerStr sizeWithAttributes:accentAttr];
     CGFloat centerX = floor(NSMidX(track) - centerSize.width / 2.0);
-    [centerStr drawAtPoint:NSMakePoint(centerX, labelY) withAttributes:cutDuration > 0.05 ? accentAttr : boldAttr];
+    [centerStr drawAtPoint:NSMakePoint(centerX, labelY) withAttributes:(cutDuration > 0.05 ? accentAttr : boldAttr)];
 
     // Right label: Out point / total
     NSString *outStr = [NSString stringWithFormat:@"Out %@ / %@",
@@ -528,6 +970,21 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     NSBezierPath *activeFill = [NSBezierPath bezierPathWithRect:activeRect];
     [[[CSTheme accent] colorWithAlphaComponent:0.25] setFill];
     [activeFill fill];
+
+    // 4b. Cut-out segments inside active range
+    for (NSInteger i = 0; i < (NSInteger)self.mutableCuts.count; i++) {
+        CSVideoCutSegment *seg = self.mutableCuts[i];
+        CGFloat cx0 = [self xForTime:seg.startTime];
+        CGFloat cx1 = [self xForTime:seg.endTime];
+        NSRect cutRect = NSMakeRect(cx0, track.origin.y, MAX(2.0, cx1 - cx0), track.size.height);
+        [self drawCutOverlayRect:cutRect selected:(i == self.selectedCutIndex) inTrack:track];
+    }
+    if (self.hasPreviewNewCut) {
+        CGFloat px0 = [self xForTime:self.previewNewCutStart];
+        CGFloat px1 = [self xForTime:self.previewNewCutEnd];
+        NSRect pRect = NSMakeRect(px0, track.origin.y, MAX(2.0, px1 - px0), track.size.height);
+        [self drawCutOverlayRect:pRect selected:YES inTrack:track];
+    }
 
     // Top and bottom borders on active range
     NSBezierPath *activeBorders = [NSBezierPath bezierPath];

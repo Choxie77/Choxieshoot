@@ -21,10 +21,32 @@ NS_ASSUME_NONNULL_BEGIN
                                     completionQueue:(nullable dispatch_queue_t)completionQueue
                                          completion:(void (^)(BOOL success, NSError * _Nullable error))completion;
 
+/// Exports a video keeping multiple chronological time ranges (supporting middle cuts).
++ (nullable AVAssetExportSession *)exportVideoAtURL:(NSURL *)sourceURL
+                                     keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
+                                           cropRect:(CGRect)cropPixelRect
+                                           rotation:(NSInteger)rotationDegrees
+                                      playbackSpeed:(CGFloat)playbackSpeed
+                                          muteAudio:(BOOL)muteAudio
+                                     destinationURL:(NSURL *)destinationURL
+                                    progressHandler:(nullable void (^)(float progress))progressHandler
+                                    completionQueue:(nullable dispatch_queue_t)completionQueue
+                                         completion:(void (^)(BOOL success, NSError * _Nullable error))completion;
+
 /// Synchronous export helper with full editing options.
 + (BOOL)exportVideoSynchronousAtURL:(NSURL *)sourceURL
                       trimStartTime:(NSTimeInterval)startTime
                         trimEndTime:(NSTimeInterval)endTime
+                           cropRect:(CGRect)cropPixelRect
+                           rotation:(NSInteger)rotationDegrees
+                      playbackSpeed:(CGFloat)playbackSpeed
+                          muteAudio:(BOOL)muteAudio
+                     destinationURL:(NSURL *)destinationURL
+                              error:(NSError * _Nullable * _Nullable)error;
+
+/// Synchronous multi-segment export helper.
++ (BOOL)exportVideoSynchronousAtURL:(NSURL *)sourceURL
+                     keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
                            cropRect:(CGRect)cropPixelRect
                            rotation:(NSInteger)rotationDegrees
                       playbackSpeed:(CGFloat)playbackSpeed
@@ -45,10 +67,32 @@ NS_ASSUME_NONNULL_BEGIN
                           completionQueue:(nullable dispatch_queue_t)completionQueue
                                completion:(void (^)(BOOL success, NSError * _Nullable error))completion;
 
+/// Exports multiple kept time ranges to an animated GIF.
++ (nullable void (^)(void))exportGifAtURL:(NSURL *)sourceURL
+                           keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
+                                 cropRect:(CGRect)cropPixelRect
+                                 rotation:(NSInteger)rotationDegrees
+                            playbackSpeed:(CGFloat)playbackSpeed
+                                      fps:(CGFloat)fps
+                           destinationURL:(NSURL *)destinationURL
+                          progressHandler:(nullable void (^)(float progress))progressHandler
+                          completionQueue:(nullable dispatch_queue_t)completionQueue
+                               completion:(void (^)(BOOL success, NSError * _Nullable error))completion;
+
 /// Synchronous GIF export helper.
 + (BOOL)exportGifSynchronousAtURL:(NSURL *)sourceURL
                     trimStartTime:(NSTimeInterval)startTime
                       trimEndTime:(NSTimeInterval)endTime
+                         cropRect:(CGRect)cropPixelRect
+                         rotation:(NSInteger)rotationDegrees
+                    playbackSpeed:(CGFloat)playbackSpeed
+                              fps:(CGFloat)fps
+                   destinationURL:(NSURL *)destinationURL
+                            error:(NSError * _Nullable * _Nullable)error;
+
+/// Synchronous multi-segment GIF export helper.
++ (BOOL)exportGifSynchronousAtURL:(NSURL *)sourceURL
+                   keptTimeRanges:(NSArray<NSValue *> *)keptTimeRanges
                          cropRect:(CGRect)cropPixelRect
                          rotation:(NSInteger)rotationDegrees
                     playbackSpeed:(CGFloat)playbackSpeed

@@ -95,6 +95,15 @@ typedef void (^VideoPreviewCloseBlock)(VideoPreviewWindow *window);
 /// Programmatically configure trim points (for testing and automation).
 - (void)setTrimStart:(NSTimeInterval)start end:(NSTimeInterval)end;
 
+/// Returns kept time ranges (outer trim minus all interior cut sections).
+- (NSArray<NSValue *> *)keptTimeRanges;
+
+/// Programmatically add an interior cut-out section [start, end].
+- (BOOL)addCutStart:(NSTimeInterval)start end:(NSTimeInterval)end;
+
+/// Removes all interior cut-out sections.
+- (void)clearCuts;
+
 /// Programmatically configure crop rectangle (in source video pixels).
 - (void)setCropPixelRect:(CGRect)pixelRect;
 

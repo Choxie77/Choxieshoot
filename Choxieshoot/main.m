@@ -1008,20 +1008,35 @@ static int RunVideoTest(void) {
                 NSImage *stillFrame = [preview currentFrameImage];
                 BOOL frameCaptureOK = (stillFrame != nil && stillFrame.size.width >= 100 && stillFrame.size.height >= 100);
 
-                // 10. Verify reloading video in editor
+                // 10. Verify multi-segment middle cut (cut out 0.25..0.55 from 0.0..0.9)
+                [preview setRotationDegrees:0];
+                [preview setPlaybackSpeed:1.0];
+                [preview setAudioMuted:NO];
+                [preview setCropPixelRect:CGRectMake(0, 0, preview.videoNaturalSize.width, preview.videoNaturalSize.height)];
+                [preview setTrimStart:0.0 end:0.9];
+                BOOL addedMidCut = [preview addCutStart:0.25 end:0.55];
+                NSURL *midCutURL = [NSURL fileURLWithPath:@"/tmp/choxieshoot-videotest-midcut.mp4"];
+                [[NSFileManager defaultManager] removeItemAtURL:midCutURL error:nil];
+                BOOL midCutSaveOK = addedMidCut && [preview saveVideoToURL:midCutURL error:nil];
+                AVURLAsset *midCutAsset = [AVURLAsset URLAssetWithURL:midCutURL options:nil];
+                Float64 midCutDur = CMTimeGetSeconds(midCutAsset.duration);
+                BOOL midCutDurOK = midCutSaveOK && (midCutDur > 0.35 && midCutDur < 0.78);
+                [preview clearCuts];
+
+                // 11. Verify reloading video in editor
                 BOOL reloadOK = [preview loadVideoURL:editedURL];
 
                 [preview close];
 
-                BOOL allOK = modeInitOK && modeToggleOK && started && hasFtyp && hasVideoTrack && copyOK && saveOK && autoExtOK && fileWithExtExists && buttonsNoOverlap && editSaveOK && cropDimensionsOK && trimDurationOK && centerCropOK && swapAspectOK && rotationOK && speedOK && muteOK && gifOK && frameCaptureOK && reloadOK;
-                printf("videotest: modeToggle=%d started=%d bytes=%lu ftyp=%d videoTrack=%d copy=%d save=%d autoExt=%d noOverlap=%d cutCropSave=%d cropSize=%.0fx%.0f dur=%.2fs centerCrop=%d swapAspect=%d rotation=%d (%.0fx%.0f) speed=%.2fs mute=%d gif=%d (%lu bytes) frame=%d (%.0fx%.0f) reload=%d -> %s\n",
+                BOOL allOK = modeInitOK && modeToggleOK && started && hasFtyp && hasVideoTrack && copyOK && saveOK && autoExtOK && fileWithExtExists && buttonsNoOverlap && editSaveOK && cropDimensionsOK && trimDurationOK && centerCropOK && swapAspectOK && rotationOK && speedOK && muteOK && gifOK && frameCaptureOK && midCutDurOK && reloadOK;
+                printf("videotest: modeToggle=%d started=%d bytes=%lu ftyp=%d videoTrack=%d copy=%d save=%d autoExt=%d noOverlap=%d cutCropSave=%d cropSize=%.0fx%.0f dur=%.2fs centerCrop=%d swapAspect=%d rotation=%d (%.0fx%.0f) speed=%.2fs mute=%d gif=%d (%lu bytes) frame=%d (%.0fx%.0f) midCut=%d(%.2fs) reload=%d -> %s\n",
                        (modeInitOK && modeToggleOK), started, (unsigned long)mp4Data.length,
                        hasFtyp, hasVideoTrack, copyOK, saveOK, (autoExtOK && fileWithExtExists), buttonsNoOverlap,
                        editSaveOK, fabs(editedSize.width), fabs(editedSize.height), editedDur,
                        centerCropOK, swapAspectOK, rotationOK, fabs(rotSize.width), fabs(rotSize.height),
                        speedDur, muteOK, gifOK, (unsigned long)gifData.length,
                        frameCaptureOK, stillFrame.size.width, stillFrame.size.height,
-                       reloadOK,
+                       midCutDurOK, midCutDur, reloadOK,
                        allOK ? "ok" : "FAILED");
                 exit(allOK ? 0 : 4);
             }];
@@ -1281,6 +1296,75 @@ static int RunOCRCancelTest(void) {
     }
 }
 
+static int RunTinyPopupTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        // Create a tiny 100x50 screenshot with legible text for OCR
+        NSImage *tinyImg = [[NSImage alloc] initWithSize:NSMakeSize(100, 50)];
+        [tinyImg lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 100, 50));
+        [@"OK 42" drawAtPoint:NSMakePoint(8, 12) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:22 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: [NSColor blackColor]
+        }];
+        [tinyImg unlockFocus];
+
+        NSScreen *mainScr = [NSScreen mainScreen] ?: [NSScreen screens].firstObject;
+        NSRect vis = mainScr.visibleFrame;
+        NSRect captureRect = NSMakeRect(NSMinX(vis) + 140.0, NSMidY(vis), 100.0, 50.0);
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:captureRect image:tinyImg];
+        [editor makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+
+        NSRect canvasFrame = [editor canvasScreenFrameForTesting];
+
+        // 1. Curved arrow popup
+        [editor selectToolForTesting:ToolTypeArrow];
+        NSRect arrowPopup = [editor activePopupScreenFrameForTesting];
+        BOOL arrowOK = !NSIsEmptyRect(arrowPopup) && !NSIntersectsRect(arrowPopup, canvasFrame);
+
+        // 2. Color picker popup
+        [editor showColorInspectorForTesting:[NSColor systemTealColor]];
+        NSRect colorPopup = [editor activePopupScreenFrameForTesting];
+        BOOL colorOK = !NSIsEmptyRect(colorPopup) && !NSIntersectsRect(colorPopup, canvasFrame);
+
+        // 3. Text options popup
+        [editor showTextToolForTesting];
+        NSRect textPopup = [editor activePopupScreenFrameForTesting];
+        BOOL textOK = !NSIsEmptyRect(textPopup) && !NSIntersectsRect(textPopup, canvasFrame);
+
+        // 4. OCR popup
+        __block BOOL ocrFound = NO;
+        __block BOOL ocrPopupOK = NO;
+        [editor openTextRecognizerWithCompletion:^(BOOL foundText) {
+            ocrFound = foundText;
+            NSRect ocrPopup = [editor activePopupScreenFrameForTesting];
+            ocrPopupOK = foundText && !NSIsEmptyRect(ocrPopup) && !NSIntersectsRect(ocrPopup, canvasFrame);
+            BOOL allOK = arrowOK && colorOK && textOK && ocrPopupOK;
+            printf("tinypopuptest: arrowNoBlock=%d colorNoBlock=%d textNoBlock=%d ocrFound=%d ocrNoBlock=%d -> %s\n",
+                   arrowOK, colorOK, textOK, ocrFound, ocrPopupOK,
+                   allOK ? "ok" : "FAILED");
+            [editor close];
+            [NSApp terminate:nil];
+            exit(allOK ? 0 : 6);
+        }];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            fprintf(stderr, "tinypopuptest: timed out waiting for OCR\n");
+            [editor close];
+            exit(7);
+        });
+
+        [app run];
+        return 0;
+    }
+}
+
 static int RunSelectionCancelTest(void) {
     @autoreleasepool {
         printf("--- Starting SelectionCancelTest ---\n");
@@ -1380,6 +1464,9 @@ int main(int argc, const char *argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--selectioncanceltest") == 0) {
             return RunSelectionCancelTest();
+        }
+        if (argc > 1 && strcmp(argv[1], "--tinypopuptest") == 0) {
+            return RunTinyPopupTest();
         }
         if (argc > 2 && strcmp(argv[1], "--edit-video") == 0) {
             NSString *videoPath = [NSString stringWithUTF8String:argv[2]];

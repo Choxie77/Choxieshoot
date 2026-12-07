@@ -280,7 +280,7 @@ static const CGFloat kCompactThreshold = 1110.0;
 
 @interface ToolbarView ()
 
-@property (nonatomic, strong) NSVisualEffectView *backdropView;
+@property (nonatomic, strong) NSView *backdropView;
 @property (nonatomic, strong) NSView *toolsCapsule;
 @property (nonatomic, strong) NSView *paletteCapsule;
 @property (nonatomic, strong) NSView *actionsCapsule;
@@ -355,10 +355,9 @@ static const CGFloat kCompactThreshold = 1110.0;
 - (void)commonInit {
     self.wantsLayer = YES;
 
-    self.backdropView = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
-    self.backdropView.material = NSVisualEffectMaterialHeaderView;
-    self.backdropView.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-    self.backdropView.state = NSVisualEffectStateActive;
+    self.backdropView = [[NSView alloc] initWithFrame:self.bounds];
+    self.backdropView.wantsLayer = YES;
+    self.backdropView.layer.backgroundColor = [CSTheme controlSurface].CGColor;
     self.backdropView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:self.backdropView];
 
@@ -482,7 +481,7 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     [self addSubview:self.fillButton];
 
     self.dashedButton = [self iconButtonWithSymbol:@"line.diagonal.arrow"
-                                           tooltip:@"Dashed Stroke / Curved Arrow"
+                                           tooltip:@"Dashed Stroke"
                                             action:@selector(dashedClicked:)];
     NSImage *dashImg = [NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"Dashed Stroke"];
     if (dashImg != nil) {

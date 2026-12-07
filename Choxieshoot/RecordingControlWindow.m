@@ -1,11 +1,12 @@
 #import "RecordingControlWindow.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
+#import <malloc/malloc.h>
 
 #pragma mark - RecordingRegionBorderView
 
 @interface RecordingRegionBorderView : NSView
-@property (nonatomic) CGFloat borderPadding;
+@property (nonatomic) BOOL horizontal;
 @property (nonatomic) BOOL paused;
 @end
 
@@ -17,27 +18,23 @@
 
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
-    CGFloat pad = MAX(2.0, self.borderPadding);
-    NSRect frameRect = NSInsetRect(self.bounds, pad - 1.5, pad - 1.5);
-    if (frameRect.size.width <= 0 || frameRect.size.height <= 0) {
-        return;
-    }
-
     NSColor *strokeColor = self.paused
         ? [NSColor colorWithSRGBRed:0.96 green:0.68 blue:0.18 alpha:0.92]
         : [[CSTheme danger] colorWithAlphaComponent:0.92];
 
-    NSBezierPath *outerGlow = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frameRect, -1.0, -1.0)
-                                                              xRadius:3.0
-                                                              yRadius:3.0];
-    outerGlow.lineWidth = 2.0;
-    [[strokeColor colorWithAlphaComponent:0.35] setStroke];
-    [outerGlow stroke];
-
-    NSBezierPath *dashed = [NSBezierPath bezierPathWithRect:frameRect];
+    NSBezierPath *dashed = [NSBezierPath bezierPath];
+    if (self.horizontal) {
+        CGFloat midY = floor(NSMidY(self.bounds)) + 0.5;
+        [dashed moveToPoint:NSMakePoint(0.0, midY)];
+        [dashed lineToPoint:NSMakePoint(NSWidth(self.bounds), midY)];
+    } else {
+        CGFloat midX = floor(NSMidX(self.bounds)) + 0.5;
+        [dashed moveToPoint:NSMakePoint(midX, 0.0)];
+        [dashed lineToPoint:NSMakePoint(midX, NSHeight(self.bounds))];
+    }
     CGFloat pattern[2] = {6.0, 4.0};
     [dashed setLineDash:pattern count:2 phase:0];
-    dashed.lineWidth = 1.5;
+    dashed.lineWidth = 2.0;
     [strokeColor setStroke];
     [dashed stroke];
 }
@@ -48,8 +45,8 @@
 
 @interface RecordingControlWindow ()
 
-@property (nonatomic, strong, nullable) NSPanel *regionFrameWindow;
-@property (nonatomic, strong, nullable) RecordingRegionBorderView *regionBorderView;
+@property (nonatomic, strong) NSArray<NSPanel *> *regionBorderWindows;
+@property (nonatomic, strong) NSArray<RecordingRegionBorderView *> *regionBorderViews;
 @property (nonatomic, strong) NSView *recordingDot;
 @property (nonatomic, strong) NSTextField *timerLabel;
 @property (nonatomic, strong) NSView *micPill;
@@ -236,31 +233,46 @@
     self.cancelButton.frame = NSMakeRect(410, 8, 26, 28);
     [glass addSubview:self.cancelButton];
 
-    // Create click-through region border overlay around screenRect
+    // Create 4 thin click-through edge strip panels around screenRect (avoids full-screen transparent IOSurface)
     CGFloat pad = 4.0;
-    NSRect overlayRect = NSInsetRect(screenRect, -pad, -pad);
-    NSPanel *regionWin = [[NSPanel alloc] initWithContentRect:overlayRect
-                                                    styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
-                                                      backing:NSBackingStoreBuffered
-                                                        defer:NO];
-    regionWin.floatingPanel = YES;
-    regionWin.level = NSStatusWindowLevel - 1;
-    regionWin.releasedWhenClosed = NO;
-    regionWin.opaque = NO;
-    regionWin.backgroundColor = [NSColor clearColor];
-    regionWin.hasShadow = NO;
-    regionWin.ignoresMouseEvents = YES;
-    regionWin.hidesOnDeactivate = NO;
-    regionWin.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces |
-                                    NSWindowCollectionBehaviorFullScreenAuxiliary |
-                                    NSWindowCollectionBehaviorStationary |
-                                    NSWindowCollectionBehaviorIgnoresCycle);
-
-    RecordingRegionBorderView *borderView = [[RecordingRegionBorderView alloc] initWithFrame:NSMakeRect(0, 0, overlayRect.size.width, overlayRect.size.height)];
-    borderView.borderPadding = pad;
-    regionWin.contentView = borderView;
-    self.regionFrameWindow = regionWin;
-    self.regionBorderView = borderView;
+    NSRect stripRects[4] = {
+        NSMakeRect(NSMinX(screenRect) - pad, NSMaxY(screenRect), NSWidth(screenRect) + pad * 2.0, pad),
+        NSMakeRect(NSMinX(screenRect) - pad, NSMinY(screenRect) - pad, NSWidth(screenRect) + pad * 2.0, pad),
+        NSMakeRect(NSMinX(screenRect) - pad, NSMinY(screenRect), pad, NSHeight(screenRect)),
+        NSMakeRect(NSMaxX(screenRect), NSMinY(screenRect), pad, NSHeight(screenRect))
+    };
+    BOOL stripHoriz[4] = { YES, YES, NO, NO };
+    NSMutableArray<NSPanel *> *borderWins = [NSMutableArray arrayWithCapacity:4];
+    NSMutableArray<RecordingRegionBorderView *> *borderViews = [NSMutableArray arrayWithCapacity:4];
+    for (int i = 0; i < 4; i++) {
+        NSRect sr = stripRects[i];
+        if (sr.size.width <= 0 || sr.size.height <= 0) {
+            continue;
+        }
+        NSPanel *stripWin = [[NSPanel alloc] initWithContentRect:sr
+                                                       styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        stripWin.floatingPanel = YES;
+        stripWin.level = NSStatusWindowLevel - 1;
+        stripWin.releasedWhenClosed = NO;
+        stripWin.opaque = NO;
+        stripWin.backgroundColor = [NSColor clearColor];
+        stripWin.hasShadow = NO;
+        stripWin.ignoresMouseEvents = YES;
+        stripWin.hidesOnDeactivate = NO;
+        stripWin.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                       NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                       NSWindowCollectionBehaviorStationary |
+                                       NSWindowCollectionBehaviorIgnoresCycle);
+        RecordingRegionBorderView *bv = [[RecordingRegionBorderView alloc] initWithFrame:NSMakeRect(0, 0, sr.size.width, sr.size.height)];
+        bv.horizontal = stripHoriz[i];
+        stripWin.contentView = bv;
+        [borderWins addObject:stripWin];
+        [borderViews addObject:bv];
+    }
+    self.regionBorderWindows = borderWins;
+    self.regionBorderViews = borderViews;
 
     _recordingStartTime = CACurrentMediaTime();
     _pauseStartTime = 0.0;
@@ -277,15 +289,23 @@
     }];
     [[NSRunLoop mainRunLoop] addTimer:self.liveTimer forMode:NSRunLoopCommonModes];
 
-    [self.regionFrameWindow orderFrontRegardless];
+    for (NSPanel *stripWin in self.regionBorderWindows) {
+        [stripWin orderFrontRegardless];
+    }
     [self orderFrontRegardless];
 
     return self;
 }
 
+- (void)dealloc {
+    [_liveTimer invalidate];
+    _liveTimer = nil;
+}
+
 - (CGWindowID)lowestOverlayWindowID {
-    if (self.regionFrameWindow != nil && self.regionFrameWindow.windowNumber > 0) {
-        return (CGWindowID)self.regionFrameWindow.windowNumber;
+    NSPanel *first = self.regionBorderWindows.firstObject;
+    if (first != nil && first.windowNumber > 0) {
+        return (CGWindowID)first.windowNumber;
     }
     if (self.windowNumber > 0) {
         return (CGWindowID)self.windowNumber;
@@ -344,8 +364,10 @@
     if (img != nil) {
         self.pauseButton.image = img;
     }
-    self.regionBorderView.paused = paused;
-    [self.regionBorderView setNeedsDisplay:YES];
+    for (RecordingRegionBorderView *bv in self.regionBorderViews) {
+        bv.paused = paused;
+        [bv setNeedsDisplay:YES];
+    }
 }
 
 - (void)pauseResumeClicked:(id)sender {
@@ -383,7 +405,9 @@
             self.minimizeButton.title = @"+";
         }
         self.minimizeButton.toolTip = @"Expand recording controls";
-        self.regionFrameWindow.alphaValue = 0.0;
+        for (NSPanel *stripWin in self.regionBorderWindows) {
+            stripWin.alphaValue = 0.0;
+        }
         CGFloat miniW = 220.0;
         CGFloat miniH = 44.0;
         CGFloat cornerX = NSMaxX(self.targetVisibleFrame) - miniW - 16.0;
@@ -403,7 +427,9 @@
             self.minimizeButton.title = @"—";
         }
         self.minimizeButton.toolTip = @"Minimize recording controls to corner";
-        self.regionFrameWindow.alphaValue = 1.0;
+        for (NSPanel *stripWin in self.regionBorderWindows) {
+            stripWin.alphaValue = 1.0;
+        }
         [self setFrame:self.expandedHUDFrame display:YES animate:YES];
     }
 }
@@ -421,16 +447,17 @@
     self.onPauseResume = nil;
     self.onStop = nil;
     self.onCancel = nil;
-    if (self.regionFrameWindow != nil) {
-        [self.regionFrameWindow orderOut:nil];
-        self.regionFrameWindow.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
-        [self.regionFrameWindow close];
-        self.regionFrameWindow = nil;
+    for (NSPanel *stripWin in self.regionBorderWindows) {
+        [stripWin orderOut:nil];
+        stripWin.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        [stripWin close];
     }
-    self.regionBorderView = nil;
+    self.regionBorderWindows = @[];
+    self.regionBorderViews = @[];
     [self orderOut:nil];
     self.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
     [self close];
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 @end

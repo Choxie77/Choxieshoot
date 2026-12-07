@@ -15,4 +15,15 @@ NSImage * _Nullable CaptureScreenRectBelowWindow(NSRect screenRect, CGWindowID b
 /// Capture the full main display (used by the --selftest mode).
 NSImage * _Nullable CaptureMainScreen(void);
 
+/// Captures a frozen snapshot of `screen` including wallpaper, menu bar, Dock,
+/// and any open context/dropdown menus, while excluding Choxieshoot's own windows.
+/// Caller owns the returned CGImageRef (CFRelease).
+CGImageRef _Nullable CaptureDisplayFrozenExcludingSelf(NSScreen *screen) CF_RETURNS_RETAINED;
+
+/// Crops a tight standalone NSImage for `cropScreenRect` from a dictionary mapping
+/// [NSValue valueWithRect:screen.frame] -> (__bridge id)CGImageRef.
+/// Draws into a tight bitmap context so the full-screen CGImageRefs are NOT retained.
+NSImage * _Nullable CropTightNSImageFromFrozenImages(NSDictionary<NSValue *, id> *frozenImagesByScreenRect,
+                                                     NSRect cropScreenRect);
+
 NS_ASSUME_NONNULL_END

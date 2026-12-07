@@ -23,19 +23,34 @@ CGFloat const CSRadiusXL = 18.0;
 }
 
 + (NSColor *)accent {
-    return [self dynamicColorWithName:@"CSAccent"
-                                 dark:[NSColor colorWithSRGBRed:0.180 green:0.812 blue:0.730 alpha:1.0]
-                                light:[NSColor colorWithSRGBRed:0.043 green:0.533 blue:0.478 alpha:1.0]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSAccent"
+                                      dark:[NSColor colorWithSRGBRed:0.180 green:0.812 blue:0.730 alpha:1.0]
+                                     light:[NSColor colorWithSRGBRed:0.043 green:0.533 blue:0.478 alpha:1.0]];
+    });
+    return color;
 }
 
 + (NSColor *)accentGlow {
-    return [[self accent] colorWithAlphaComponent:0.42];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [[self accent] colorWithAlphaComponent:0.42];
+    });
+    return color;
 }
 
 + (NSColor *)onAccent {
-    return [self dynamicColorWithName:@"CSOnAccent"
-                                 dark:[NSColor colorWithSRGBRed:0.02 green:0.15 blue:0.13 alpha:1.0]
-                                light:[NSColor whiteColor]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSOnAccent"
+                                      dark:[NSColor colorWithSRGBRed:0.02 green:0.15 blue:0.13 alpha:1.0]
+                                     light:[NSColor whiteColor]];
+    });
+    return color;
 }
 
 + (NSColor *)danger {
@@ -43,39 +58,69 @@ CGFloat const CSRadiusXL = 18.0;
 }
 
 + (NSColor *)surface {
-    return [self dynamicColorWithName:@"CSSurface"
-                                 dark:[NSColor colorWithSRGBRed:0.11 green:0.12 blue:0.14 alpha:0.96]
-                                light:[NSColor colorWithSRGBRed:0.96 green:0.97 blue:0.98 alpha:0.96]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSSurface"
+                                      dark:[NSColor colorWithSRGBRed:0.11 green:0.12 blue:0.14 alpha:0.96]
+                                     light:[NSColor colorWithSRGBRed:0.96 green:0.97 blue:0.98 alpha:0.96]];
+    });
+    return color;
 }
 
 + (NSColor *)elevatedSurface {
-    return [self dynamicColorWithName:@"CSElevatedSurface"
-                                 dark:[NSColor colorWithSRGBRed:0.14 green:0.15 blue:0.18 alpha:0.92]
-                                light:[NSColor colorWithSRGBRed:0.99 green:0.99 blue:1.00 alpha:0.92]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSElevatedSurface"
+                                      dark:[NSColor colorWithSRGBRed:0.14 green:0.15 blue:0.18 alpha:0.96]
+                                     light:[NSColor colorWithSRGBRed:0.99 green:0.99 blue:1.00 alpha:0.96]];
+    });
+    return color;
 }
 
 + (NSColor *)controlSurface {
-    return [self dynamicColorWithName:@"CSControlSurface"
-                                 dark:[NSColor colorWithSRGBRed:0.13 green:0.14 blue:0.17 alpha:0.95]
-                                light:[NSColor colorWithSRGBRed:0.95 green:0.96 blue:0.97 alpha:0.95]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSControlSurface"
+                                      dark:[NSColor colorWithSRGBRed:0.13 green:0.14 blue:0.17 alpha:0.96]
+                                     light:[NSColor colorWithSRGBRed:0.95 green:0.96 blue:0.97 alpha:0.96]];
+    });
+    return color;
 }
 
 + (NSColor *)pillSurface {
-    return [self dynamicColorWithName:@"CSPillSurface"
-                                 dark:[NSColor colorWithWhite:1.0 alpha:0.055]
-                                light:[NSColor colorWithWhite:0.0 alpha:0.045]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSPillSurface"
+                                      dark:[NSColor colorWithWhite:1.0 alpha:0.055]
+                                     light:[NSColor colorWithWhite:0.0 alpha:0.045]];
+    });
+    return color;
 }
 
 + (NSColor *)border {
-    return [self dynamicColorWithName:@"CSBorder"
-                                 dark:[NSColor colorWithWhite:1.0 alpha:0.14]
-                                light:[NSColor colorWithWhite:0.0 alpha:0.12]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSBorder"
+                                      dark:[NSColor colorWithWhite:1.0 alpha:0.14]
+                                     light:[NSColor colorWithWhite:0.0 alpha:0.12]];
+    });
+    return color;
 }
 
 + (NSColor *)subtleBorder {
-    return [self dynamicColorWithName:@"CSSubtleBorder"
-                                 dark:[NSColor colorWithWhite:1.0 alpha:0.08]
-                                light:[NSColor colorWithWhite:0.0 alpha:0.06]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSSubtleBorder"
+                                      dark:[NSColor colorWithWhite:1.0 alpha:0.08]
+                                     light:[NSColor colorWithWhite:0.0 alpha:0.06]];
+    });
+    return color;
 }
 
 + (NSColor *)text {
@@ -83,25 +128,50 @@ CGFloat const CSRadiusXL = 18.0;
 }
 
 + (NSColor *)mutedText {
-    return [self dynamicColorWithName:@"CSMutedText"
-                                 dark:[NSColor colorWithSRGBRed:0.70 green:0.72 blue:0.76 alpha:1.0]
-                                light:[NSColor colorWithSRGBRed:0.35 green:0.37 blue:0.41 alpha:1.0]];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [self dynamicColorWithName:@"CSMutedText"
+                                      dark:[NSColor colorWithSRGBRed:0.70 green:0.72 blue:0.76 alpha:1.0]
+                                     light:[NSColor colorWithSRGBRed:0.35 green:0.37 blue:0.41 alpha:1.0]];
+    });
+    return color;
 }
 
 + (NSColor *)selectedToolBackground {
-    return [[self accent] colorWithAlphaComponent:0.24];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [[self accent] colorWithAlphaComponent:0.24];
+    });
+    return color;
 }
 
 + (NSColor *)selectedToolBorder {
-    return [[self accent] colorWithAlphaComponent:0.65];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [[self accent] colorWithAlphaComponent:0.65];
+    });
+    return color;
 }
 
 + (NSColor *)hoverBackground {
-    return [[self accent] colorWithAlphaComponent:0.12];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [[self accent] colorWithAlphaComponent:0.12];
+    });
+    return color;
 }
 
 + (NSColor *)toastBackground {
-    return [[NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.11 alpha:1.0] colorWithAlphaComponent:0.88];
+    static NSColor *color = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        color = [[NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.11 alpha:1.0] colorWithAlphaComponent:0.90];
+    });
+    return color;
 }
 
 + (NSColor *)toastText {
