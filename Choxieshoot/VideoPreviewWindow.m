@@ -3,6 +3,7 @@
 #import "VideoCropOverlayView.h"
 #import "VideoTimelineTrimmerView.h"
 #import "VideoEditorEngine.h"
+#import "CSHoverTooltip.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <ImageIO/ImageIO.h>
@@ -174,6 +175,7 @@
     self.movableByWindowBackground = YES;
     self.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces |
                                NSWindowCollectionBehaviorFullScreenAuxiliary);
+    self.acceptsMouseMovedEvents = YES;
     self.delegate = self;
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL, (id)kUTTypeMovie]];
     [self enableTrafficLightMinimizeButton];
@@ -519,6 +521,64 @@
                                      tooltip:@"Close window (Esc / ⌘W)"
                                       action:@selector(closeClicked:)];
     [self.bottomBar addSubview:self.closeButton];
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.recordNewButton
+                 title:@"New Recording"
+              shortcut:@"⌘N"
+           explanation:@"Close this preview and start selecting a new screen area to record."];
+    [tips registerView:self.openVideoButton
+                 title:@"Open Video"
+              shortcut:@"⌘O"
+           explanation:@"Load an existing MP4, MOV, or M4V video from disk into the Video Studio."];
+    [tips registerView:self.cropButton
+                 title:@"Crop Frame"
+              shortcut:@"C"
+           explanation:@"Toggle the visual crop box to trim the video's width and height with aspect presets."];
+    [tips registerView:self.rotateButton
+                 title:@"Rotate 90°"
+              shortcut:@"R"
+           explanation:@"Rotate the exported video 90° clockwise with each click."];
+    [tips registerView:self.speedButton
+                 title:@"Playback Speed"
+              shortcut:nil
+           explanation:@"Cycle playback & export speed between 0.5×, 0.75×, 1.0×, 1.25×, 1.5×, and 2.0×."];
+    [tips registerView:self.audioButton
+                 title:@"Mute Audio"
+              shortcut:@"M"
+           explanation:@"Mute or unmute the audio track for both playback and exported MP4 files."];
+    [tips registerView:self.snapFrameButton
+                 title:@"Capture Still Frame"
+              shortcut:@"⇧⌘C"
+           explanation:@"Extract the current paused/scrubbed frame (with crop & rotation) to your clipboard."];
+    [tips registerView:self.resetEditsButton
+                 title:@"Reset All Edits"
+              shortcut:@"⌘Z"
+           explanation:@"Clear all trim points, middle cuts, spatial crops, rotation, speed, and mute edits."];
+    [tips registerView:self.exportGifButton
+                 title:@"Export Animated GIF"
+              shortcut:@"⌘G"
+           explanation:@"Render your kept & cropped video moments into a looping 15 FPS animated GIF."];
+    [tips registerView:self.revealInFinderButton
+                 title:@"Reveal in Finder"
+              shortcut:nil
+           explanation:@"Show the recorded or most recently saved video file in Finder."];
+    [tips registerView:self.clipboardButton
+                 title:@"Copy Video"
+              shortcut:@"⌘C"
+           explanation:@"Export edits if needed and copy the resulting MP4 video directly to the clipboard."];
+    [tips registerView:self.saveMP4Button
+                 title:@"Save MP4"
+              shortcut:@"⌘S"
+           explanation:@"Export the edited video (with kept segments, crop, rotation, and speed) as an MP4 file."];
+    [tips registerView:self.minimizeButton
+                 title:@"Minimize Window"
+              shortcut:@"⌘M"
+           explanation:@"Minimize the Video Studio window to the Dock."];
+    [tips registerView:self.closeButton
+                 title:@"Close Video Studio"
+              shortcut:@"Esc"
+           explanation:@"Close this video editor and release player memory."];
 }
 
 - (void)setupCropBar {
@@ -593,6 +653,36 @@
     self.cropDoneButton.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightBold];
     self.cropDoneButton.frame = NSMakeRect(596.0, 6.0, 52.0, 24.0);
     [self.cropBar addSubview:self.cropDoneButton];
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.aspectSegment
+                 title:@"Crop Aspect Ratio"
+              shortcut:nil
+           explanation:@"Lock the crop box to Freeform, 16:9, 9:16, 1:1, 4:5, 4:3, 21:9, or Original aspect."];
+    [tips registerView:self.cropSwapButton
+                 title:@"Swap Orientation"
+              shortcut:@"⇄"
+           explanation:@"Flip the crop box between landscape and portrait dimensions."];
+    [tips registerView:self.cropCenterButton
+                 title:@"Center Crop Box"
+              shortcut:nil
+           explanation:@"Center the current crop rectangle inside the video frame."];
+    [tips registerView:self.cropFitButton
+                 title:@"Fit Full Video"
+              shortcut:nil
+           explanation:@"Reset the crop box back to the entire video frame."];
+    [tips registerView:self.cropPreviewButton
+                 title:@"Live Crop Preview"
+              shortcut:nil
+           explanation:@"Zoom the player to preview how the final cropped video will look."];
+    [tips registerView:self.cropResolutionButton
+                 title:@"Resolution Preset"
+              shortcut:nil
+           explanation:@"Displays current crop dimensions in pixels. Click to cycle standard 1080p, 720p, 540p, and Square sizes."];
+    [tips registerView:self.cropDoneButton
+                 title:@"Finish Cropping"
+              shortcut:@"Esc"
+           explanation:@"Keep the chosen crop bounds and hide the crop overlay."];
 }
 
 - (void)aspectSegmentChanged:(NSSegmentedControl *)sender {
@@ -1866,6 +1956,7 @@
         return;
     }
     self.didCleanUp = YES;
+    [[CSHoverTooltipManager sharedManager] cancelHover];
 
     if (self.isExporting) {
         [self cancelActiveExport];

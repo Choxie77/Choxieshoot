@@ -1,5 +1,6 @@
 #import "ToolbarView.h"
 #import "CSTheme.h"
+#import "CSHoverTooltip.h"
 
 static const CGFloat kToolSize = 26.0;
 static const CGFloat kToolSpacing = 2.0;
@@ -460,7 +461,88 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     return @"Tool";
 }
 
+static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **outShortcut, NSString **outExplanation) {
+    switch (type) {
+        case ToolTypeSelect:
+            *outTitle = @"Select & Resize";
+            *outShortcut = @"V";
+            *outExplanation = @"Click any annotation to move, resize handles, curve arrows, or double-click text to edit. Hold ⌘ to select from any tool.";
+            break;
+        case ToolTypePencil:
+            *outTitle = @"Freehand Pencil";
+            *outShortcut = @"P";
+            *outExplanation = @"Draw smooth freehand ink strokes anywhere on the screenshot.";
+            break;
+        case ToolTypeLine:
+            *outTitle = @"Straight Line";
+            *outShortcut = @"L";
+            *outExplanation = @"Draw straight connector lines. Hold Shift to snap cleanly to 45° angles.";
+            break;
+        case ToolTypeArrow:
+            *outTitle = @"Arrow";
+            *outShortcut = @"A";
+            *outExplanation = @"Point to UI elements with straight or curved arc arrows. Toggle Straight / Curved Arc in the side card.";
+            break;
+        case ToolTypeRectangle:
+            *outTitle = @"Rectangle";
+            *outShortcut = @"R";
+            *outExplanation = @"Frame an area with sharp or rounded corners. Hold Shift for a square or Option (⌥) to fill.";
+            break;
+        case ToolTypeEllipse:
+            *outTitle = @"Ellipse & Circle";
+            *outShortcut = @"E";
+            *outExplanation = @"Highlight items with an oval or circle. Hold Shift for a perfect circle or Option (⌥) to fill.";
+            break;
+        case ToolTypeMarker:
+            *outTitle = @"Highlighter";
+            *outShortcut = @"H";
+            *outExplanation = @"Paint semi-transparent highlighter ink over text or UI regions without hiding what is underneath.";
+            break;
+        case ToolTypeText:
+            *outTitle = @"Text Annotation";
+            *outShortcut = @"T";
+            *outExplanation = @"Click anywhere to type multi-line labels with adjustable size, bold weight, and an optional pill backdrop.";
+            break;
+        case ToolTypeCallout:
+            *outTitle = @"Numbered Callout";
+            *outShortcut = @"N";
+            *outExplanation = @"Stamp auto-incrementing step badges (1, 2, 3…) or speech bubbles. Drag to add a pointer arrow.";
+            break;
+        case ToolTypeSpotlight:
+            *outTitle = @"Spotlight Focus";
+            *outShortcut = @"S";
+            *outExplanation = @"Dim the rest of the screenshot to make selected areas pop. Drag multiple regions or adjust dim & feather.";
+            break;
+        case ToolTypeLoupe:
+            *outTitle = @"Magnifier Loupe";
+            *outShortcut = @"Z";
+            *outExplanation = @"Click or drag to place a zoomed circular lens that magnifies tiny details (1.5×–4.0×).";
+            break;
+        case ToolTypePixelate:
+            *outTitle = @"Redact (Pixelate / Blur)";
+            *outShortcut = @"B";
+            *outExplanation = @"Hide passwords, emails, or faces using Mosaic Pixelate or Frosted Blur. Stroke width controls intensity.";
+            break;
+        case ToolTypeCrop:
+            *outTitle = @"Crop Canvas";
+            *outShortcut = @"K";
+            *outExplanation = @"Drag a rectangle to trim the screenshot bounds. Press Esc to cancel crop or ⌘Z to undo.";
+            break;
+        case ToolTypeColorPicker:
+            *outTitle = @"Eyedropper & Color Inspector";
+            *outShortcut = @"C";
+            *outExplanation = @"Hover any pixel to preview its color, then click to lock HEX, RGB, HSB, and HSL values for one-click copying.";
+            break;
+        case ToolTypeEraser:
+            *outTitle = @"Annotation Eraser";
+            *outShortcut = @"X";
+            *outExplanation = @"Click or drag across annotations you drew to erase them without affecting the underlying screenshot.";
+            break;
+    }
+}
+
 - (void)buildToolButtons {
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
     for (NSNumber *num in self.toolOrder) {
         ToolType tool = (ToolType)num.integerValue;
         NSString *name = ToolTypeShortcutName(tool);
@@ -471,6 +553,10 @@ static NSString *ToolTypeShortcutName(ToolType type) {
         button.tag = tool;
         [self addSubview:button];
         [self.toolButtons addObject:button];
+
+        NSString *tTitle = name, *tShortcut = nil, *tExp = name;
+        ToolTypeExplainInfo(tool, &tTitle, &tShortcut, &tExp);
+        [tips registerView:button title:tTitle shortcut:tShortcut explanation:tExp];
     }
 
     self.fillButton = [self iconButtonWithSymbol:@"square.fill"
@@ -479,6 +565,10 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     [self.fillButton setButtonType:NSButtonTypePushOnPushOff];
     self.fillButton.state = NSControlStateValueOff;
     [self addSubview:self.fillButton];
+    [tips registerView:self.fillButton
+                 title:@"Fill Shapes"
+              shortcut:@"F / ⌥"
+           explanation:@"Toggle solid fill on rectangles and ellipses instead of an outline stroke."];
 
     self.dashedButton = [self iconButtonWithSymbol:@"line.diagonal.arrow"
                                            tooltip:@"Dashed Stroke"
@@ -490,6 +580,10 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     [self.dashedButton setButtonType:NSButtonTypePushOnPushOff];
     self.dashedButton.state = NSControlStateValueOff;
     [self addSubview:self.dashedButton];
+    [tips registerView:self.dashedButton
+                 title:@"Dashed Stroke"
+              shortcut:nil
+           explanation:@"Switch lines, arrows, rectangles, and ellipses between solid and dashed outlines."];
 
     self.shadowButton = [self iconButtonWithSymbol:@"square.filled.on.square"
                                            tooltip:@"Drop Shadow on Annotations (W)"
@@ -501,6 +595,10 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     [self.shadowButton setButtonType:NSButtonTypePushOnPushOff];
     self.shadowButton.state = NSControlStateValueOff;
     [self addSubview:self.shadowButton];
+    [tips registerView:self.shadowButton
+                 title:@"Drop Shadow"
+              shortcut:@"W"
+           explanation:@"Add a soft shadow behind drawn shapes, lines, and arrows so they stand out on bright backgrounds."];
 }
 
 - (NSImage *)dropShadowIconImage {
@@ -554,7 +652,13 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     self.colorWell.toolTip = @"Custom colour";
     [self.colorWell setAccessibilityLabel:@"Custom colour"];
     [self addSubview:self.colorWell];
+    [[CSHoverTooltipManager sharedManager] registerView:self.colorWell
+                                                  title:@"Custom Color Picker"
+                                               shortcut:nil
+                                            explanation:@"Open macOS's full color wheel and sliders to choose any custom annotation color."];
 
+    NSArray<NSString *> *swatchNames = @[@"Crimson Red", @"Amber Orange", @"Sun Yellow", @"Emerald Green",
+                                         @"Teal Mint", @"Sky Blue", @"Violet Purple", @"Pure White"];
     for (NSInteger index = 0; index < (NSInteger)self.predefinedColors.count; index++) {
         NSColor *color = self.predefinedColors[index];
         NSButton *swatch = [[NSButton alloc] initWithFrame:NSZeroRect];
@@ -572,6 +676,12 @@ static NSString *ToolTypeShortcutName(ToolType type) {
         [swatch setAccessibilityLabel:swatch.toolTip];
         [self addSubview:swatch];
         [self.swatchButtons addObject:swatch];
+
+        NSString *swatchName = (index < (NSInteger)swatchNames.count) ? swatchNames[index] : @"Color Swatch";
+        [[CSHoverTooltipManager sharedManager] registerView:swatch
+                                                      title:swatchName
+                                                   shortcut:nil
+                                                explanation:@"Quick-apply this preset color to your active tool or selected annotation."];
     }
 }
 
@@ -596,6 +706,10 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     self.lineWidthSlider.toolTip = @"Stroke width ([ and ] or scroll wheel)";
     [self.lineWidthSlider setAccessibilityLabel:@"Stroke width"];
     [self addSubview:self.lineWidthSlider];
+    [[CSHoverTooltipManager sharedManager] registerView:self.lineWidthSlider
+                                                  title:@"Stroke Width"
+                                               shortcut:@"[ / ]"
+                                            explanation:@"Adjust line thickness (1–20 px), redaction intensity, or eraser radius. You can also scroll on the canvas."];
 }
 
 - (void)buildActionButtons {
@@ -630,6 +744,48 @@ static NSString *ToolTypeShortcutName(ToolType type) {
     }
     self.undoButton.enabled = NO;
     self.redoButton.enabled = NO;
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.undoButton
+                 title:@"Undo"
+              shortcut:@"⌘Z"
+           explanation:@"Revert the last annotation, erase, edit, or crop step."];
+    [tips registerView:self.redoButton
+                 title:@"Redo"
+              shortcut:@"⇧⌘Z"
+           explanation:@"Re-apply the last undone annotation or crop step."];
+    [tips registerView:self.ocrButton
+                 title:@"Copy Text & QR (OCR)"
+              shortcut:@"⇧⌘C"
+           explanation:@"Recognize text and QR/barcodes on the screenshot so you can select blocks and copy them."];
+    [tips registerView:self.duplicateButton
+                 title:@"Copy Image"
+              shortcut:@"⌘C"
+           explanation:@"Copy the annotated screenshot to your clipboard for pasting into chats, docs, or emails."];
+    [tips registerView:self.saveButton
+                 title:@"Save PNG"
+              shortcut:@"⌘S"
+           explanation:@"Export the annotated screenshot as a full-resolution PNG file to disk."];
+    [tips registerView:self.shareButton
+                 title:@"Share"
+              shortcut:nil
+           explanation:@"Open the macOS Share menu to send this screenshot via AirDrop, Mail, Messages, or Notes."];
+    [tips registerView:self.captureButton
+                 title:@"New Screenshot"
+              shortcut:@"⌘N"
+           explanation:@"Start a fresh screen region capture right away."];
+    [tips registerView:self.pinButton
+                 title:@"Pin on Top"
+              shortcut:nil
+           explanation:@"Keep this screenshot window floating above other apps as a reference while you work."];
+    [tips registerView:self.minimizeButton
+                 title:@"Minimize Window"
+              shortcut:@"⌘M"
+           explanation:@"Minimize this screenshot editor into the Dock with a live thumbnail."];
+    [tips registerView:self.closeButton
+                 title:@"Close Editor"
+              shortcut:@"Esc"
+           explanation:@"Discard this screenshot window and free its memory."];
 }
 
 #pragma mark - OCR busy state

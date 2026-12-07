@@ -7,6 +7,7 @@
 #import "TextOptionsView.h"
 #import "TextRecognizerView.h"
 #import "ChoxieshootNotifications.h"
+#import "CSHoverTooltip.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <malloc/malloc.h>
 
@@ -156,6 +157,20 @@ static const CGFloat kMinContentWidth = 640.0;
                                                    action:@selector(cancelOperation:)];
     [self.headerBar addSubview:self.headerCancelButton];
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.headerPinButton
+                 title:@"Pin on Top"
+              shortcut:nil
+           explanation:@"Keep this screenshot floating above other windows so you can reference it while typing."];
+    [tips registerView:self.headerMinimizeButton
+                 title:@"Minimize Window"
+              shortcut:@"⌘M"
+           explanation:@"Tuck this screenshot into the Dock until you need it again."];
+    [tips registerView:self.headerCancelButton
+                 title:@"Cancel & Close"
+              shortcut:@"Esc"
+           explanation:@"Close this editor window and release its memory."];
 
     self.canvasView = [[CanvasView alloc] initWithFrame:NSMakeRect(imageInset,
                                                                    toolbarHeight + kCanvasGap,
@@ -1371,6 +1386,7 @@ static const CGFloat kMinContentWidth = 640.0;
     }
     self.didCleanUp = YES;
     self.ocrInProgress = NO;
+    [[CSHoverTooltipManager sharedManager] cancelHover];
 
     [self.toastField removeFromSuperview];
     self.toastField = nil;

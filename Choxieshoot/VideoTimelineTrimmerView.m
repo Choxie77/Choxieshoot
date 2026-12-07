@@ -1,5 +1,6 @@
 #import "VideoTimelineTrimmerView.h"
 #import "CSTheme.h"
+#import "CSHoverTooltip.h"
 #import <AVFoundation/AVFoundation.h>
 
 @implementation CSVideoCutSegment
@@ -132,6 +133,40 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
                                             tooltip:@"Reset Trim & All Cuts"
                                              action:@selector(resetClicked:)];
     [self addSubview:self.resetButton];
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.playPauseButton
+                 title:@"Play / Pause"
+              shortcut:@"Space"
+           explanation:@"Play or pause video preview. Playback automatically skips over red cut sections."];
+    [tips registerView:self.inButton
+                 title:@"Set Start (In)"
+              shortcut:@"[ / I"
+           explanation:@"Trim away everything before the current playhead position."];
+    [tips registerView:self.outButton
+                 title:@"Set End (Out)"
+              shortcut:@"] / O"
+           explanation:@"Trim away everything after the current playhead position."];
+    [tips registerView:self.cutButton
+                 title:@"Cut Out Moment"
+              shortcut:@"X"
+           explanation:@"Insert a red cut-out section at the playhead (or Shift + drag on the timeline) to remove specific moments inside the video."];
+    [tips registerView:self.restoreCutButton
+                 title:@"Remove Selected Cut"
+              shortcut:@"Delete"
+           explanation:@"Restore the currently selected red cut-out section back into the kept video."];
+    [tips registerView:self.prevFrameButton
+                 title:@"Previous Frame"
+              shortcut:@"←"
+           explanation:@"Step the playhead backward by one frame for precise cut placement."];
+    [tips registerView:self.nextFrameButton
+                 title:@"Next Frame"
+              shortcut:@"→"
+           explanation:@"Step the playhead forward by one frame for precise cut placement."];
+    [tips registerView:self.resetButton
+                 title:@"Reset Trim & Cuts"
+              shortcut:nil
+           explanation:@"Restore the full video duration and remove all interior cut-out sections."];
 }
 
 - (NSButton *)createButtonWithSymbol:(nullable NSString *)symbol

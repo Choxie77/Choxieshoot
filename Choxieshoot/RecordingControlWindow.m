@@ -1,6 +1,7 @@
 #import "RecordingControlWindow.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
+#import "CSHoverTooltip.h"
 #import <malloc/malloc.h>
 
 #pragma mark - RecordingRegionBorderView
@@ -121,6 +122,7 @@
     self.backgroundColor = [NSColor clearColor];
     self.hasShadow = YES;
     self.movableByWindowBackground = YES;
+    self.acceptsMouseMovedEvents = YES;
     self.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces |
                                NSWindowCollectionBehaviorFullScreenAuxiliary);
 
@@ -232,6 +234,28 @@
     }
     self.cancelButton.frame = NSMakeRect(410, 8, 26, 28);
     [glass addSubview:self.cancelButton];
+
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:smoothPill
+                 title:@"Recording Quality"
+              shortcut:nil
+           explanation:[NSString stringWithFormat:@"Recording at %ld FPS with %@motion blur.", (long)fps, hasBlur ? @"" : @"no "]];
+    [tips registerView:self.pauseButton
+                 title:@"Pause / Resume"
+              shortcut:nil
+           explanation:@"Temporarily pause screen capture and resume cleanly without creating separate clips."];
+    [tips registerView:self.stopButton
+                 title:@"Stop Recording"
+              shortcut:@"⌘⇧2"
+           explanation:@"Finish recording and open the Video Studio to cut, crop, and export MP4 or GIF."];
+    [tips registerView:self.minimizeButton
+                 title:@"Tuck Controls"
+              shortcut:nil
+           explanation:@"Shrink this floating bar to the corner while keeping recording active."];
+    [tips registerView:self.cancelButton
+                 title:@"Discard Recording"
+              shortcut:@"Esc"
+           explanation:@"Cancel the current recording and delete the temporary video file."];
 
     // Create 4 thin click-through edge strip panels around screenRect (avoids full-screen transparent IOSurface)
     CGFloat pad = 4.0;
@@ -439,6 +463,7 @@
 }
 
 - (void)dismissAllOverlays {
+    [[CSHoverTooltipManager sharedManager] cancelHover];
     if (self.liveTimer != nil) {
         [self.liveTimer invalidate];
         self.liveTimer = nil;

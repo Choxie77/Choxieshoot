@@ -1,6 +1,7 @@
 #import "SelectionWindow.h"
 #import "ScreenshotCapture.h"
 #import "CSTheme.h"
+#import "CSHoverTooltip.h"
 #import <QuartzCore/QuartzCore.h>
 #import <malloc/malloc.h>
 
@@ -24,6 +25,7 @@
     NSRect _motionBlurPillRect;
     NSRect _fullScreenPillRect;
     NSRect _cancelPillRect;
+    NSTrackingArea *_pillTrackingArea;
 }
 
 + (CGFloat)preferredWidthForMode:(CSCaptureMode)mode {
@@ -43,6 +45,85 @@
 
 - (void)cursorUpdate:(NSEvent *)event {
     [[NSCursor arrowCursor] set];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_pillTrackingArea != nil) {
+        [self removeTrackingArea:_pillTrackingArea];
+    }
+    _pillTrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                     options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                                              NSTrackingActiveAlways | NSTrackingInVisibleRect |
+                                                              NSTrackingCursorUpdate)
+                                                       owner:self
+                                                    userInfo:nil];
+    [self addTrackingArea:_pillTrackingArea];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    if (self.window == nil) return;
+    [self updatePillRects];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+
+    NSRect pillRect = NSZeroRect;
+    NSString *ident = nil, *title = nil, *shortcut = nil, *explanation = nil;
+
+    if (NSPointInRect(point, _screenshotPillRect)) {
+        pillRect = _screenshotPillRect;
+        ident = @"sel.screenshot";
+        title = @"Screenshot Mode";
+        shortcut = @"S / 1";
+        explanation = @"Freeze the screen (including open menus) and drag to capture and annotate an image.";
+    } else if (NSPointInRect(point, _videoPillRect)) {
+        pillRect = _videoPillRect;
+        ident = @"sel.video";
+        title = @"Video Recording Mode";
+        shortcut = @"V / 2";
+        explanation = @"Drag an area to record smooth 60 FPS MP4 video, then cut and crop in the Video Studio.";
+    } else if (NSPointInRect(point, _micPillRect)) {
+        pillRect = _micPillRect;
+        ident = @"sel.mic";
+        title = @"Microphone Audio";
+        shortcut = @"M";
+        explanation = @"Include your microphone voiceover when recording screen video.";
+    } else if (self.captureMode == CSCaptureModeVideo && NSPointInRect(point, _motionBlurPillRect)) {
+        pillRect = _motionBlurPillRect;
+        ident = @"sel.blur";
+        title = @"Motion Blur";
+        shortcut = @"B";
+        explanation = @"Toggle subtle shutter motion blur on local cursor/UI movement during video capture.";
+    } else if (NSPointInRect(point, _fullScreenPillRect)) {
+        pillRect = _fullScreenPillRect;
+        ident = @"sel.fullscreen";
+        title = @"Capture Full Screen";
+        shortcut = @"F / ↵";
+        explanation = @"Immediately capture or start recording the entire active display.";
+    } else if (NSPointInRect(point, _cancelPillRect)) {
+        pillRect = _cancelPillRect;
+        ident = @"sel.cancel";
+        title = @"Cancel Capture";
+        shortcut = @"Esc";
+        explanation = @"Dismiss the selection overlay and return to your desktop.";
+    }
+
+    if (ident != nil) {
+        NSRect winRect = [self convertRect:pillRect toView:nil];
+        NSRect scrRect = [self.window convertRectToScreen:winRect];
+        [[CSHoverTooltipManager sharedManager] hoverRegionWithIdentifier:ident
+                                                              screenRect:scrRect
+                                                                inWindow:self.window
+                                                                   title:title
+                                                                shortcut:shortcut
+                                                             explanation:explanation];
+    } else {
+        [[CSHoverTooltipManager sharedManager] cancelHover];
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    [super mouseExited:event];
+    [[CSHoverTooltipManager sharedManager] cancelHover];
 }
 
 - (void)updatePillRects {
@@ -69,6 +150,7 @@
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    [[CSHoverTooltipManager sharedManager] cancelHover];
     [self updatePillRects];
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     if (NSPointInRect(point, _screenshotPillRect)) {
@@ -959,6 +1041,7 @@
                                NSWindowCollectionBehaviorStationary |
                                NSWindowCollectionBehaviorIgnoresCycle);
     self.ignoresMouseEvents = NO;
+    self.acceptsMouseMovedEvents = YES;
     [self setFrame:unionFrame display:YES];
 
     SelectionView *view = [[SelectionView alloc] initWithFrame:NSMakeRect(0, 0, unionFrame.size.width, unionFrame.size.height)];
@@ -1103,6 +1186,7 @@
 }
 
 - (void)close {
+    [[CSHoverTooltipManager sharedManager] cancelHover];
     [self removeKeyMonitors];
     if ([self.contentView isKindOfClass:[SelectionView class]]) {
         SelectionView *view = (SelectionView *)self.contentView;

@@ -17,6 +17,7 @@
 #import "EditorWindow.h"
 #import "VideoCropOverlayView.h"
 #import "VideoEditorEngine.h"
+#import "CSHoverTooltip.h"
 
 static BOOL ImageLooksBlank(NSImage *image) {
     CGImageRef cg = [image CGImageForProposedRect:NULL context:NULL hints:NULL];
@@ -1365,6 +1366,81 @@ static int RunTinyPopupTest(void) {
     }
 }
 
+static NSButton *FindFirstToolbarButtonInView(NSView *root) {
+    for (NSView *sub in root.subviews) {
+        if ([sub isKindOfClass:[NSButton class]] && sub.frame.size.width > 16.0) {
+            return (NSButton *)sub;
+        }
+        NSButton *nested = FindFirstToolbarButtonInView(sub);
+        if (nested != nil) {
+            return nested;
+        }
+    }
+    return nil;
+}
+
+static int RunHoverTooltipTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        CSHoverTooltipManager *mgr = [CSHoverTooltipManager sharedManager];
+        BOOL defaultDelayIsTwo = (fabs(mgr.hoverDelay - 2.0) < 0.001);
+
+        NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(480, 280)];
+        [img lockFocus];
+        [[NSColor darkGrayColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 480, 280));
+        [img unlockFocus];
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(120, 140, 480, 280) image:img];
+        [editor makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+
+        NSButton *targetBtn = FindFirstToolbarButtonInView(editor.contentView);
+        if (targetBtn == nil) {
+            fprintf(stderr, "hovertooltiptest: could not find toolbar button\n");
+            return 2;
+        }
+
+        mgr.hoverDelay = 0.15;
+
+        __block BOOL notVisibleEarly = NO;
+        __block BOOL visibleAfterDelay = NO;
+        __block BOOL hasRichContent = NO;
+        __block BOOL hiddenAfterDismiss = NO;
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [mgr simulateHoverOnViewForTesting:targetBtn];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                notVisibleEarly = !mgr.isTooltipVisible;
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                visibleAfterDelay = mgr.isTooltipVisible;
+                NSString *shownTitle = [mgr.visibleTooltipTitle copy];
+                hasRichContent = (shownTitle.length > 0 && mgr.visibleTooltipExplanation.length > 10);
+                [mgr hideImmediately];
+                hiddenAfterDismiss = !mgr.isTooltipVisible;
+                mgr.hoverDelay = 2.0;
+
+                BOOL allOK = defaultDelayIsTwo && notVisibleEarly && visibleAfterDelay && hasRichContent && hiddenAfterDismiss;
+                printf("hovertooltiptest: default2s=%d notEarly=%d shown=%d rich=%d('%s') hidden=%d -> %s\n",
+                       defaultDelayIsTwo, notVisibleEarly, visibleAfterDelay, hasRichContent,
+                       shownTitle.UTF8String ?: "", hiddenAfterDismiss,
+                       allOK ? "ok" : "FAILED");
+                [editor close];
+                exit(allOK ? 0 : 5);
+            });
+        });
+
+        [app run];
+        return 0;
+    }
+}
+
 static int RunSelectionCancelTest(void) {
     @autoreleasepool {
         printf("--- Starting SelectionCancelTest ---\n");
@@ -1467,6 +1543,9 @@ int main(int argc, const char *argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--tinypopuptest") == 0) {
             return RunTinyPopupTest();
+        }
+        if (argc > 1 && strcmp(argv[1], "--hovertooltiptest") == 0) {
+            return RunHoverTooltipTest();
         }
         if (argc > 2 && strcmp(argv[1], "--edit-video") == 0) {
             NSString *videoPath = [NSString stringWithUTF8String:argv[2]];
