@@ -38,6 +38,7 @@
 @property (nonatomic, strong, nullable) NSTextField *titleLabel;
 @property (nonatomic, strong, nullable) NSTextField *shortcutBadge;
 @property (nonatomic, strong, nullable) NSTextField *explanationLabel;
+@property (nonatomic) CFAbsoluteTime lastTooltipShownOrHiddenAt;
 
 @property (nonatomic, readwrite) BOOL isTooltipVisible;
 @property (nonatomic, copy, nullable, readwrite) NSString *visibleTooltipTitle;
@@ -58,7 +59,7 @@
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _hoverDelay = 2.0;
+        _hoverDelay = 1.2;
         _registeredViews = [NSMapTable mapTableWithKeyOptions:(NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPersonality)
                                                  valueOptions:NSPointerFunctionsStrongMemory];
     }
@@ -146,13 +147,14 @@
         return;
     }
     if (event.type != NSEventTypeMouseMoved) {
+        self.lastTooltipShownOrHiddenAt = 0.0;
         [self cancelHover];
         return;
     }
 
     NSWindow *win = event.window;
     if (win == nil || win == self.panel) {
-        [self cancelHover];
+        [self cancelHoverKeepingGrace:YES];
         return;
     }
 
@@ -182,7 +184,7 @@
         return;
     }
 
-    [self cancelHover];
+    [self cancelHoverKeepingGrace:YES];
 }
 
 - (void)hoverRegionWithIdentifier:(NSString *)identifier
@@ -192,7 +194,7 @@
                          shortcut:(nullable NSString *)shortcut
                       explanation:(NSString *)explanation {
     if (identifier.length == 0 || window == nil || title.length == 0 || explanation.length == 0) {
-        [self cancelHover];
+        [self cancelHoverKeepingGrace:YES];
         return;
     }
     [self ensureObserversInstalled];
@@ -205,7 +207,8 @@
         return;
     }
 
-    [self cancelHover];
+    BOOL shouldOpenInstantly = [self isInstantEligible];
+    [self cancelHoverKeepingGrace:YES];
     CSHoverTooltipItem *item = [[CSHoverTooltipItem alloc] init];
     item.title = title;
     item.shortcut = (shortcut.length > 0) ? shortcut : nil;
@@ -217,11 +220,27 @@
     self.pendingWindow = window;
     self.pendingAnchorRect = anchorScreenRect;
     self.isTestingHover = NO;
-    [self scheduleHoverTimer];
+    if (shouldOpenInstantly) {
+        [self showTooltipWithItem:item anchorScreenRect:anchorScreenRect instant:YES];
+    } else {
+        [self scheduleHoverTimer];
+    }
+}
+
+- (BOOL)isInstantEligible {
+    if (self.isTooltipVisible) {
+        return YES;
+    }
+    if (self.lastTooltipShownOrHiddenAt > 0.0 &&
+        (CFAbsoluteTimeGetCurrent() - self.lastTooltipShownOrHiddenAt) <= 0.45) {
+        return YES;
+    }
+    return NO;
 }
 
 - (void)startHoverForView:(NSView *)view item:(CSHoverTooltipItem *)item testing:(BOOL)testing {
-    [self cancelHover];
+    BOOL shouldOpenInstantly = !testing && [self isInstantEligible];
+    [self cancelHoverKeepingGrace:!testing];
     if (view == nil || item == nil || view.window == nil) {
         return;
     }
@@ -234,7 +253,11 @@
     self.pendingWindow = view.window;
     self.pendingAnchorRect = screenRect;
     self.isTestingHover = testing;
-    [self scheduleHoverTimer];
+    if (shouldOpenInstantly) {
+        [self showTooltipWithItem:item anchorScreenRect:screenRect instant:YES];
+    } else {
+        [self scheduleHoverTimer];
+    }
 }
 
 - (void)scheduleHoverTimer {
@@ -280,7 +303,7 @@
         }
     }
 
-    [self showTooltipWithItem:item anchorScreenRect:anchor];
+    [self showTooltipWithItem:item anchorScreenRect:anchor instant:NO];
 }
 
 - (void)ensurePanelBuilt {
@@ -310,7 +333,7 @@
     card.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
     card.layer.cornerRadius = CSRadiusMedium;
     card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [[CSTheme accent] colorWithAlphaComponent:0.45].CGColor;
+    card.layer.borderColor = [CSTheme border].CGColor;
     card.layer.masksToBounds = YES;
     panel.contentView = card;
     self.cardView = card;
@@ -323,14 +346,14 @@
     self.titleLabel = titleLbl;
 
     NSTextField *badge = [NSTextField labelWithString:@""];
-    badge.font = [NSFont monospacedSystemFontOfSize:10.0 weight:NSFontWeightBold];
-    badge.textColor = [CSTheme accent];
+    badge.font = [NSFont monospacedSystemFontOfSize:10.0 weight:NSFontWeightMedium];
+    badge.textColor = [CSTheme text];
     badge.alignment = NSTextAlignmentCenter;
     badge.wantsLayer = YES;
-    badge.layer.backgroundColor = [CSTheme selectedToolBackground].CGColor;
-    badge.layer.cornerRadius = 4.0;
-    badge.layer.borderWidth = 0.75;
-    badge.layer.borderColor = [[CSTheme accent] colorWithAlphaComponent:0.45].CGColor;
+    badge.layer.backgroundColor = [CSTheme pillSurface].CGColor;
+    badge.layer.cornerRadius = CSRadiusSmall;
+    badge.layer.borderWidth = 1.0;
+    badge.layer.borderColor = [CSTheme border].CGColor;
     [card addSubview:badge];
     self.shortcutBadge = badge;
 
@@ -345,8 +368,14 @@
     self.panel = panel;
 }
 
-- (void)showTooltipWithItem:(CSHoverTooltipItem *)item anchorScreenRect:(NSRect)anchor {
+- (void)showTooltipWithItem:(CSHoverTooltipItem *)item anchorScreenRect:(NSRect)anchor instant:(BOOL)instant {
     [self ensurePanelBuilt];
+
+    // Refresh theme colors in case Dark/Light appearance changed
+    self.cardView.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
+    self.cardView.layer.borderColor = [CSTheme border].CGColor;
+    self.shortcutBadge.layer.backgroundColor = [CSTheme pillSurface].CGColor;
+    self.shortcutBadge.layer.borderColor = [CSTheme border].CGColor;
 
     self.titleLabel.stringValue = item.title;
     self.explanationLabel.stringValue = item.explanation;
@@ -354,15 +383,15 @@
     BOOL hasShortcut = item.shortcut.length > 0;
     self.shortcutBadge.hidden = !hasShortcut;
     CGFloat badgeW = 0.0;
-    CGFloat badgeH = 17.0;
+    CGFloat badgeH = 18.0;
     if (hasShortcut) {
         self.shortcutBadge.stringValue = item.shortcut;
         NSSize bsz = [item.shortcut sizeWithAttributes:@{NSFontAttributeName: self.shortcutBadge.font}];
-        badgeW = ceil(bsz.width + 10.0);
+        badgeW = ceil(bsz.width + 12.0);
     }
 
-    CGFloat padX = 11.0;
-    CGFloat padY = 9.0;
+    CGFloat padX = 12.0;
+    CGFloat padY = 10.0;
     CGFloat maxBodyW = 256.0;
 
     NSSize titleSz = [item.title sizeWithAttributes:@{NSFontAttributeName: self.titleLabel.font}];
@@ -374,9 +403,9 @@
     CGFloat expW = ceil(expRect.size.width);
     CGFloat expH = ceil(expRect.size.height);
 
-    CGFloat cardW = MIN(MAX(MAX(headerW, expW) + padX * 2.0, 150.0), maxBodyW + padX * 2.0);
+    CGFloat cardW = MIN(MAX(MAX(headerW, expW) + padX * 2.0, 152.0), maxBodyW + padX * 2.0);
     CGFloat titleH = ceil(titleSz.height);
-    CGFloat cardH = padY + expH + 5.0 + MAX(titleH, badgeH) + padY;
+    CGFloat cardH = padY + expH + 6.0 + MAX(titleH, badgeH) + padY;
 
     // Position subviews inside card (bottom-left origin)
     CGFloat topRowY = cardH - padY - MAX(titleH, badgeH);
@@ -387,7 +416,7 @@
                                               badgeH);
         self.titleLabel.frame = NSMakeRect(padX,
                                            topRowY + floor((MAX(titleH, badgeH) - titleH) * 0.5),
-                                           cardW - padX * 2.0 - badgeW - 6.0,
+                                           cardW - padX * 2.0 - badgeW - 8.0,
                                            titleH);
     } else {
         self.titleLabel.frame = NSMakeRect(padX, topRowY, cardW - padX * 2.0, titleH);
@@ -406,19 +435,41 @@
     NSRect vis = targetScreen != nil ? targetScreen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
 
     CGFloat x = floor(NSMidX(anchor) - cardW * 0.5);
-    x = MIN(MAX(x, NSMinX(vis) + 6.0), NSMaxX(vis) - cardW - 6.0);
+    x = MIN(MAX(x, NSMinX(vis) + 8.0), NSMaxX(vis) - cardW - 8.0);
 
     CGFloat y = NSMaxY(anchor) + 8.0;
-    if (y + cardH > NSMaxY(vis) - 6.0) {
+    if (y + cardH > NSMaxY(vis) - 8.0) {
         y = NSMinY(anchor) - cardH - 8.0;
     }
-    y = MIN(MAX(y, NSMinY(vis) + 6.0), NSMaxY(vis) - cardH - 6.0);
+    y = MIN(MAX(y, NSMinY(vis) + 8.0), NSMaxY(vis) - cardH - 8.0);
 
     [self.panel setFrame:NSMakeRect(x, y, cardW, cardH) display:YES];
     self.cardView.frame = NSMakeRect(0, 0, cardW, cardH);
+    [self.cardView.layer removeAllAnimations];
+    if (!instant && ![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
+        CATransform3D startTransform = CATransform3DIdentity;
+        startTransform = CATransform3DTranslate(startTransform, cardW * 0.5, cardH * 0.5, 0.0);
+        startTransform = CATransform3DScale(startTransform, 0.97, 0.97, 1.0);
+        startTransform = CATransform3DTranslate(startTransform, -cardW * 0.5, -cardH * 0.5, 0.0);
+
+        CABasicAnimation *scaleAnim = [CABasicAnimation animationWithKeyPath:@"transform"];
+        scaleAnim.fromValue = [NSValue valueWithCATransform3D:startTransform];
+        scaleAnim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+
+        CABasicAnimation *fadeAnim = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fadeAnim.fromValue = @(0.0);
+        fadeAnim.toValue = @(1.0);
+
+        CAAnimationGroup *group = [CAAnimationGroup animation];
+        group.animations = @[scaleAnim, fadeAnim];
+        group.duration = 0.14;
+        group.timingFunction = [CSTheme easeOutCurve];
+        [self.cardView.layer addAnimation:group forKey:@"tooltipEnter"];
+    }
     [self.panel orderFrontRegardless];
 
     self.isTooltipVisible = YES;
+    self.lastTooltipShownOrHiddenAt = CFAbsoluteTimeGetCurrent();
     self.visibleTooltipTitle = item.title;
     self.visibleTooltipExplanation = item.explanation;
 
@@ -435,13 +486,13 @@
             return;
         }
         if (strongSelf.pendingWindow == nil || !strongSelf.pendingWindow.isVisible) {
-            [strongSelf cancelHover];
+            [strongSelf cancelHoverKeepingGrace:YES];
             return;
         }
         if (!strongSelf.isTestingHover) {
             NSPoint mouse = [NSEvent mouseLocation];
             if (!NSPointInRect(mouse, NSInsetRect(strongSelf.pendingAnchorRect, -6.0, -6.0))) {
-                [strongSelf cancelHover];
+                [strongSelf cancelHoverKeepingGrace:YES];
             }
         }
     }];
@@ -450,6 +501,10 @@
 }
 
 - (void)cancelHover {
+    [self cancelHoverKeepingGrace:NO];
+}
+
+- (void)cancelHoverKeepingGrace:(BOOL)keepGrace {
     [self.hoverTimer invalidate];
     self.hoverTimer = nil;
     self.pendingView = nil;
@@ -458,12 +513,20 @@
     self.pendingWindow = nil;
     self.pendingAnchorRect = NSZeroRect;
     self.isTestingHover = NO;
+    if (!keepGrace) {
+        self.lastTooltipShownOrHiddenAt = 0.0;
+    } else if (self.isTooltipVisible) {
+        self.lastTooltipShownOrHiddenAt = CFAbsoluteTimeGetCurrent();
+    }
     [self hideImmediately];
 }
 
 - (void)hideImmediately {
     [self.watcherTimer invalidate];
     self.watcherTimer = nil;
+    if (self.isTooltipVisible) {
+        self.lastTooltipShownOrHiddenAt = CFAbsoluteTimeGetCurrent();
+    }
     self.isTooltipVisible = NO;
     self.visibleTooltipTitle = nil;
     self.visibleTooltipExplanation = nil;
@@ -473,6 +536,7 @@
 }
 
 - (void)simulateHoverOnViewForTesting:(NSView *)view {
+    self.lastTooltipShownOrHiddenAt = 0.0;
     CSHoverTooltipItem *item = [self.registeredViews objectForKey:view];
     if (item != nil) {
         [self startHoverForView:view item:item testing:YES];

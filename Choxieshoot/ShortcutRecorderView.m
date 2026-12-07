@@ -1,5 +1,6 @@
 #import "ShortcutRecorderView.h"
 #import "CSTheme.h"
+#import <QuartzCore/QuartzCore.h>
 
 @interface ShortcutRecorderView ()
 
@@ -21,9 +22,9 @@
 - (void)build {
     self.wantsLayer = YES;
     self.layer.backgroundColor = [CSTheme controlSurface].CGColor;
-    self.layer.cornerRadius = CSRadiusSmall;
+    self.layer.cornerRadius = CSRadiusMedium;
     self.layer.borderWidth = 1.0;
-    self.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.9].CGColor;
+    self.layer.borderColor = [CSTheme border].CGColor;
     self.focusRingType = NSFocusRingTypeExterior;
 
     self.label = [NSTextField labelWithString:@"⌘⇧2"];
@@ -65,14 +66,25 @@
     self.label.stringValue = @"Press shortcut…";
     self.label.textColor = [CSTheme mutedText];
     self.layer.borderColor = [CSTheme accent].CGColor;
-    self.layer.borderWidth = 2.0;
+    self.layer.borderWidth = 1.5;
 }
 
 - (void)endRecording {
     self.recording = NO;
     self.layer.borderWidth = 1.0;
-    self.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.9].CGColor;
+    self.layer.borderColor = [CSTheme border].CGColor;
     [self updateDisplay];
+}
+
+- (void)shakeInvalid {
+    if ([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
+        return;
+    }
+    CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+    shake.values = @[@(0.0), @(-5.0), @(5.0), @(-4.0), @(4.0), @(0.0)];
+    shake.duration = 0.28;
+    shake.timingFunction = [CSTheme easeOutCurve];
+    [self.layer addAnimation:shake forKey:@"errorShake"];
 }
 
 - (void)cancelRecording {
@@ -121,7 +133,8 @@
     if (![shortcut isValid]) {
         NSBeep();
         self.label.stringValue = @"Add ⌘, ⌥ or ⌃";
-        self.label.textColor = [NSColor systemRedColor];
+        self.label.textColor = [CSTheme danger];
+        [self shakeInvalid];
         return;
     }
 

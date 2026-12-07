@@ -65,6 +65,7 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
         _currentTime = 0.0;
         _trimStartTime = 0.0;
         _trimEndTime = _duration;
+        _nominalFPS = 30.0;
         _activeDrag = CSTrimDragNone;
         _isPlaying = NO;
         _mutableCuts = [NSMutableArray array];
@@ -215,11 +216,11 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
 }
 
 - (void)prevFrameClicked:(id)sender {
-    [self stepFrames:-1 fps:30.0];
+    [self stepFrames:-1 fps:self.nominalFPS];
 }
 
 - (void)nextFrameClicked:(id)sender {
-    [self stepFrames:1 fps:30.0];
+    [self stepFrames:1 fps:self.nominalFPS];
 }
 
 - (void)resetClicked:(id)sender {
@@ -947,21 +948,21 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     NSString *inStr = [NSString stringWithFormat:@"In %@", [self stringForSeconds:self.trimStartTime]];
     [inStr drawAtPoint:NSMakePoint(track.origin.x, labelY) withAttributes:labelAttr];
 
-    // Center label: Playhead & cut info
+    // Center label: Playhead & cut info (no emojis or middle dots)
     NSTimeInterval kept = [self keptDuration];
     NSTimeInterval cutDuration = self.duration - kept;
     NSString *centerStr;
     if (self.mutableCuts.count > 0) {
-        centerStr = [NSString stringWithFormat:@"✂ Kept %@ (%lu %@ · -%.1fs)",
+        centerStr = [NSString stringWithFormat:@"Kept %@   %lu %@ (-%.1fs)",
                      [self stringForSeconds:kept],
                      (unsigned long)self.mutableCuts.count,
                      self.mutableCuts.count == 1 ? @"cut" : @"cuts",
                      cutDuration];
     } else if (cutDuration > 0.05) {
-        centerStr = [NSString stringWithFormat:@"✂ %@ (cut %.1fs)",
+        centerStr = [NSString stringWithFormat:@"Kept %@   (-%.1fs)",
                      [self stringForSeconds:kept], cutDuration];
     } else {
-        centerStr = [NSString stringWithFormat:@"▶ %@", [self stringForSeconds:self.currentTime]];
+        centerStr = [self stringForSeconds:self.currentTime];
     }
     NSSize centerSize = [centerStr sizeWithAttributes:accentAttr];
     CGFloat centerX = floor(NSMidX(track) - centerSize.width / 2.0);
@@ -976,10 +977,10 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     [outStr drawAtPoint:NSMakePoint(outLabelX, labelY) withAttributes:labelAttr];
 
     // 2. Track Background
-    NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:track xRadius:4.0 yRadius:4.0];
-    [[[NSColor blackColor] colorWithAlphaComponent:0.6] setFill];
+    NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:track xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
+    [[CSTheme pillSurface] setFill];
     [trackPath fill];
-    [[CSTheme subtleBorder] setStroke];
+    [[CSTheme border] setStroke];
     trackPath.lineWidth = 1.0;
     [trackPath stroke];
 
@@ -993,7 +994,7 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
         [ticks moveToPoint:NSMakePoint(tx, track.origin.y + 2.0)];
         [ticks lineToPoint:NSMakePoint(tx, track.origin.y + 2.0 + th)];
     }
-    [[NSColor colorWithWhite:1.0 alpha:0.12] setStroke];
+    [[CSTheme subtleBorder] setStroke];
     [ticks stroke];
 
     // 4. Highlighted Active Trim Range
@@ -1003,7 +1004,7 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
     NSRect activeRect = NSMakeRect(inX, track.origin.y, rangeW, track.size.height);
 
     NSBezierPath *activeFill = [NSBezierPath bezierPathWithRect:activeRect];
-    [[[CSTheme accent] colorWithAlphaComponent:0.25] setFill];
+    [[CSTheme selectedToolBackground] setFill];
     [activeFill fill];
 
     // 4b. Cut-out segments inside active range
@@ -1021,81 +1022,63 @@ typedef NS_ENUM(NSInteger, CSTrimDragTarget) {
         [self drawCutOverlayRect:pRect selected:YES inTrack:track];
     }
 
-    // Top and bottom borders on active range
+    // Top and bottom rails on active range
     NSBezierPath *activeBorders = [NSBezierPath bezierPath];
     [activeBorders moveToPoint:NSMakePoint(inX, track.origin.y)];
     [activeBorders lineToPoint:NSMakePoint(outX, track.origin.y)];
     [activeBorders moveToPoint:NSMakePoint(inX, NSMaxY(track))];
     [activeBorders lineToPoint:NSMakePoint(outX, NSMaxY(track))];
     [[CSTheme accent] setStroke];
-    activeBorders.lineWidth = 1.5;
+    activeBorders.lineWidth = 2.0;
     [activeBorders stroke];
 
     // Dimmed excluded areas outside active range
     if (inX > track.origin.x) {
         NSRect leftDim = NSMakeRect(track.origin.x, track.origin.y, inX - track.origin.x, track.size.height);
         NSBezierPath *ld = [NSBezierPath bezierPathWithRect:leftDim];
-        [[NSColor colorWithCalibratedWhite:0.0 alpha:0.45] setFill];
+        [[NSColor colorWithCalibratedWhite:0.0 alpha:0.35] setFill];
         [ld fill];
     }
     if (outX < NSMaxX(track)) {
         NSRect rightDim = NSMakeRect(outX, track.origin.y, NSMaxX(track) - outX, track.size.height);
         NSBezierPath *rd = [NSBezierPath bezierPathWithRect:rightDim];
-        [[NSColor colorWithCalibratedWhite:0.0 alpha:0.45] setFill];
+        [[NSColor colorWithCalibratedWhite:0.0 alpha:0.35] setFill];
         [rd fill];
     }
 
-    // 5. In-Point Handle (Left)
+    // 5. In-Point Handle (Left) with clean vertical grip bar
     NSRect inR = [self inHandleRect];
-    NSBezierPath *inHandle = [NSBezierPath bezierPathWithRoundedRect:inR xRadius:3.5 yRadius:3.5];
+    NSBezierPath *inHandle = [NSBezierPath bezierPathWithRoundedRect:inR xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
     [[CSTheme accent] setFill];
     [inHandle fill];
-    [[NSColor whiteColor] setStroke];
-    inHandle.lineWidth = 1.0;
-    [inHandle stroke];
+    [[[CSTheme onAccent] colorWithAlphaComponent:0.85] setFill];
+    NSRectFill(NSMakeRect(floor(NSMidX(inR) - 1.0), floor(NSMidY(inR) - 6.0), 2.0, 12.0));
 
-    NSDictionary *gripAttr = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:10.0 weight:NSFontWeightBlack],
-        NSForegroundColorAttributeName: [NSColor whiteColor]
-    };
-    NSString *inIcon = @"[";
-    NSSize inIconSize = [inIcon sizeWithAttributes:gripAttr];
-    [inIcon drawAtPoint:NSMakePoint(floor(NSMidX(inR) - inIconSize.width / 2.0),
-                                    floor(NSMidY(inR) - inIconSize.height / 2.0))
-         withAttributes:gripAttr];
-
-    // 6. Out-Point Handle (Right)
+    // 6. Out-Point Handle (Right) with clean vertical grip bar
     NSRect outR = [self outHandleRect];
-    NSBezierPath *outHandle = [NSBezierPath bezierPathWithRoundedRect:outR xRadius:3.5 yRadius:3.5];
+    NSBezierPath *outHandle = [NSBezierPath bezierPathWithRoundedRect:outR xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
     [[CSTheme accent] setFill];
     [outHandle fill];
-    [[NSColor whiteColor] setStroke];
-    outHandle.lineWidth = 1.0;
-    [outHandle stroke];
-
-    NSString *outIcon = @"]";
-    NSSize outIconSize = [outIcon sizeWithAttributes:gripAttr];
-    [outIcon drawAtPoint:NSMakePoint(floor(NSMidX(outR) - outIconSize.width / 2.0),
-                                     floor(NSMidY(outR) - outIconSize.height / 2.0))
-          withAttributes:gripAttr];
+    [[[CSTheme onAccent] colorWithAlphaComponent:0.85] setFill];
+    NSRectFill(NSMakeRect(floor(NSMidX(outR) - 1.0), floor(NSMidY(outR) - 6.0), 2.0, 12.0));
 
     // 7. Playhead Needle
     CGFloat phX = [self xForTime:self.currentTime];
     NSBezierPath *needle = [NSBezierPath bezierPath];
-    needle.lineWidth = 1.5;
+    needle.lineWidth = 2.0;
     [needle moveToPoint:NSMakePoint(phX, track.origin.y - 1.0)];
     [needle lineToPoint:NSMakePoint(phX, track.origin.y + track.size.height + 3.0)];
-    [[NSColor whiteColor] setStroke];
+    [[CSTheme text] setStroke];
     [needle stroke];
 
     // Playhead top marker
     NSBezierPath *phHead = [NSBezierPath bezierPath];
     CGFloat headY = track.origin.y + track.size.height + 3.0;
-    [phHead moveToPoint:NSMakePoint(phX - 4.5, headY + 4.5)];
-    [phHead lineToPoint:NSMakePoint(phX + 4.5, headY + 4.5)];
+    [phHead moveToPoint:NSMakePoint(phX - 4.0, headY + 4.0)];
+    [phHead lineToPoint:NSMakePoint(phX + 4.0, headY + 4.0)];
     [phHead lineToPoint:NSMakePoint(phX, headY)];
     [phHead closePath];
-    [[NSColor whiteColor] setFill];
+    [[CSTheme text] setFill];
     [phHead fill];
 }
 

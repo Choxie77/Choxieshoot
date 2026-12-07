@@ -47,20 +47,25 @@
     CGFloat width = NSWidth(self.bounds);
     CGFloat height = NSHeight(self.bounds);
 
-    self.titleLabel = [NSTextField labelWithString:@"TEXT RECOGNIZER"];
-    self.titleLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
-    self.titleLabel.textColor = [CSTheme accent];
-    self.titleLabel.frame = NSMakeRect(12, height - 22, 120, 12);
+    self.titleLabel = [NSTextField labelWithString:@"Text & QR"];
+    self.titleLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    self.titleLabel.textColor = [CSTheme text];
+    self.titleLabel.frame = NSMakeRect(12, height - 24, 110, 16);
     [self addSubview:self.titleLabel];
 
     self.statusLabel = [NSTextField labelWithString:@"No text"];
-    self.statusLabel.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightMedium];
+    self.statusLabel.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
     self.statusLabel.textColor = [CSTheme mutedText];
     self.statusLabel.alignment = NSTextAlignmentRight;
-    self.statusLabel.frame = NSMakeRect(130, height - 23, width - 162, 14);
+    self.statusLabel.frame = NSMakeRect(120, height - 23, width - 154, 15);
     [self addSubview:self.statusLabel];
 
-    self.closeButton = [[NSButton alloc] initWithFrame:NSMakeRect(width - 28, height - 26, 20, 20)];
+    NSView *headerDivider = [[NSView alloc] initWithFrame:NSMakeRect(0, height - 32, width, 1)];
+    headerDivider.wantsLayer = YES;
+    headerDivider.layer.backgroundColor = [CSTheme subtleBorder].CGColor;
+    [self addSubview:headerDivider];
+
+    self.closeButton = [[NSButton alloc] initWithFrame:NSMakeRect(width - 28, height - 26, 18, 18)];
     self.closeButton.bordered = NO;
     self.closeButton.bezelStyle = NSBezelStyleInline;
     NSImage *closeImage = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close Text Recognizer"];
@@ -76,31 +81,31 @@
     self.closeButton.action = @selector(closeClicked:);
     [self addSubview:self.closeButton];
 
-    self.hintLabel = [NSTextField labelWithString:@"Click blocks on image or highlight text:"];
-    self.hintLabel.font = [NSFont systemFontOfSize:10 weight:NSFontWeightRegular];
+    self.hintLabel = [NSTextField labelWithString:@"Click blocks or highlight text:"];
+    self.hintLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
     self.hintLabel.textColor = [CSTheme mutedText];
-    self.hintLabel.frame = NSMakeRect(12, height - 44, width - 134, 14);
+    self.hintLabel.frame = NSMakeRect(12, height - 52, width - 134, 15);
     self.hintLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:self.hintLabel];
 
     self.selectAllButton = [self smallActionButtonWithTitle:@"All"
                                                     tooltip:@"Select all text blocks on screenshot"
                                                      action:@selector(selectAllBlocksClicked:)];
-    self.selectAllButton.frame = NSMakeRect(width - 114, height - 46, 48, 18);
+    self.selectAllButton.frame = NSMakeRect(width - 114, height - 54, 48, 18);
     [self addSubview:self.selectAllButton];
 
     self.clearButton = [self smallActionButtonWithTitle:@"Clear"
                                                 tooltip:@"Deselect all blocks so you can pick individual blocks"
                                                  action:@selector(clearBlocksClicked:)];
-    self.clearButton.frame = NSMakeRect(width - 62, height - 46, 50, 18);
+    self.clearButton.frame = NSMakeRect(width - 62, height - 54, 50, 18);
     [self addSubview:self.clearButton];
 
-    self.barcodeBar = [[NSView alloc] initWithFrame:NSMakeRect(12, height - 74, width - 24, 24)];
+    self.barcodeBar = [[NSView alloc] initWithFrame:NSMakeRect(12, height - 82, width - 24, 24)];
     self.barcodeBar.wantsLayer = YES;
     self.barcodeBar.layer.backgroundColor = [CSTheme selectedToolBackground].CGColor;
     self.barcodeBar.layer.cornerRadius = CSRadiusSmall;
     self.barcodeBar.layer.borderWidth = 1.0;
-    self.barcodeBar.layer.borderColor = [[CSTheme accent] colorWithAlphaComponent:0.55].CGColor;
+    self.barcodeBar.layer.borderColor = [CSTheme border].CGColor;
     self.barcodeBar.hidden = YES;
 
     self.barcodeLabel = [NSTextField labelWithString:@"QR:"];
@@ -123,16 +128,16 @@
     [self.barcodeBar addSubview:self.openBarcodeButton];
     [self addSubview:self.barcodeBar];
 
-    NSRect scrollFrame = NSMakeRect(12, 46, width - 24, height - 98);
+    NSRect scrollFrame = NSMakeRect(12, 46, width - 24, height - 104);
     self.scrollView = [[NSScrollView alloc] initWithFrame:scrollFrame];
     self.scrollView.hasVerticalScroller = YES;
     self.scrollView.hasHorizontalScroller = NO;
     self.scrollView.autohidesScrollers = YES;
     self.scrollView.borderType = NSNoBorder;
     self.scrollView.wantsLayer = YES;
-    self.scrollView.layer.cornerRadius = CSRadiusSmall;
+    self.scrollView.layer.cornerRadius = CSRadiusMedium;
     self.scrollView.layer.borderWidth = 1.0;
-    self.scrollView.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.8].CGColor;
+    self.scrollView.layer.borderColor = [CSTheme border].CGColor;
     self.scrollView.drawsBackground = YES;
     self.scrollView.backgroundColor = [CSTheme surface];
 
@@ -160,7 +165,7 @@
     self.scrollView.documentView = self.textView;
     [self addSubview:self.scrollView];
 
-    self.selectionCopyButton = [NSButton buttonWithTitle:@"Copy Selected"
+    self.selectionCopyButton = [NSButton buttonWithTitle:@"Copy selected"
                                                   target:self
                                                   action:@selector(copySelectionClicked:)];
     self.selectionCopyButton.bezelStyle = NSBezelStyleRounded;
@@ -173,7 +178,7 @@
     self.selectionCopyButton.toolTip = @"Copy the highlighted text or selected blocks to the clipboard";
     [self addSubview:self.selectionCopyButton];
 
-    self.allCopyButton = [NSButton buttonWithTitle:@"Copy All"
+    self.allCopyButton = [NSButton buttonWithTitle:@"Copy all"
                                             target:self
                                             action:@selector(copyAllClicked:)];
     self.allCopyButton.bezelStyle = NSBezelStyleRounded;
@@ -261,7 +266,7 @@
     CSBarcodeObservation *firstBarcode = self.result.barcodes.firstObject;
     if (firstBarcode != nil) {
         self.barcodeBar.hidden = NO;
-        self.barcodeBar.frame = NSMakeRect(12, height - 74, width - 24, 24);
+        self.barcodeBar.frame = NSMakeRect(12, height - 82, width - 24, 24);
         NSString *prefix = self.result.barcodes.count > 1
             ? [NSString stringWithFormat:@"%@ (%lu): ", firstBarcode.symbology, (unsigned long)self.result.barcodes.count]
             : [NSString stringWithFormat:@"%@: ", firstBarcode.symbology];
@@ -278,10 +283,10 @@
             self.barcodeCopyButton.frame = NSMakeRect(barW - 56, 3, 50, 18);
             self.barcodeLabel.frame = NSMakeRect(8, 4, barW - 68, 15);
         }
-        self.scrollView.frame = NSMakeRect(12, 46, width - 24, height - 126);
+        self.scrollView.frame = NSMakeRect(12, 46, width - 24, height - 132);
     } else {
         self.barcodeBar.hidden = YES;
-        self.scrollView.frame = NSMakeRect(12, 46, width - 24, height - 98);
+        self.scrollView.frame = NSMakeRect(12, 46, width - 24, height - 104);
     }
 }
 
@@ -353,7 +358,7 @@
         self.selectionCopyButton.enabled = sub.length > 0;
     } else {
         if (totalBlocks > 0) {
-            self.statusLabel.stringValue = [NSString stringWithFormat:@"%lu/%lu blocks · %lu chars",
+            self.statusLabel.stringValue = [NSString stringWithFormat:@"%lu/%lu blocks, %lu chars",
                                             (unsigned long)selectedBlocks,
                                             (unsigned long)totalBlocks,
                                             (unsigned long)trimmedEditor.length];
@@ -361,11 +366,10 @@
             self.statusLabel.stringValue = [NSString stringWithFormat:@"%lu chars", (unsigned long)trimmedEditor.length];
         }
         if (selectedBlocks > 0 && selectedBlocks < totalBlocks) {
-            self.selectionCopyButton.title = [NSString stringWithFormat:@"Copy Selected (%lu %@)",
-                                              (unsigned long)selectedBlocks,
-                                              selectedBlocks == 1 ? @"block" : @"blocks"];
+            self.selectionCopyButton.title = [NSString stringWithFormat:@"Copy selected (%lu)",
+                                              (unsigned long)selectedBlocks];
         } else {
-            self.selectionCopyButton.title = @"Copy Text";
+            self.selectionCopyButton.title = @"Copy text";
         }
         self.selectionCopyButton.enabled = trimmedEditor.length > 0;
     }
@@ -450,7 +454,7 @@
             return;
         }
         if (button == strongSelf.allCopyButton) {
-            button.title = @"Copy All";
+            button.title = @"Copy all";
         } else {
             [strongSelf refreshControls];
         }

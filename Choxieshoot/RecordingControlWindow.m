@@ -126,60 +126,73 @@
     self.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces |
                                NSWindowCollectionBehaviorFullScreenAuxiliary);
 
-    NSVisualEffectView *glass = [CSTheme glassViewWithFrame:NSMakeRect(0, 0, hudWidth, hudHeight)
-                                                   material:NSVisualEffectMaterialHUDWindow
-                                               cornerRadius:hudHeight / 2.0];
-    glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    self.contentView = glass;
+    NSView *hud = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, hudWidth, hudHeight)];
+    hud.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    hud.wantsLayer = YES;
+    hud.layer.backgroundColor = [[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.96].CGColor;
+    hud.layer.cornerRadius = CSRadiusLarge;
+    hud.layer.borderWidth = 1.0;
+    hud.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.16].CGColor;
+    hud.layer.masksToBounds = YES;
+    self.contentView = hud;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+
+    NSColor *periwinkle = [NSColor colorWithSRGBRed:0.486 green:0.561 blue:0.910 alpha:1.0];
 
     // Recording indicator dot
-    self.recordingDot = [[NSView alloc] initWithFrame:NSMakeRect(14, 16, 12, 12)];
+    self.recordingDot = [[NSView alloc] initWithFrame:NSMakeRect(14, 17, 10, 10)];
     self.recordingDot.wantsLayer = YES;
-    self.recordingDot.layer.cornerRadius = 6.0;
+    self.recordingDot.layer.cornerRadius = 5.0;
     self.recordingDot.layer.backgroundColor = [CSTheme danger].CGColor;
-    [glass addSubview:self.recordingDot];
+    [hud addSubview:self.recordingDot];
 
     // Elapsed time label
     self.timerLabel = [NSTextField labelWithString:@"00:00"];
     self.timerLabel.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightBold];
-    self.timerLabel.textColor = [CSTheme text];
-    self.timerLabel.frame = NSMakeRect(32, 13, 50, 18);
-    [glass addSubview:self.timerLabel];
+    self.timerLabel.textColor = [NSColor whiteColor];
+    self.timerLabel.frame = NSMakeRect(30, 13, 50, 18);
+    [hud addSubview:self.timerLabel];
 
-    // Microphone status pill
-    NSView *micPill = [[NSView alloc] initWithFrame:NSMakeRect(86, 10, 66, 24)];
+    // Microphone status chip (SF Symbol + clean text, no emoji)
+    NSView *micPill = [[NSView alloc] initWithFrame:NSMakeRect(84, 11, 66, 22)];
     micPill.wantsLayer = YES;
-    micPill.layer.cornerRadius = 12.0;
-    micPill.layer.backgroundColor = [CSTheme pillSurface].CGColor;
+    micPill.layer.cornerRadius = CSRadiusSmall;
+    micPill.layer.backgroundColor = [[NSColor whiteColor] colorWithAlphaComponent:0.06].CGColor;
     micPill.layer.borderWidth = 1.0;
-    micPill.layer.borderColor = [CSTheme subtleBorder].CGColor;
+    micPill.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.10].CGColor;
     self.micPill = micPill;
-    [glass addSubview:micPill];
+    [hud addSubview:micPill];
 
-    self.micBadgeLabel = [NSTextField labelWithString:recordMicrophone ? @"🎙 Mic" : @"🔇 Silent"];
+    NSImageView *micIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(6, 5, 12, 12)];
+    micIcon.image = [NSImage imageWithSystemSymbolName:(recordMicrophone ? @"mic.fill" : @"mic.slash")
+                               accessibilityDescription:@"Microphone"];
+    micIcon.contentTintColor = recordMicrophone ? periwinkle : [[NSColor whiteColor] colorWithAlphaComponent:0.64];
+    [micPill addSubview:micIcon];
+
+    self.micBadgeLabel = [NSTextField labelWithString:recordMicrophone ? @"Mic" : @"Muted"];
     self.micBadgeLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
-    self.micBadgeLabel.textColor = recordMicrophone ? [CSTheme accent] : [CSTheme mutedText];
-    self.micBadgeLabel.alignment = NSTextAlignmentCenter;
-    self.micBadgeLabel.frame = NSMakeRect(4, 4, 58, 15);
+    self.micBadgeLabel.textColor = recordMicrophone ? [NSColor whiteColor] : [[NSColor whiteColor] colorWithAlphaComponent:0.64];
+    self.micBadgeLabel.alignment = NSTextAlignmentLeft;
+    self.micBadgeLabel.frame = NSMakeRect(20, 4, 42, 14);
     [micPill addSubview:self.micBadgeLabel];
 
-    // Video FPS & Motion Blur status pill
-    NSView *smoothPill = [[NSView alloc] initWithFrame:NSMakeRect(156, 10, 74, 24)];
+    // Video FPS & Motion Blur chip (no emoji)
+    NSView *smoothPill = [[NSView alloc] initWithFrame:NSMakeRect(156, 11, 74, 22)];
     smoothPill.wantsLayer = YES;
-    smoothPill.layer.cornerRadius = 12.0;
-    smoothPill.layer.backgroundColor = [CSTheme pillSurface].CGColor;
+    smoothPill.layer.cornerRadius = CSRadiusSmall;
+    smoothPill.layer.backgroundColor = [[NSColor whiteColor] colorWithAlphaComponent:0.06].CGColor;
     smoothPill.layer.borderWidth = 1.0;
-    smoothPill.layer.borderColor = [CSTheme subtleBorder].CGColor;
-    smoothPill.toolTip = [NSString stringWithFormat:@"Recording at %ld FPS with %@motion blur", (long)fps, hasBlur ? @"" : @"no "];
+    smoothPill.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.10].CGColor;
+    smoothPill.toolTip = [NSString stringWithFormat:@"Recording at %ld fps with %@motion blur", (long)fps, hasBlur ? @"" : @"no "];
     self.smoothPill = smoothPill;
-    [glass addSubview:smoothPill];
+    [hud addSubview:smoothPill];
 
-    NSString *smoothText = [NSString stringWithFormat:@"%@ %ldfps", hasBlur ? @"✨" : @"⚡", (long)fps];
+    NSString *smoothText = hasBlur ? [NSString stringWithFormat:@"%ldfps Blur", (long)fps] : [NSString stringWithFormat:@"%ld fps", (long)fps];
     self.smoothBadgeLabel = [NSTextField labelWithString:smoothText];
-    self.smoothBadgeLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
-    self.smoothBadgeLabel.textColor = hasBlur ? [CSTheme accent] : [CSTheme text];
+    self.smoothBadgeLabel.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+    self.smoothBadgeLabel.textColor = hasBlur ? periwinkle : [NSColor whiteColor];
     self.smoothBadgeLabel.alignment = NSTextAlignmentCenter;
-    self.smoothBadgeLabel.frame = NSMakeRect(4, 4, 66, 15);
+    self.smoothBadgeLabel.frame = NSMakeRect(4, 4, 66, 14);
     [smoothPill addSubview:self.smoothBadgeLabel];
 
     // Pause / Resume button
@@ -193,7 +206,7 @@
     }
     self.pauseButton.frame = NSMakeRect(236, 8, 72, 28);
     self.pauseButton.toolTip = @"Pause or resume recording";
-    [glass addSubview:self.pauseButton];
+    [hud addSubview:self.pauseButton];
 
     // Stop button
     self.stopButton = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(stopClicked:)];
@@ -207,7 +220,7 @@
         self.stopButton.imagePosition = NSImageLeading;
     }
     self.stopButton.frame = NSMakeRect(312, 8, 66, 28);
-    [glass addSubview:self.stopButton];
+    [hud addSubview:self.stopButton];
 
     // Minimize / Tuck out of the way button
     self.minimizeButton = [NSButton buttonWithTitle:@"" target:self action:@selector(minimizeHUDClicked:)];
@@ -220,7 +233,7 @@
         self.minimizeButton.title = @"—";
     }
     self.minimizeButton.frame = NSMakeRect(382, 8, 26, 28);
-    [glass addSubview:self.minimizeButton];
+    [hud addSubview:self.minimizeButton];
 
     // Cancel / Discard button
     self.cancelButton = [NSButton buttonWithTitle:@"" target:self action:@selector(cancelClicked:)];
@@ -233,7 +246,7 @@
         self.cancelButton.title = @"✕";
     }
     self.cancelButton.frame = NSMakeRect(410, 8, 26, 28);
-    [glass addSubview:self.cancelButton];
+    [hud addSubview:self.cancelButton];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
     [tips registerView:smoothPill

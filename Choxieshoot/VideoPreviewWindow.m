@@ -21,6 +21,7 @@
 @property (nonatomic, strong, nullable) NSTextField *toastField;
 
 @property (nonatomic, strong) NSView *headerBar;
+@property (nonatomic, strong) NSView *headerBorder;
 @property (nonatomic, strong) NSTextField *titleLabel;
 @property (nonatomic, strong) NSTextField *metaLabel;
 @property (nonatomic, strong) NSTextField *statusBadge;
@@ -39,6 +40,7 @@
 @property (nonatomic, strong) VideoTimelineTrimmerView *timelineView;
 
 @property (nonatomic, strong) NSView *bottomBar;
+@property (nonatomic, strong) NSView *bottomBorder;
 @property (nonatomic, strong) NSButton *recordNewButton;
 @property (nonatomic, strong) NSButton *openVideoButton;
 @property (nonatomic, strong) NSButton *cropButton;
@@ -51,8 +53,7 @@
 @property (nonatomic, strong) NSButton *revealInFinderButton;
 @property (nonatomic, strong) NSButton *clipboardButton;
 @property (nonatomic, strong) NSButton *saveMP4Button;
-@property (nonatomic, strong) NSButton *minimizeButton;
-@property (nonatomic, strong) NSButton *closeButton;
+@property (nonatomic) double videoFPS;
 
 @property (nonatomic) BOOL loopPlayback;
 @property (nonatomic, readwrite) NSSize videoNaturalSize;
@@ -97,12 +98,16 @@
     _trimStartTime = 0.0;
     _trimEndTime = totalDuration;
 
+    _videoFPS = 30.0;
     NSArray<AVAssetTrack *> *videoTracks = [asset tracksWithMediaType:AVMediaTypeVideo];
     if (videoTracks.count > 0) {
         AVAssetTrack *track = videoTracks.firstObject;
         CGSize nat = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
         if (fabs(nat.width) >= 16.0 && fabs(nat.height) >= 16.0) {
             videoSize = NSMakeSize(fabs(nat.width), fabs(nat.height));
+        }
+        if (track.nominalFrameRate > 1.0f) {
+            _videoFPS = (double)track.nominalFrameRate;
         }
     }
     _videoNaturalSize = videoSize;
@@ -158,8 +163,8 @@
         return nil;
     }
 
-    self.title = @"Video Studio & Editor";
-    self.miniwindowTitle = @"Video Editor";
+    self.title = @"Video Studio";
+    self.miniwindowTitle = @"Video Studio";
     self.minSize = NSMakeSize(760.0, 440.0);
     self.titlebarAppearsTransparent = YES;
     self.titleVisibility = NSWindowTitleHidden;
@@ -168,7 +173,7 @@
     self.worksWhenModal = YES;
     self.hidesOnDeactivate = NO;
     self.releasedWhenClosed = NO;
-    self.opaque = NO;
+    self.opaque = YES;
     self.backgroundColor = [CSTheme surface];
     self.hasShadow = YES;
     self.level = NSNormalWindowLevel;
@@ -184,36 +189,40 @@
     container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     container.wantsLayer = YES;
     container.layer.backgroundColor = [CSTheme surface].CGColor;
-    container.layer.cornerRadius = CSRadiusLarge;
-    container.layer.masksToBounds = YES;
-    container.layer.borderWidth = 1.0;
-    container.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.75].CGColor;
     self.contentView = container;
 
     // Header bar (at top)
     self.headerBar = [[NSView alloc] initWithFrame:NSMakeRect(0, contentHeight - headerHeight, contentWidth, headerHeight)];
     self.headerBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    self.headerBar.wantsLayer = YES;
+    self.headerBar.layer.backgroundColor = [CSTheme controlSurface].CGColor;
     [container addSubview:self.headerBar];
 
+    self.headerBorder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, 1.0)];
+    self.headerBorder.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    self.headerBorder.wantsLayer = YES;
+    self.headerBorder.layer.backgroundColor = [CSTheme border].CGColor;
+    [self.headerBar addSubview:self.headerBorder];
+
     NSImageView *videoIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(78, 9, 18, 18)];
-    NSImage *vImg = [NSImage imageWithSystemSymbolName:@"film.stack" accessibilityDescription:@"Video Editor"];
+    NSImage *vImg = [NSImage imageWithSystemSymbolName:@"film.stack" accessibilityDescription:@"Video Studio"];
     if (vImg == nil) {
-        vImg = [NSImage imageWithSystemSymbolName:@"video.fill" accessibilityDescription:@"Video Editor"];
+        vImg = [NSImage imageWithSystemSymbolName:@"video.fill" accessibilityDescription:@"Video Studio"];
     }
     videoIcon.image = vImg;
     videoIcon.contentTintColor = [CSTheme accent];
     [self.headerBar addSubview:videoIcon];
 
-    self.titleLabel = [NSTextField labelWithString:@"Video Studio & Editor"];
-    self.titleLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    self.titleLabel = [NSTextField labelWithString:@"Video Studio"];
+    self.titleLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
     self.titleLabel.textColor = [CSTheme text];
-    self.titleLabel.frame = NSMakeRect(102, 8, 150, 19);
+    self.titleLabel.frame = NSMakeRect(102, 8, 96, 19);
     [self.headerBar addSubview:self.titleLabel];
 
     self.statusBadge = [NSTextField labelWithString:@""];
-    self.statusBadge.font = [NSFont systemFontOfSize:11 weight:NSFontWeightBold];
+    self.statusBadge.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
     self.statusBadge.textColor = [CSTheme accent];
-    self.statusBadge.frame = NSMakeRect(256, 8, 220, 18);
+    self.statusBadge.frame = NSMakeRect(204, 8, 270, 18);
     [self.headerBar addSubview:self.statusBadge];
 
     self.metaLabel = [NSTextField labelWithString:[self metadataSummaryForAsset:asset url:videoURL]];
@@ -231,12 +240,19 @@
     self.bottomBar.layer.backgroundColor = [CSTheme controlSurface].CGColor;
     [container addSubview:self.bottomBar];
 
+    self.bottomBorder = [[NSView alloc] initWithFrame:NSMakeRect(0, toolbarHeight - 1.0, contentWidth, 1.0)];
+    self.bottomBorder.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    self.bottomBorder.wantsLayer = YES;
+    self.bottomBorder.layer.backgroundColor = [CSTheme border].CGColor;
+    [self.bottomBar addSubview:self.bottomBorder];
+
     [self setupBottomBarButtons];
 
     // Timeline Trimmer View (at Y = toolbarHeight = 50.0)
     CGFloat timelineY = toolbarHeight + 2.0;
     self.timelineView = [[VideoTimelineTrimmerView alloc] initWithFrame:NSMakeRect(16.0, timelineY, contentWidth - 32.0, timelineHeight)
                                                                duration:self.duration];
+    self.timelineView.nominalFPS = _videoFPS;
     self.timelineView.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [container addSubview:self.timelineView];
 
@@ -510,18 +526,6 @@
     self.saveMP4Button.bezelColor = [CSTheme accent];
     [self.bottomBar addSubview:self.saveMP4Button];
 
-    self.minimizeButton = [self buttonWithTitle:@"Minimize"
-                                         symbol:@"minus"
-                                        tooltip:@"Minimize window (⌘M)"
-                                         action:@selector(minimizeClicked:)];
-    [self.bottomBar addSubview:self.minimizeButton];
-
-    self.closeButton = [self buttonWithTitle:@"Cancel"
-                                      symbol:@"xmark"
-                                     tooltip:@"Close window (Esc / ⌘W)"
-                                      action:@selector(closeClicked:)];
-    [self.bottomBar addSubview:self.closeButton];
-
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
     [tips registerView:self.recordNewButton
                  title:@"New Recording"
@@ -571,14 +575,6 @@
                  title:@"Save MP4"
               shortcut:@"⌘S"
            explanation:@"Export the edited video (with kept segments, crop, rotation, and speed) as an MP4 file."];
-    [tips registerView:self.minimizeButton
-                 title:@"Minimize Window"
-              shortcut:@"⌘M"
-           explanation:@"Minimize the Video Studio window to the Dock."];
-    [tips registerView:self.closeButton
-                 title:@"Close Video Studio"
-              shortcut:@"Esc"
-           explanation:@"Close this video editor and release player memory."];
 }
 
 - (void)setupCropBar {
@@ -590,10 +586,10 @@
     self.cropBar = [[NSView alloc] initWithFrame:NSMakeRect(floor((playerW - cropW) / 2.0), playerH - cropH - 10.0, cropW, cropH)];
     self.cropBar.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin;
     self.cropBar.wantsLayer = YES;
-    self.cropBar.layer.backgroundColor = [[CSTheme elevatedSurface] colorWithAlphaComponent:0.94].CGColor;
-    self.cropBar.layer.cornerRadius = CSRadiusSmall;
+    self.cropBar.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
+    self.cropBar.layer.cornerRadius = CSRadiusMedium;
     self.cropBar.layer.borderWidth = 1.0;
-    self.cropBar.layer.borderColor = [[CSTheme accent] colorWithAlphaComponent:0.75].CGColor;
+    self.cropBar.layer.borderColor = [CSTheme border].CGColor;
     self.cropBar.hidden = YES;
     [self.playerContainer addSubview:self.cropBar];
 
@@ -607,18 +603,30 @@
     self.aspectSegment.frame = NSMakeRect(8.0, 6.0, 310.0, 24.0);
     [self.cropBar addSubview:self.aspectSegment];
 
-    // Flip orientation button
-    self.cropSwapButton = [NSButton buttonWithTitle:@"⇄" target:self action:@selector(swapOrientationClicked:)];
+    // Flip orientation button (SF Symbol instead of raw Unicode glyph)
+    self.cropSwapButton = [NSButton buttonWithTitle:@"" target:self action:@selector(swapOrientationClicked:)];
     self.cropSwapButton.bezelStyle = NSBezelStyleInline;
-    self.cropSwapButton.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightBold];
-    self.cropSwapButton.toolTip = @"Swap width and height orientation (⇄)";
+    NSImage *swapImg = [NSImage imageWithSystemSymbolName:@"arrow.left.arrow.right" accessibilityDescription:@"Swap orientation"];
+    if (swapImg != nil) {
+        self.cropSwapButton.image = swapImg;
+        self.cropSwapButton.imagePosition = NSImageOnly;
+    } else {
+        self.cropSwapButton.title = @"Flip";
+    }
+    self.cropSwapButton.toolTip = @"Swap width and height orientation";
     self.cropSwapButton.frame = NSMakeRect(324.0, 6.0, 30.0, 24.0);
     [self.cropBar addSubview:self.cropSwapButton];
 
-    // Center crop button
-    self.cropCenterButton = [NSButton buttonWithTitle:@"⊙" target:self action:@selector(centerCropClicked:)];
+    // Center crop button (SF Symbol)
+    self.cropCenterButton = [NSButton buttonWithTitle:@"" target:self action:@selector(centerCropClicked:)];
     self.cropCenterButton.bezelStyle = NSBezelStyleInline;
-    self.cropCenterButton.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightBold];
+    NSImage *centerImg = [NSImage imageWithSystemSymbolName:@"scope" accessibilityDescription:@"Center crop box"];
+    if (centerImg != nil) {
+        self.cropCenterButton.image = centerImg;
+        self.cropCenterButton.imagePosition = NSImageOnly;
+    } else {
+        self.cropCenterButton.title = @"Ctr";
+    }
     self.cropCenterButton.toolTip = @"Center crop box in video";
     self.cropCenterButton.frame = NSMakeRect(358.0, 6.0, 30.0, 24.0);
     [self.cropBar addSubview:self.cropCenterButton];
@@ -766,28 +774,28 @@
         NSTimeInterval cut = self.duration - [self.timelineView keptDuration];
         NSUInteger cutCount = self.timelineView.cutSegments.count;
         if (cutCount > 0) {
-            [tags addObject:[NSString stringWithFormat:@"✂ %lu %@ (-%.1fs)",
+            [tags addObject:[NSString stringWithFormat:@"%lu %@ (-%.1fs)",
                              (unsigned long)cutCount, cutCount == 1 ? @"cut" : @"cuts", cut]];
         } else {
-            [tags addObject:[NSString stringWithFormat:@"✂ Cut %.1fs", cut]];
+            [tags addObject:[NSString stringWithFormat:@"Cut %.1fs", cut]];
         }
     }
     if (isCropped) {
         CGRect px = [self.cropOverlay pixelCropRect];
-        [tags addObject:[NSString stringWithFormat:@"⛶ Crop %ld×%ld", (long)px.size.width, (long)px.size.height]];
+        [tags addObject:[NSString stringWithFormat:@"Crop %ld×%ld", (long)px.size.width, (long)px.size.height]];
     }
     if (isRotated) {
-        [tags addObject:[NSString stringWithFormat:@"↷ %ld°", (long)self.rotationDegrees]];
+        [tags addObject:[NSString stringWithFormat:@"%ld°", (long)self.rotationDegrees]];
     }
     if (isSped) {
-        [tags addObject:[NSString stringWithFormat:@"⚡ %.2g×", self.playbackSpeed]];
+        [tags addObject:[NSString stringWithFormat:@"%.2g×", self.playbackSpeed]];
     }
     if (isMuted) {
-        [tags addObject:@"🔇 Muted"];
+        [tags addObject:@"Muted"];
     }
 
     if (tags.count > 0) {
-        self.statusBadge.stringValue = [NSString stringWithFormat:@"[%@]", [tags componentsJoinedByString:@" · "]];
+        self.statusBadge.stringValue = [tags componentsJoinedByString:@"   "];
         self.resetEditsButton.enabled = YES;
     } else {
         self.statusBadge.stringValue = @"";
@@ -862,15 +870,11 @@
     // Right-to-left layout for essential right buttons first
     CGFloat rightX = totalW - 12.0;
 
-    CGFloat cancelW = 54.0;
-    self.closeButton.frame = NSMakeRect(rightX - cancelW, btnY, cancelW, btnH);
-    rightX -= (cancelW + gap);
-
-    CGFloat saveW = 86.0;
+    CGFloat saveW = 92.0;
     self.saveMP4Button.frame = NSMakeRect(rightX - saveW, btnY, saveW, btnH);
     rightX -= (saveW + gap);
 
-    CGFloat copyW = 78.0;
+    CGFloat copyW = 86.0;
     self.clipboardButton.frame = NSMakeRect(rightX - copyW, btnY, copyW, btnH);
     rightX -= (copyW + gap);
 
@@ -886,22 +890,12 @@
 
     // Optional Reveal in Finder
     CGFloat revealW = 62.0;
-    if (rightX - revealW > x + snapW + resetW + 12.0 && totalW >= 880.0) {
+    if (rightX - revealW > x + snapW + resetW + 12.0 && totalW >= 820.0) {
         self.revealInFinderButton.hidden = NO;
         self.revealInFinderButton.frame = NSMakeRect(rightX - revealW, btnY, revealW, btnH);
         rightX -= (revealW + gap);
     } else {
         self.revealInFinderButton.hidden = YES;
-    }
-
-    // Optional Minimize button
-    CGFloat minW = 68.0;
-    if (rightX - minW > x + snapW + resetW + 12.0 && totalW >= 940.0) {
-        self.minimizeButton.hidden = NO;
-        self.minimizeButton.frame = NSMakeRect(rightX - minW, btnY, minW, btnH);
-        rightX -= (minW + gap);
-    } else {
-        self.minimizeButton.hidden = YES;
     }
 
     // Left auxiliary buttons: snapFrame and resetEdits
@@ -957,7 +951,7 @@
         : [NSString stringWithFormat:@"%.0f KB", MAX(1.0, kb)];
 
     BOOL hasAudio = ([asset tracksWithMediaType:AVMediaTypeAudio].count > 0);
-    return [NSString stringWithFormat:@"%ld×%ld  ·  %.1fs  ·  %@  ·  MP4%@",
+    return [NSString stringWithFormat:@"%ld×%ld   %.1fs   %@   MP4%@",
             (long)w, (long)h, seconds, sizeStr, hasAudio ? @" + Audio" : @""];
 }
 
@@ -980,6 +974,7 @@
     self.trimEndTime = totalDuration;
 
     NSSize videoSize = NSMakeSize(1280, 720);
+    double fps = 30.0;
     NSArray<AVAssetTrack *> *tracks = [asset tracksWithMediaType:AVMediaTypeVideo];
     if (tracks.count > 0) {
         AVAssetTrack *tr = tracks.firstObject;
@@ -987,7 +982,12 @@
         if (fabs(nat.width) >= 16.0 && fabs(nat.height) >= 16.0) {
             videoSize = NSMakeSize(fabs(nat.width), fabs(nat.height));
         }
+        if (tr.nominalFrameRate > 1.0f) {
+            fps = (double)tr.nominalFrameRate;
+        }
     }
+    self.videoFPS = fps;
+    self.timelineView.nominalFPS = fps;
     self.videoNaturalSize = videoSize;
     _cropPixelRect = CGRectMake(0, 0, videoSize.width, videoSize.height);
 
@@ -1066,7 +1066,7 @@
     if (self.cropModeActive) {
         self.cropButton.state = NSControlStateValueOn;
         self.cropButton.bezelColor = [CSTheme accent];
-        [self showToast:@"Crop Mode: Drag box · 8 Presets · ⇄ Flip · ⊙ Center"];
+        [self showToast:@"Drag box or choose an aspect preset"];
     } else {
         self.cropButton.state = NSControlStateValueOff;
         self.cropButton.bezelColor = nil;
@@ -1791,9 +1791,9 @@
     toast.wantsLayer = YES;
     toast.layer.zPosition = 100;
     toast.layer.backgroundColor = [CSTheme toastBackground].CGColor;
-    toast.layer.cornerRadius = 14.0;
+    toast.layer.cornerRadius = CSRadiusMedium;
     toast.layer.borderWidth = 1.0;
-    toast.layer.borderColor = [[CSTheme accent] colorWithAlphaComponent:0.6].CGColor;
+    toast.layer.borderColor = [CSTheme border].CGColor;
 
     NSSize textSize = [toast.stringValue sizeWithAttributes:@{NSFontAttributeName: toast.font}];
     CGFloat w = textSize.width + 28.0;
@@ -1871,11 +1871,11 @@
     }
 
     if (event.keyCode == 123) { // Left arrow
-        [self.timelineView stepFrames:-1 fps:30.0];
+        [self.timelineView stepFrames:-1 fps:self.videoFPS];
         return;
     }
     if (event.keyCode == 124) { // Right arrow
-        [self.timelineView stepFrames:1 fps:30.0];
+        [self.timelineView stepFrames:1 fps:self.videoFPS];
         return;
     }
 

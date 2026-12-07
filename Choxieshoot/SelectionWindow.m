@@ -29,7 +29,7 @@
 }
 
 + (CGFloat)preferredWidthForMode:(CSCaptureMode)mode {
-    return (mode == CSCaptureModeVideo) ? 618.0 : 516.0;
+    return (mode == CSCaptureModeVideo) ? 548.0 : 468.0;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -129,24 +129,24 @@
 - (void)updatePillRects {
     BOOL isVideo = (self.captureMode == CSCaptureModeVideo);
     CGFloat barHeight = NSHeight(self.bounds);
-    CGFloat pad = 5.0;
+    CGFloat pad = 6.0;
     CGFloat pillH = barHeight - pad * 2.0;
     CGFloat x = pad;
-    _screenshotPillRect = NSMakeRect(x, pad, 108.0, pillH);
-    x += 108.0 + 4.0;
-    _videoPillRect = NSMakeRect(x, pad, 96.0, pillH);
-    x += 96.0 + 8.0;
-    _micPillRect = NSMakeRect(x, pad, 96.0, pillH);
-    x += 96.0 + 6.0;
+    _screenshotPillRect = NSMakeRect(x, pad, 102.0, pillH);
+    x += 102.0 + 4.0;
+    _videoPillRect = NSMakeRect(x, pad, 78.0, pillH);
+    x += 78.0 + 8.0;
+    _micPillRect = NSMakeRect(x, pad, 76.0, pillH);
+    x += 76.0 + 6.0;
     if (isVideo) {
-        _motionBlurPillRect = NSMakeRect(x, pad, 96.0, pillH);
-        x += 96.0 + 6.0;
+        _motionBlurPillRect = NSMakeRect(x, pad, 74.0, pillH);
+        x += 74.0 + 6.0;
     } else {
         _motionBlurPillRect = NSZeroRect;
     }
-    _fullScreenPillRect = NSMakeRect(x, pad, 98.0, pillH);
-    x += 98.0 + 6.0;
-    _cancelPillRect = NSMakeRect(x, pad, 82.0, pillH);
+    _fullScreenPillRect = NSMakeRect(x, pad, 102.0, pillH);
+    x += 102.0 + 6.0;
+    _cancelPillRect = NSMakeRect(x, pad, 74.0, pillH);
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -171,80 +171,99 @@
 - (void)mouseDragged:(NSEvent *)event {}
 - (void)mouseUp:(NSEvent *)event {}
 
-- (void)drawPill:(NSRect)rect
-           label:(NSString *)label
-        selected:(BOOL)selected
-     accentColor:(NSColor *)accentColor {
+- (void)drawSegment:(NSRect)rect
+             symbol:(NSString *)symbolName
+              label:(NSString *)label
+           selected:(BOOL)selected
+        accentColor:(NSColor *)accentColor {
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
-                                                         xRadius:rect.size.height / 2.0
-                                                         yRadius:rect.size.height / 2.0];
+                                                         xRadius:CSRadiusMedium
+                                                         yRadius:CSRadiusMedium];
     if (selected) {
-        [[accentColor colorWithAlphaComponent:0.28] setFill];
+        [[accentColor colorWithAlphaComponent:0.22] setFill];
         [path fill];
-        [[accentColor colorWithAlphaComponent:0.9] setStroke];
-        path.lineWidth = 1.25;
+        [[accentColor colorWithAlphaComponent:0.65] setStroke];
+        path.lineWidth = 1.0;
         [path stroke];
     } else {
-        [[[NSColor whiteColor] colorWithAlphaComponent:0.06] setFill];
+        [[[NSColor whiteColor] colorWithAlphaComponent:0.05] setFill];
         [path fill];
-        [[[NSColor whiteColor] colorWithAlphaComponent:0.14] setStroke];
+        [[[NSColor whiteColor] colorWithAlphaComponent:0.12] setStroke];
         path.lineWidth = 1.0;
         [path stroke];
     }
 
+    NSColor *fgColor = selected ? [NSColor whiteColor] : [[NSColor whiteColor] colorWithAlphaComponent:0.78];
     NSDictionary *attrs = @{
         NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:selected ? NSFontWeightSemibold : NSFontWeightMedium],
-        NSForegroundColorAttributeName: selected ? [NSColor whiteColor] : [[NSColor whiteColor] colorWithAlphaComponent:0.78]
+        NSForegroundColorAttributeName: fgColor
     };
     NSSize sz = [label sizeWithAttributes:attrs];
-    NSPoint pt = NSMakePoint(NSMidX(rect) - sz.width / 2.0, NSMidY(rect) - sz.height / 2.0);
-    [label drawAtPoint:pt withAttributes:attrs];
+    NSImage *icon = [CSTheme tintedSymbol:symbolName pointSize:10.5 weight:NSFontWeightMedium color:fgColor];
+    CGFloat gap = (icon != nil) ? 5.0 : 0.0;
+    CGFloat iconW = (icon != nil) ? icon.size.width : 0.0;
+    CGFloat iconH = (icon != nil) ? icon.size.height : 0.0;
+    CGFloat totalW = iconW + gap + sz.width;
+    CGFloat startX = floor(NSMidX(rect) - totalW * 0.5);
+
+    if (icon != nil) {
+        [icon drawInRect:NSMakeRect(startX, floor(NSMidY(rect) - iconH * 0.5), iconW, iconH)];
+    }
+    [label drawAtPoint:NSMakePoint(startX + iconW + gap, floor(NSMidY(rect) - sz.height * 0.5))
+        withAttributes:attrs];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
     [self updatePillRects];
-    NSColor *modeAccent = (self.captureMode == CSCaptureModeVideo) ? [CSTheme danger] : [CSTheme accent];
-    NSRect barRect = NSInsetRect(self.bounds, 1.0, 1.0);
+    NSColor *periwinkle = [NSColor colorWithSRGBRed:0.486 green:0.561 blue:0.910 alpha:1.0];
+    NSColor *dangerColor = [NSColor colorWithSRGBRed:0.898 green:0.282 blue:0.302 alpha:1.0];
+    NSRect barRect = NSInsetRect(self.bounds, 0.5, 0.5);
     NSBezierPath *barPath = [NSBezierPath bezierPathWithRoundedRect:barRect
-                                                            xRadius:barRect.size.height / 2.0
-                                                            yRadius:barRect.size.height / 2.0];
-    [[[NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.12 alpha:1.0] colorWithAlphaComponent:0.92] setFill];
+                                                            xRadius:CSRadiusLarge
+                                                            yRadius:CSRadiusLarge];
+    [[[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.95] setFill];
     [barPath fill];
     barPath.lineWidth = 1.0;
-    [[modeAccent colorWithAlphaComponent:0.55] setStroke];
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.16] setStroke];
     [barPath stroke];
 
-    [self drawPill:_screenshotPillRect
-             label:@"📷 Screenshot"
-          selected:(self.captureMode == CSCaptureModeScreenshot)
-       accentColor:[CSTheme accent]];
+    [self drawSegment:_screenshotPillRect
+               symbol:@"camera.viewfinder"
+                label:@"Screenshot"
+             selected:(self.captureMode == CSCaptureModeScreenshot)
+          accentColor:periwinkle];
 
-    [self drawPill:_videoPillRect
-             label:@"🎥 Video"
-          selected:(self.captureMode == CSCaptureModeVideo)
-       accentColor:[CSTheme danger]];
+    [self drawSegment:_videoPillRect
+               symbol:@"video.fill"
+                label:@"Video"
+             selected:(self.captureMode == CSCaptureModeVideo)
+          accentColor:dangerColor];
 
-    [self drawPill:_micPillRect
-             label:self.recordMicrophone ? @"🎙 Mic: On" : @"🔇 Mic: Off"
-          selected:self.recordMicrophone
-       accentColor:[CSTheme accent]];
+    [self drawSegment:_micPillRect
+               symbol:self.recordMicrophone ? @"mic.fill" : @"mic.slash"
+                label:self.recordMicrophone ? @"Mic on" : @"Mic off"
+             selected:self.recordMicrophone
+          accentColor:periwinkle];
 
     if (self.captureMode == CSCaptureModeVideo && !NSIsEmptyRect(_motionBlurPillRect)) {
-        [self drawPill:_motionBlurPillRect
-                 label:self.motionBlurEnabled ? @"✨ Blur: On" : @"✨ Blur: Off"
-              selected:self.motionBlurEnabled
-           accentColor:[CSTheme accent]];
+        [self drawSegment:_motionBlurPillRect
+                   symbol:@"sparkles"
+                    label:self.motionBlurEnabled ? @"Blur on" : @"Blur"
+                 selected:self.motionBlurEnabled
+              accentColor:periwinkle];
     }
 
-    [self drawPill:_fullScreenPillRect
-             label:@"🖥 Full Screen"
-          selected:NO
-       accentColor:modeAccent];
+    [self drawSegment:_fullScreenPillRect
+               symbol:@"macwindow"
+                label:@"Full screen"
+             selected:NO
+          accentColor:periwinkle];
 
-    [self drawPill:_cancelPillRect
-             label:@"✕ Cancel"
-          selected:YES
-       accentColor:[CSTheme danger]];
+    [self drawSegment:_cancelPillRect
+               symbol:@"xmark"
+                label:@"Cancel"
+             selected:NO
+          accentColor:dangerColor];
 }
 
 @end
@@ -270,49 +289,48 @@
 - (void)stringsForTitle:(NSString **)outTitle subtitle:(NSString **)outSubtitle {
     BOOL isVideo = (self.captureMode == CSCaptureModeVideo);
     if (outTitle) {
-        *outTitle = isVideo ? @"Drag to record video of an area" : @"Drag to capture an area";
+        *outTitle = isVideo ? @"Drag an area to record" : @"Drag an area to capture";
     }
     if (outSubtitle) {
         *outSubtitle = isVideo
-            ? @"Release to start recording  ·  M toggles Mic  ·  Tab switches mode  ·  Click ✕ Cancel or press Esc"
-            : @"Release to annotate  ·  Tab switches to Video  ·  Click ✕ Cancel or press Esc";
+            ? @"Release to record    M  Mic    Tab  Switch mode    Esc  Cancel"
+            : @"Release to annotate    Tab  Video mode    Esc  Cancel";
     }
 }
 
 - (NSSize)preferredSize {
     NSString *title = nil, *subtitle = nil;
     [self stringsForTitle:&title subtitle:&subtitle];
-    NSSize ts = [title sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold]}];
+    NSSize ts = [title sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold]}];
     NSSize ss = [subtitle sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]}];
-    return NSMakeSize(ceil(MAX(ts.width, ss.width) + 64.0), ceil(ts.height + ss.height + 38.0));
+    return NSMakeSize(ceil(MAX(ts.width, ss.width) + 48.0), ceil(ts.height + ss.height + 34.0));
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
     NSString *title = nil, *subtitle = nil;
     [self stringsForTitle:&title subtitle:&subtitle];
     NSDictionary *titleAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold],
+        NSFontAttributeName: [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName: [NSColor whiteColor]
     };
     NSDictionary *subAttrs = @{
         NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: [[NSColor whiteColor] colorWithAlphaComponent:0.78]
+        NSForegroundColorAttributeName: [[NSColor whiteColor] colorWithAlphaComponent:0.68]
     };
     NSSize ts = [title sizeWithAttributes:titleAttrs];
     NSSize ss = [subtitle sizeWithAttributes:subAttrs];
-    NSRect box = NSInsetRect(self.bounds, 1.0, 1.0);
-    NSBezierPath *boxPath = [NSBezierPath bezierPathWithRoundedRect:box xRadius:16.0 yRadius:16.0];
-    [[[NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.12 alpha:1.0] colorWithAlphaComponent:0.86] setFill];
+    NSRect box = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *boxPath = [NSBezierPath bezierPathWithRoundedRect:box xRadius:CSRadiusLarge yRadius:CSRadiusLarge];
+    [[[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.90] setFill];
     [boxPath fill];
-    NSColor *modeAccent = (self.captureMode == CSCaptureModeVideo) ? [CSTheme danger] : [CSTheme accent];
-    boxPath.lineWidth = 1.2;
-    [[modeAccent colorWithAlphaComponent:0.65] setStroke];
+    boxPath.lineWidth = 1.0;
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.16] setStroke];
     [boxPath stroke];
 
     CGFloat cx = NSMidX(self.bounds);
     CGFloat cy = NSMidY(self.bounds);
-    [title drawAtPoint:NSMakePoint(cx - ts.width / 2.0, cy + 6.0) withAttributes:titleAttrs];
-    [subtitle drawAtPoint:NSMakePoint(cx - ss.width / 2.0, cy - 22.0) withAttributes:subAttrs];
+    [title drawAtPoint:NSMakePoint(cx - ts.width / 2.0, cy + 5.0) withAttributes:titleAttrs];
+    [subtitle drawAtPoint:NSMakePoint(cx - ss.width / 2.0, cy - 20.0) withAttributes:subAttrs];
 }
 
 @end
@@ -359,16 +377,19 @@
 
 - (void)drawRect:(NSRect)dirtyRect {
     NSRect bgRect = NSInsetRect(self.bounds, 0.5, 0.5);
-    CGFloat radius = self.coordinateStyle ? 5.0 : 7.0;
+    CGFloat radius = CSRadiusSmall;
     NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:bgRect xRadius:radius yRadius:radius];
     if (self.coordinateStyle) {
-        [[[NSColor blackColor] colorWithAlphaComponent:0.72] setFill];
+        [[[NSColor colorWithSRGBRed:0.039 green:0.039 blue:0.047 alpha:1.0] colorWithAlphaComponent:0.86] setFill];
         [bg fill];
+        [[[NSColor whiteColor] colorWithAlphaComponent:0.14] setStroke];
+        bg.lineWidth = 1.0;
+        [bg stroke];
         [self.text drawAtPoint:NSMakePoint(6.0, 3.0) withAttributes:[self attributes]];
     } else {
-        [[[NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.12 alpha:1.0] colorWithAlphaComponent:0.86] setFill];
+        [[[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.92] setFill];
         [bg fill];
-        [[self.accentColor colorWithAlphaComponent:0.75] setStroke];
+        [[[NSColor whiteColor] colorWithAlphaComponent:0.18] setStroke];
         bg.lineWidth = 1.0;
         [bg stroke];
         [self.text drawAtPoint:NSMakePoint(8.0, 4.0) withAttributes:[self attributes]];

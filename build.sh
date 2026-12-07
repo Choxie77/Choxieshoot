@@ -58,6 +58,7 @@ for DEST_DIR in "${HOME}/Applications" "/Applications"; do
     echo "==> Syncing ${DEST_DIR}/${APP_NAME}.app…"
     rm -rf "${DEST_DIR}/${APP_NAME}.app"
     ditto "${BUNDLE}" "${DEST_DIR}/${APP_NAME}.app"
+    codesign --force --deep --sign - "${DEST_DIR}/${APP_NAME}.app" >/dev/null 2>&1 || true
     if [ -x "${LSREGISTER}" ]; then
       "${LSREGISTER}" -f "${DEST_DIR}/${APP_NAME}.app" >/dev/null 2>&1 || true
     fi

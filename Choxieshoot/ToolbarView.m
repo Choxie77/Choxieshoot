@@ -188,10 +188,43 @@ static const CGFloat kCompactThreshold = 1110.0;
         self.bordered = NO;
         self.bezelStyle = NSBezelStyleInline;
         self.wantsLayer = YES;
-        self.layer.cornerRadius = 7.0;
+        self.layer.cornerRadius = CSRadiusSmall;
         self.focusRingType = NSFocusRingTypeExterior;
     }
     return self;
+}
+
+- (void)applyCenteredScale:(CGFloat)scale animated:(BOOL)animated {
+    if (self.layer == nil) {
+        return;
+    }
+    CATransform3D target = CATransform3DIdentity;
+    if (fabs(scale - 1.0) > 0.001) {
+        CGFloat cx = NSWidth(self.bounds) * 0.5;
+        CGFloat cy = NSHeight(self.bounds) * 0.5;
+        target = CATransform3DTranslate(target, cx, cy, 0.0);
+        target = CATransform3DScale(target, scale, scale, 1.0);
+        target = CATransform3DTranslate(target, -cx, -cy, 0.0);
+    }
+    BOOL reduceMotion = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    if (animated && !reduceMotion) {
+        CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"transform"];
+        anim.fromValue = [NSValue valueWithCATransform3D:self.layer.transform];
+        anim.toValue = [NSValue valueWithCATransform3D:target];
+        anim.duration = 0.12;
+        anim.timingFunction = [CSTheme easeOutCurve];
+        [self.layer addAnimation:anim forKey:@"pressScale"];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.layer.transform = target;
+    [CATransaction commit];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    [self applyCenteredScale:0.95 animated:NO];
+    [super mouseDown:event];
+    [self applyCenteredScale:1.0 animated:YES];
 }
 
 - (BOOL)acceptsFirstResponder {
@@ -281,18 +314,12 @@ static const CGFloat kCompactThreshold = 1110.0;
 
 @interface ToolbarView ()
 
-@property (nonatomic, strong) NSView *backdropView;
-@property (nonatomic, strong) NSView *toolsCapsule;
-@property (nonatomic, strong) NSView *paletteCapsule;
-@property (nonatomic, strong) NSView *actionsCapsule;
-
 @property (nonatomic, strong) NSMutableArray<CSIconButton *> *toolButtons;
 @property (nonatomic, strong) NSArray<NSNumber *> *toolOrder;
 @property (nonatomic, strong) CSIconButton *fillButton;
 @property (nonatomic, strong) CSIconButton *dashedButton;
 @property (nonatomic, strong) CSIconButton *shadowButton;
 @property (nonatomic, strong) NSMutableArray<NSButton *> *swatchButtons;
-@property (nonatomic, strong) NSMutableArray<NSView *> *separators;
 @property (nonatomic, strong) NSColorWell *colorWell;
 @property (nonatomic, strong) NSTextField *colorLabel;
 @property (nonatomic, strong) CSStrokePreviewView *strokePreview;
@@ -310,11 +337,12 @@ static const CGFloat kCompactThreshold = 1110.0;
 @property (nonatomic, strong) CSIconButton *minimizeButton;
 @property (nonatomic, strong) CSIconButton *closeButton;
 @property (nonatomic, strong) NSArray<NSColor *> *predefinedColors;
-@property (nonatomic, strong) NSView *topBorder;
 @property (nonatomic, strong) NSImage *ocrIdleImage;
 @property (nonatomic, strong) NSString *ocrIdleTooltip;
 @property (nonatomic, readwrite, getter=isOCRBusy) BOOL ocrBusy;
 @property (nonatomic) BOOL ocrActive;
+@property (nonatomic) CGFloat dividerX1;
+@property (nonatomic) CGFloat dividerX2;
 
 @end
 
@@ -325,7 +353,7 @@ static const CGFloat kCompactThreshold = 1110.0;
 }
 
 + (CGFloat)preferredHeightForWidth:(CGFloat)width {
-    return [self usesCompactLayoutForWidth:width] ? 98.0 : 62.0;
+    return [self usesCompactLayoutForWidth:width] ? 96.0 : 60.0;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -342,33 +370,34 @@ static const CGFloat kCompactThreshold = 1110.0;
     return self;
 }
 
-- (NSView *)makeCapsuleContainer {
-    NSView *capsule = [[NSView alloc] initWithFrame:NSZeroRect];
-    capsule.wantsLayer = YES;
-    capsule.layer.backgroundColor = [CSTheme pillSurface].CGColor;
-    capsule.layer.cornerRadius = 9.0;
-    capsule.layer.borderWidth = 1.0;
-    capsule.layer.borderColor = [CSTheme subtleBorder].CGColor;
-    [self addSubview:capsule];
-    return capsule;
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    [[CSTheme controlSurface] setFill];
+    NSRectFill(self.bounds);
+
+    CGFloat h = NSHeight(self.bounds);
+    CGFloat w = NSWidth(self.bounds);
+    [[CSTheme border] setFill];
+    NSRectFill(NSMakeRect(0.0, h - 1.0, w, 1.0));
+
+    [[CSTheme subtleBorder] setFill];
+    if (self.dividerX1 > 0.0) {
+        NSRectFill(NSMakeRect(self.dividerX1, floor((h - 16.0) * 0.5), 1.0, 16.0));
+    }
+    if (self.dividerX2 > 0.0) {
+        NSRectFill(NSMakeRect(self.dividerX2, floor((h - 16.0) * 0.5), 1.0, 16.0));
+    }
 }
 
 - (void)commonInit {
     self.wantsLayer = YES;
 
-    self.backdropView = [[NSView alloc] initWithFrame:self.bounds];
-    self.backdropView.wantsLayer = YES;
-    self.backdropView.layer.backgroundColor = [CSTheme controlSurface].CGColor;
-    self.backdropView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [self addSubview:self.backdropView];
-
-    self.toolsCapsule = [self makeCapsuleContainer];
-    self.paletteCapsule = [self makeCapsuleContainer];
-    self.actionsCapsule = [self makeCapsuleContainer];
-
     _toolButtons = [NSMutableArray array];
     _swatchButtons = [NSMutableArray array];
-    _separators = [NSMutableArray array];
     _predefinedColors = @[
         [NSColor colorWithSRGBRed:0.96 green:0.23 blue:0.27 alpha:1.0],
         [NSColor colorWithSRGBRed:1.00 green:0.58 blue:0.12 alpha:1.0],
@@ -399,15 +428,6 @@ static const CGFloat kCompactThreshold = 1110.0;
     _currentTool = ToolTypePencil;
     _currentColor = [NSColor systemRedColor];
     _currentLineWidth = 3.0;
-
-    self.topBorder = [[NSView alloc] initWithFrame:NSZeroRect];
-    self.topBorder.wantsLayer = YES;
-    self.topBorder.layer.backgroundColor = [CSTheme border].CGColor;
-    [self addSubview:self.topBorder];
-
-    for (NSInteger i = 0; i < 4; i++) {
-        [self makeSeparator];
-    }
 
     [self buildToolButtons];
     [self buildColorControls];
@@ -630,15 +650,6 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     return img;
 }
 
-- (NSView *)makeSeparator {
-    NSView *separator = [[NSView alloc] initWithFrame:NSZeroRect];
-    separator.wantsLayer = YES;
-    separator.layer.backgroundColor = [CSTheme border].CGColor;
-    [self addSubview:separator];
-    [self.separators addObject:separator];
-    return separator;
-}
-
 - (void)buildColorControls {
     self.colorLabel = [NSTextField labelWithString:@"Color"];
     self.colorLabel.font = [NSFont systemFontOfSize:10];
@@ -836,142 +847,121 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
         return;
     }
 
-    self.backdropView.frame = self.bounds;
-    self.topBorder.frame = NSMakeRect(0, height - 1.0, width, 1.0);
-
     BOOL compact = [ToolbarView usesCompactLayoutForWidth:width];
-    for (NSView *separator in self.separators) {
-        separator.hidden = YES;
-    }
     self.colorLabel.hidden = YES;
 
     if (!compact) {
         [self layoutSingleRowWithHeight:height width:width];
     } else {
+        self.dividerX1 = 0.0;
+        self.dividerX2 = 0.0;
         [self layoutTwoRowsWithHeight:height width:width];
     }
     self.ocrLoadingView.frame = self.ocrButton.bounds;
+    [self setNeedsDisplay:YES];
 }
 
 - (void)layoutSingleRowWithHeight:(CGFloat)height width:(CGFloat)width {
-    CGFloat x = kMargin + 4.0;
+    CGFloat x = kMargin + 2.0;
     CGFloat toolY = floor((height - kToolSize) / 2.0);
-    CGFloat toolsStart = x - 4.0;
 
     for (CSIconButton *button in self.toolButtons) {
         button.frame = NSMakeRect(x, toolY, kToolSize, kToolSize);
         x += kToolSize + kToolSpacing;
     }
 
-    x += 2.0;
+    x += 4.0;
     self.fillButton.frame = NSMakeRect(x, toolY, kToolSize, kToolSize);
     x += kToolSize + kToolSpacing;
     self.dashedButton.frame = NSMakeRect(x, toolY, kToolSize, kToolSize);
     x += kToolSize + kToolSpacing;
     self.shadowButton.frame = NSMakeRect(x, toolY, kToolSize, kToolSize);
-    x += kToolSize + 4.0;
+    x += kToolSize + 8.0;
 
-    self.toolsCapsule.frame = NSMakeRect(toolsStart, floor((height - 34.0) / 2.0), x - toolsStart, 34.0);
-    x += 8.0;
+    self.dividerX1 = x;
+    x += 10.0;
 
-    CGFloat paletteStart = x;
-    x += 6.0;
     self.colorWell.frame = NSMakeRect(x, floor((height - 22.0) / 2.0), 22.0, 22.0);
-    x += 25.0;
+    x += 26.0;
 
     for (NSButton *swatch in self.swatchButtons) {
         swatch.frame = NSMakeRect(x, floor((height - kSwatchSize) / 2.0), kSwatchSize, kSwatchSize);
         x += kSwatchSize + kSwatchSpacing;
     }
 
-    x += 4.0;
+    x += 6.0;
     self.strokePreview.frame = NSMakeRect(x, floor((height - 20.0) / 2.0), 20.0, 20.0);
     x += 20.0;
-    self.lineWidthLabel.frame = NSMakeRect(x, floor((height - 14.0) / 2.0), 25.0, 14.0);
-    x += 27.0;
+    self.lineWidthLabel.frame = NSMakeRect(x, floor((height - 14.0) / 2.0), 26.0, 14.0);
+    x += 28.0;
     self.lineWidthSlider.frame = NSMakeRect(x, floor((height - 20.0) / 2.0), 54.0, 20.0);
     x += 60.0;
 
-    self.paletteCapsule.frame = NSMakeRect(paletteStart, floor((height - 34.0) / 2.0), x - paletteStart, 34.0);
-
     // Actions are right aligned
-    CGFloat right = width - kMargin - 4.0;
+    CGFloat right = width - kMargin - 2.0;
     NSArray<CSIconButton *> *ordered = @[self.closeButton, self.minimizeButton, self.pinButton,
                                         self.captureButton, self.shareButton,
                                         self.saveButton, self.duplicateButton, self.ocrButton,
                                         self.redoButton, self.undoButton];
-    CGFloat actionsEnd = right + 4.0;
     for (CSIconButton *button in ordered) {
         button.frame = NSMakeRect(right - kActionSize, floor((height - kActionSize) / 2.0), kActionSize, kActionSize);
         right -= kActionSize + kActionSpacing;
     }
-    CGFloat actionsStart = right + kActionSpacing - 4.0;
-    self.actionsCapsule.frame = NSMakeRect(actionsStart, floor((height - 34.0) / 2.0), actionsEnd - actionsStart, 34.0);
+    CGFloat actionsLeft = right + kActionSpacing - 8.0;
+    self.dividerX2 = (actionsLeft > x + 6.0) ? actionsLeft : 0.0;
 }
 
 - (void)layoutTwoRowsWithHeight:(CGFloat)height width:(CGFloat)width {
-    CGFloat topRowCenter = height - 29.0;
-    CGFloat bottomRowCenter = 25.0;
+    CGFloat topRowCenter = height - 28.0;
+    CGFloat bottomRowCenter = 24.0;
 
-    // Top row: all drawing tools + style modifiers centered in a sleek capsule
+    // Top row: all drawing tools + style modifiers centered
     NSInteger count = self.toolButtons.count + 3;
     CGFloat toolsContentW = count * kToolSize + (count - 1) * kToolSpacing + 4.0;
-    CGFloat topX = MAX(kMargin + 4.0, floor((width - toolsContentW) / 2.0));
-    CGFloat toolsStart = topX - 5.0;
+    CGFloat topX = MAX(kMargin, floor((width - toolsContentW) / 2.0));
     CGFloat toolY = floor(topRowCenter - kToolSize / 2.0);
 
     for (CSIconButton *button in self.toolButtons) {
         button.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
         topX += kToolSize + kToolSpacing;
     }
-    topX += 2.0;
+    topX += 4.0;
     self.fillButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.dashedButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.shadowButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
-    topX += kToolSize + 5.0;
 
-    self.toolsCapsule.frame = NSMakeRect(toolsStart, floor(topRowCenter - 17.0), topX - toolsStart, 34.0);
-
-    // Bottom row: Palette capsule on left + Actions capsule on right
+    // Bottom row: Palette on left + Actions on right
     NSArray<CSIconButton *> *ordered = @[self.undoButton, self.redoButton, self.ocrButton,
                                         self.duplicateButton, self.saveButton, self.shareButton,
                                         self.captureButton, self.pinButton, self.minimizeButton,
                                         self.closeButton];
-    CGFloat actionsW = ordered.count * kActionSize + (ordered.count - 1) * kActionSpacing + 10.0;
+    CGFloat actionsW = ordered.count * kActionSize + (ordered.count - 1) * kActionSpacing;
     CGFloat swatchesW = self.swatchButtons.count * (kSwatchSize + kSwatchSpacing);
-    CGFloat paletteW = 12.0 + 24.0 + swatchesW + 4.0 + 20.0 + 26.0 + 58.0 + 8.0;
-    CGFloat totalBottomW = paletteW + 10.0 + actionsW;
+    CGFloat paletteW = 26.0 + swatchesW + 4.0 + 20.0 + 28.0 + 56.0;
+    CGFloat totalBottomW = paletteW + 16.0 + actionsW;
     CGFloat bx = MAX(kMargin, floor((width - totalBottomW) / 2.0));
 
-    CGFloat paletteStart = bx;
-    bx += 6.0;
     self.colorWell.frame = NSMakeRect(bx, floor(bottomRowCenter - 11.0), 22.0, 22.0);
-    bx += 25.0;
+    bx += 26.0;
     for (NSButton *swatch in self.swatchButtons) {
         swatch.frame = NSMakeRect(bx, floor(bottomRowCenter - kSwatchSize / 2.0), kSwatchSize, kSwatchSize);
         bx += kSwatchSize + kSwatchSpacing;
     }
-    bx += 2.0;
+    bx += 4.0;
     self.strokePreview.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), 20.0, 20.0);
     bx += 20.0;
-    self.lineWidthLabel.frame = NSMakeRect(bx, floor(bottomRowCenter - 7.0), 25.0, 14.0);
-    bx += 27.0;
+    self.lineWidthLabel.frame = NSMakeRect(bx, floor(bottomRowCenter - 7.0), 26.0, 14.0);
+    bx += 28.0;
     self.lineWidthSlider.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), 56.0, 20.0);
-    bx += 62.0;
-    self.paletteCapsule.frame = NSMakeRect(paletteStart, floor(bottomRowCenter - 17.0), bx - paletteStart, 34.0);
+    bx += 56.0 + 16.0;
 
-    bx += 10.0;
-    CGFloat actionsStart = bx;
-    bx += 5.0;
     CGFloat actionY = floor(bottomRowCenter - kActionSize / 2.0);
     for (CSIconButton *button in ordered) {
         button.frame = NSMakeRect(bx, actionY, kActionSize, kActionSize);
         bx += kActionSize + kActionSpacing;
     }
-    bx += 5.0 - kActionSpacing;
-    self.actionsCapsule.frame = NSMakeRect(actionsStart, floor(bottomRowCenter - 17.0), bx - actionsStart, 34.0);
 }
 
 #pragma mark - State
@@ -1075,8 +1065,8 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
                         fabs(curr.greenComponent - swatchColor.greenComponent) < 0.08 &&
                         fabs(curr.blueComponent - swatchColor.blueComponent) < 0.08);
         }
-        swatch.layer.borderWidth = selected ? 2.2 : 1.0;
-        swatch.layer.borderColor = (selected ? [NSColor whiteColor] : [CSTheme border]).CGColor;
+        swatch.layer.borderWidth = selected ? 2.0 : 1.0;
+        swatch.layer.borderColor = (selected ? [CSTheme text] : [CSTheme border]).CGColor;
         index++;
     }
 }

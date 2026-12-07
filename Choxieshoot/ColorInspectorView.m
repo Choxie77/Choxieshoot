@@ -44,45 +44,50 @@
     self.layer.borderColor = [CSTheme border].CGColor;
     self.layer.masksToBounds = YES;
 
-    self.titleLabel = [NSTextField labelWithString:@"COLOR INSPECTOR"];
-    self.titleLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
-    self.titleLabel.textColor = [CSTheme accent];
-    self.titleLabel.frame = NSMakeRect(14, 128, 130, 12);
+    self.titleLabel = [NSTextField labelWithString:@"Color inspector"];
+    self.titleLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    self.titleLabel.textColor = [CSTheme text];
+    self.titleLabel.frame = NSMakeRect(12, 126, 120, 16);
     [self addSubview:self.titleLabel];
 
-    self.lockStatusButton = [NSButton buttonWithTitle:@"CLICK TO LOCK" target:self action:@selector(lockBadgeClicked:)];
+    self.lockStatusButton = [NSButton buttonWithTitle:@"Click to lock" target:self action:@selector(lockBadgeClicked:)];
     self.lockStatusButton.bordered = NO;
     self.lockStatusButton.wantsLayer = YES;
-    self.lockStatusButton.layer.cornerRadius = 5.0;
+    self.lockStatusButton.layer.cornerRadius = CSRadiusSmall;
     self.lockStatusButton.layer.borderWidth = 1.0;
-    self.lockStatusButton.font = [NSFont systemFontOfSize:8.5 weight:NSFontWeightBold];
-    self.lockStatusButton.frame = NSMakeRect(138, 124, 90, 18);
+    self.lockStatusButton.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
+    self.lockStatusButton.frame = NSMakeRect(136, 124, 92, 20);
     [self addSubview:self.lockStatusButton];
 
-    self.swatch = [[NSView alloc] initWithFrame:NSMakeRect(14, 62, 50, 50)];
+    NSView *divider = [[NSView alloc] initWithFrame:NSMakeRect(0, 118, 240, 1)];
+    divider.wantsLayer = YES;
+    divider.layer.backgroundColor = [CSTheme subtleBorder].CGColor;
+    [self addSubview:divider];
+
+    self.swatch = [[NSView alloc] initWithFrame:NSMakeRect(12, 56, 48, 48)];
     self.swatch.wantsLayer = YES;
-    self.swatch.layer.cornerRadius = 10.0;
-    self.swatch.layer.borderWidth = 1.5;
-    self.swatch.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.65].CGColor;
+    self.swatch.layer.cornerRadius = CSRadiusMedium;
+    self.swatch.layer.borderWidth = 1.0;
+    self.swatch.layer.borderColor = [CSTheme border].CGColor;
     self.swatch.layer.backgroundColor = [[NSColor clearColor] CGColor];
     [self addSubview:self.swatch];
 
-    self.hexLabel = [self valueLabelWithFrame:NSMakeRect(72, 108, 156, 18)
+    self.hexLabel = [self valueLabelWithFrame:NSMakeRect(68, 92, 160, 18)
                                          font:[NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightBold]];
-    self.rgbLabel = [self valueLabelWithFrame:NSMakeRect(72, 90, 156, 14)
+    self.rgbLabel = [self valueLabelWithFrame:NSMakeRect(68, 76, 160, 14)
                                          font:[NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightMedium]];
-    self.hsbLabel = [self valueLabelWithFrame:NSMakeRect(72, 74, 156, 14)
+    self.hsbLabel = [self valueLabelWithFrame:NSMakeRect(68, 62, 160, 14)
                                          font:[NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular]];
-    self.hslLabel = [self valueLabelWithFrame:NSMakeRect(72, 58, 156, 14)
+    self.hslLabel = [self valueLabelWithFrame:NSMakeRect(68, 48, 160, 14)
                                          font:[NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular]];
 
     self.hexCopyButton = [self copyButtonWithTitle:@"Copy HEX" action:@selector(copyHex:)];
-    self.hexCopyButton.frame = NSMakeRect(14, 14, 102, 26);
+    self.hexCopyButton.frame = NSMakeRect(12, 12, 104, 26);
     if (@available(macOS 11.0, *)) {
         self.hexCopyButton.bezelColor = [CSTheme accent];
     }
     self.rgbCopyButton = [self copyButtonWithTitle:@"Copy RGB" action:@selector(copyRGB:)];
-    self.rgbCopyButton.frame = NSMakeRect(124, 14, 102, 26);
+    self.rgbCopyButton.frame = NSMakeRect(124, 12, 104, 26);
     [self addSubview:self.hexCopyButton];
     [self addSubview:self.rgbCopyButton];
 
@@ -99,24 +104,31 @@
 }
 
 - (void)updateLockUI {
+    NSString *symName = self.isLocked ? @"lock.fill" : @"lock.open";
+    NSImage *symImg = [NSImage imageWithSystemSymbolName:symName accessibilityDescription:@"Lock status"];
+    if (symImg != nil) {
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:9.5 weight:NSFontWeightMedium];
+        self.lockStatusButton.image = [symImg imageWithSymbolConfiguration:cfg] ?: symImg;
+        self.lockStatusButton.imagePosition = NSImageLeading;
+    }
     if (self.isLocked) {
-        self.lockStatusButton.title = @"🔒 LOCKED";
+        self.lockStatusButton.title = @"Locked";
         self.lockStatusButton.contentTintColor = [CSTheme onAccent];
         self.lockStatusButton.layer.backgroundColor = [CSTheme accent].CGColor;
         self.lockStatusButton.layer.borderColor = [CSTheme accent].CGColor;
-        self.layer.borderWidth = 1.8;
-        self.layer.borderColor = [CSTheme accent].CGColor;
-        self.swatch.layer.borderWidth = 2.2;
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = [CSTheme border].CGColor;
+        self.swatch.layer.borderWidth = 1.5;
         self.swatch.layer.borderColor = [CSTheme accent].CGColor;
     } else {
-        self.lockStatusButton.title = @"CLICK TO LOCK";
+        self.lockStatusButton.title = @"Click to lock";
         self.lockStatusButton.contentTintColor = [CSTheme mutedText];
         self.lockStatusButton.layer.backgroundColor = [CSTheme pillSurface].CGColor;
         self.lockStatusButton.layer.borderColor = [CSTheme border].CGColor;
         self.layer.borderWidth = 1.0;
         self.layer.borderColor = [CSTheme border].CGColor;
-        self.swatch.layer.borderWidth = 1.5;
-        self.swatch.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.65].CGColor;
+        self.swatch.layer.borderWidth = 1.0;
+        self.swatch.layer.borderColor = [CSTheme border].CGColor;
     }
 }
 
@@ -129,57 +141,24 @@
 }
 
 - (void)playLockAnimation:(BOOL)locking {
-    // 1. Swatch & HEX label scale pulse
-    CAKeyframeAnimation *pop = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-    if (locking) {
-        pop.values = @[@1.0, @1.16, @0.96, @1.03, @1.0];
-        pop.keyTimes = @[@0.0, @0.32, @0.65, @0.85, @1.0];
-        pop.duration = 0.34;
-    } else {
-        pop.values = @[@1.0, @0.94, @1.0];
-        pop.keyTimes = @[@0.0, @0.45, @1.0];
-        pop.duration = 0.20;
+    (void)locking;
+    if ([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
+        return;
     }
-    pop.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [self.swatch.layer addAnimation:pop forKey:@"lockPop"];
-    [self.lockStatusButton.layer addAnimation:pop forKey:@"badgePop"];
+    NSRect f = self.swatch.bounds;
+    CGFloat cx = NSWidth(f) * 0.5;
+    CGFloat cy = NSHeight(f) * 0.5;
+    CATransform3D startTransform = CATransform3DIdentity;
+    startTransform = CATransform3DTranslate(startTransform, cx, cy, 0.0);
+    startTransform = CATransform3DScale(startTransform, 0.96, 0.96, 1.0);
+    startTransform = CATransform3DTranslate(startTransform, -cx, -cy, 0.0);
 
-    if (locking) {
-        // 2. Expanding shockwave ring from the colour swatch
-        CALayer *ring = [CALayer layer];
-        NSRect swatchFrame = self.swatch.frame;
-        ring.frame = swatchFrame;
-        ring.cornerRadius = 10.0;
-        ring.borderWidth = 2.5;
-        ring.borderColor = [CSTheme accent].CGColor;
-        ring.backgroundColor = [NSColor clearColor].CGColor;
-        [self.layer addSublayer:ring];
-
-        CABasicAnimation *boundsAnim = [CABasicAnimation animationWithKeyPath:@"bounds"];
-        boundsAnim.fromValue = [NSValue valueWithRect:NSMakeRect(0, 0, NSWidth(swatchFrame), NSHeight(swatchFrame))];
-        boundsAnim.toValue = [NSValue valueWithRect:NSMakeRect(0, 0, NSWidth(swatchFrame) + 24.0, NSHeight(swatchFrame) + 24.0)];
-
-        CABasicAnimation *cornerAnim = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
-        cornerAnim.fromValue = @(10.0);
-        cornerAnim.toValue = @(18.0);
-
-        CABasicAnimation *fadeAnim = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fadeAnim.fromValue = @(0.95);
-        fadeAnim.toValue = @(0.0);
-
-        CAAnimationGroup *group = [CAAnimationGroup animation];
-        group.animations = @[boundsAnim, cornerAnim, fadeAnim];
-        group.duration = 0.38;
-        group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        group.removedOnCompletion = NO;
-        group.fillMode = kCAFillModeForwards;
-        [ring addAnimation:group forKey:@"ringRipple"];
-
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [ring removeFromSuperlayer];
-        });
-    }
+    CABasicAnimation *settle = [CABasicAnimation animationWithKeyPath:@"transform"];
+    settle.fromValue = [NSValue valueWithCATransform3D:startTransform];
+    settle.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    settle.duration = 0.16;
+    settle.timingFunction = [CSTheme easeOutCurve];
+    [self.swatch.layer addAnimation:settle forKey:@"lockSettle"];
 }
 
 - (void)mouseDown:(NSEvent *)event {

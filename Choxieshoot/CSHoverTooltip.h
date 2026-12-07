@@ -3,12 +3,12 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Lightweight, zero-blur-IOSurface hover explainer manager.
-/// Shows a clean card explaining any tool or icon after the cursor rests on it for `hoverDelay` seconds (default 2.0s).
+/// Shows a clean card explaining any tool or icon after the cursor rests on it for `hoverDelay` seconds (default 1.2s).
 @interface CSHoverTooltipManager : NSObject
 
 + (instancetype)sharedManager;
 
-/// Delay in seconds before showing the explainer card (defaults to 2.0).
+/// Delay in seconds before showing the explainer card (defaults to 1.2).
 @property (nonatomic) NSTimeInterval hoverDelay;
 
 /// Registers a view (button, slider, color well, pill) with a title, optional shortcut badge, and explanation.

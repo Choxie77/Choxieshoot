@@ -5,6 +5,7 @@
 
 @property (nonatomic, strong) NSTextField *titleLabel;
 @property (nonatomic, strong) NSButton *closeButton;
+@property (nonatomic, strong) NSView *headerDivider;
 @property (nonatomic, strong) NSTextField *hintLabel;
 
 // Text controls
@@ -68,10 +69,15 @@
     self.layer.borderColor = [CSTheme border].CGColor;
     self.layer.masksToBounds = YES;
 
-    self.titleLabel = [NSTextField labelWithString:@"TEXT OPTIONS"];
-    self.titleLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
-    self.titleLabel.textColor = [CSTheme accent];
+    self.titleLabel = [NSTextField labelWithString:@"Text options"];
+    self.titleLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    self.titleLabel.textColor = [CSTheme text];
     [self addSubview:self.titleLabel];
+
+    self.headerDivider = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.headerDivider.wantsLayer = YES;
+    self.headerDivider.layer.backgroundColor = [CSTheme subtleBorder].CGColor;
+    [self addSubview:self.headerDivider];
 
     self.closeButton = [[NSButton alloc] initWithFrame:NSZeroRect];
     self.closeButton.bordered = NO;
@@ -120,12 +126,13 @@
     CGFloat w = MAX(NSWidth(self.bounds), 220.0);
     CGFloat h = MAX(NSHeight(self.bounds), 90.0);
 
-    self.titleLabel.frame = NSMakeRect(12.0, h - 22.0, w - 42.0, 13.0);
+    self.titleLabel.frame = NSMakeRect(12.0, h - 24.0, w - 42.0, 16.0);
     self.closeButton.frame = NSMakeRect(w - 26.0, h - 25.0, 18.0, 18.0);
+    self.headerDivider.frame = NSMakeRect(0.0, h - 32.0, w, 1.0);
     self.hintLabel.frame = NSMakeRect(12.0, 8.0, w - 24.0, 26.0);
 
     CGFloat groupY = 36.0;
-    CGFloat groupH = MAX(28.0, h - 62.0);
+    CGFloat groupH = MAX(28.0, h - 70.0);
     self.textGroup.frame = NSMakeRect(0, groupY, w, groupH);
     self.spotlightGroup.frame = NSMakeRect(0, groupY, w, groupH);
     self.contextGroup.frame = NSMakeRect(0, groupY, w, groupH);
@@ -324,7 +331,7 @@
 
 - (void)setFontSize:(CGFloat)fontSize bold:(BOOL)bold background:(BOOL)background {
     self.updating = YES;
-    self.titleLabel.stringValue = @"TEXT OPTIONS";
+    self.titleLabel.stringValue = @"Text options";
     self.textGroup.hidden = NO;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = YES;
@@ -339,7 +346,7 @@
 
 - (void)configureForSpotlightShape:(CSSpotlightShape)shape dimOpacity:(CGFloat)dimOpacity feather:(BOOL)feather {
     self.updating = YES;
-    self.titleLabel.stringValue = @"SPOTLIGHT FOCUS";
+    self.titleLabel.stringValue = @"Spotlight";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = NO;
     self.contextGroup.hidden = YES;
@@ -347,7 +354,7 @@
     self.spotlightDimSlider.doubleValue = dimOpacity;
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dimOpacity * 100.0)];
     self.spotlightFeatherCheckbox.state = feather ? NSControlStateValueOn : NSControlStateValueOff;
-    self.hintLabel.stringValue = @"Drag to highlight multiple areas.\nClick an existing spotlight to move or resize.";
+    self.hintLabel.stringValue = @"Drag to highlight regions. Click to adjust.";
     [self layoutControls];
     self.updating = NO;
 }
@@ -355,17 +362,17 @@
 - (void)configureForRedactMode:(CSRedactMode)mode {
     self.updating = YES;
     self.activeContextTool = ToolTypePixelate;
-    self.titleLabel.stringValue = @"REDACTION STYLE";
+    self.titleLabel.stringValue = @"Redact style";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = NO;
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Mosaic Pixelate" forSegment:0];
-    [self.contextSegment setLabel:@"Frosted Blur" forSegment:1];
+    [self.contextSegment setLabel:@"Pixelate" forSegment:0];
+    [self.contextSegment setLabel:@"Blur" forSegment:1];
     self.contextSegment.selectedSegment = (NSInteger)mode;
-    self.hintLabel.stringValue = @"Drag over sensitive text or faces.\nStroke width adjusts mosaic/blur strength.";
+    self.hintLabel.stringValue = @"Drag over text or faces. Width sets strength.";
     [self layoutControls];
     self.updating = NO;
 }
@@ -373,7 +380,7 @@
 - (void)configureForArrowCurved:(BOOL)curved {
     self.updating = YES;
     self.activeContextTool = ToolTypeArrow;
-    self.titleLabel.stringValue = @"ARROW STYLE";
+    self.titleLabel.stringValue = @"Arrow style";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = NO;
@@ -381,9 +388,9 @@
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
     [self.contextSegment setLabel:@"Straight" forSegment:0];
-    [self.contextSegment setLabel:@"Curved Arc" forSegment:1];
+    [self.contextSegment setLabel:@"Curved arc" forSegment:1];
     self.contextSegment.selectedSegment = curved ? 1 : 0;
-    self.hintLabel.stringValue = @"Hold Shift to snap angles.\nSelect an arrow to drag its curve handle.";
+    self.hintLabel.stringValue = @"Hold Shift to snap. Select to curve handle.";
     [self layoutControls];
     self.updating = NO;
 }
@@ -391,17 +398,17 @@
 - (void)configureForRectangleRounded:(BOOL)rounded {
     self.updating = YES;
     self.activeContextTool = ToolTypeRectangle;
-    self.titleLabel.stringValue = @"RECTANGLE CORNERS";
+    self.titleLabel.stringValue = @"Rectangle style";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = NO;
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Sharp Corners" forSegment:0];
-    [self.contextSegment setLabel:@"Rounded Box" forSegment:1];
+    [self.contextSegment setLabel:@"Sharp" forSegment:0];
+    [self.contextSegment setLabel:@"Rounded" forSegment:1];
     self.contextSegment.selectedSegment = rounded ? 1 : 0;
-    self.hintLabel.stringValue = @"Hold Option (⌥) or press F to fill.\nHold Shift for a perfect square.";
+    self.hintLabel.stringValue = @"Hold Option or press F to fill. Shift squares.";
     [self layoutControls];
     self.updating = NO;
 }
@@ -409,17 +416,17 @@
 - (void)configureForCalloutSpeechBubble:(BOOL)speechBubble {
     self.updating = YES;
     self.activeContextTool = ToolTypeCallout;
-    self.titleLabel.stringValue = @"CALLOUT STYLE";
+    self.titleLabel.stringValue = @"Callout style";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = NO;
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Step Badge (1,2…)" forSegment:0];
-    [self.contextSegment setLabel:@"Speech Bubble" forSegment:1];
+    [self.contextSegment setLabel:@"Step badge" forSegment:0];
+    [self.contextSegment setLabel:@"Speech bubble" forSegment:1];
     self.contextSegment.selectedSegment = speechBubble ? 1 : 0;
-    self.hintLabel.stringValue = @"Click to place or drag to add a pointer tail.\nSpeech bubbles open an inline label editor.";
+    self.hintLabel.stringValue = @"Click to stamp or drag for a pointer tail.";
     [self layoutControls];
     self.updating = NO;
 }
@@ -427,7 +434,7 @@
 - (void)configureForLoupeMagnification:(CGFloat)magnification {
     self.updating = YES;
     self.activeContextTool = ToolTypeLoupe;
-    self.titleLabel.stringValue = @"MAGNIFIER LOUPE";
+    self.titleLabel.stringValue = @"Loupe zoom";
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = YES;
     self.contextGroup.hidden = NO;
@@ -436,7 +443,7 @@
     self.loupeValueLabel.hidden = NO;
     self.loupeSlider.doubleValue = magnification;
     self.loupeValueLabel.stringValue = [NSString stringWithFormat:@"%.1f×", magnification];
-    self.hintLabel.stringValue = @"Click or drag to place a zoom lens.\nUse Select (V) to reposition or resize.";
+    self.hintLabel.stringValue = @"Click or drag to place a zoom lens.";
     [self layoutControls];
     self.updating = NO;
 }

@@ -774,7 +774,7 @@ typedef NS_ENUM(NSInteger, CSCropDragHandle) {
     CGRect pxRect = [self pixelCropRect];
     CGFloat pct = (pxRect.size.width * pxRect.size.height) / MAX(1.0, (self.videoNaturalSize.width * self.videoNaturalSize.height)) * 100.0;
     NSString *aspectStr = [self aspectRatioTitle];
-    NSString *badgeText = [NSString stringWithFormat:@"%ld × %ld px  ·  %@  (%.0f%%)",
+    NSString *badgeText = [NSString stringWithFormat:@"%ld×%ld px   %@ (%.0f%%)",
                            (long)pxRect.size.width, (long)pxRect.size.height, aspectStr, pct];
 
     NSDictionary *attr = @{
@@ -782,7 +782,7 @@ typedef NS_ENUM(NSInteger, CSCropDragHandle) {
         NSForegroundColorAttributeName: [NSColor whiteColor]
     };
     NSSize textSize = [badgeText sizeWithAttributes:attr];
-    CGFloat badgeW = textSize.width + 18.0;
+    CGFloat badgeW = textSize.width + 16.0;
     CGFloat badgeH = textSize.height + 8.0;
 
     CGFloat badgeX = floor(NSMidX(crop) - badgeW / 2.0);
@@ -797,14 +797,14 @@ typedef NS_ENUM(NSInteger, CSCropDragHandle) {
     }
 
     NSRect badgeRect = NSMakeRect(badgeX, badgeY, badgeW, badgeH);
-    NSBezierPath *badgeBg = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:6.0 yRadius:6.0];
-    [[[NSColor blackColor] colorWithAlphaComponent:0.82] setFill];
+    NSBezierPath *badgeBg = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
+    [[[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.92] setFill];
     [badgeBg fill];
-    [[[CSTheme accent] colorWithAlphaComponent:0.85] setStroke];
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.18] setStroke];
     badgeBg.lineWidth = 1.0;
     [badgeBg stroke];
 
-    [badgeText drawAtPoint:NSMakePoint(badgeX + 9.0, badgeY + 4.0) withAttributes:attr];
+    [badgeText drawAtPoint:NSMakePoint(badgeX + 8.0, badgeY + 4.0) withAttributes:attr];
 }
 
 @end

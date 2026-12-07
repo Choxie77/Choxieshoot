@@ -33,6 +33,8 @@ static const CGFloat kMinContentWidth = 640.0;
 
 @property (nonatomic, strong) NSView *headerBar;
 @property (nonatomic, strong) NSTextField *headerTitleLabel;
+@property (nonatomic, strong) NSTextField *headerSizeLabel;
+@property (nonatomic, strong) NSView *headerBorder;
 @property (nonatomic, strong) NSButton *headerPinButton;
 @property (nonatomic, strong) NSButton *headerMinimizeButton;
 @property (nonatomic, strong) NSButton *headerCancelButton;
@@ -108,7 +110,7 @@ static const CGFloat kMinContentWidth = 640.0;
     self.hidesOnDeactivate = NO;
     self.toolbarHeight = toolbarHeight;
     self.releasedWhenClosed = NO;
-    self.opaque = NO;
+    self.opaque = YES;
     self.backgroundColor = [CSTheme surface];
     self.hasShadow = YES;
     self.level = NSNormalWindowLevel;
@@ -121,10 +123,6 @@ static const CGFloat kMinContentWidth = 640.0;
     NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, contentHeight)];
     container.wantsLayer = YES;
     container.layer.backgroundColor = [CSTheme surface].CGColor;
-    container.layer.cornerRadius = CSRadiusLarge;
-    container.layer.masksToBounds = YES;
-    container.layer.borderWidth = 1.0;
-    container.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.6].CGColor;
     self.contentView = container;
 
     self.headerBar = [[NSView alloc] initWithFrame:NSMakeRect(0, contentHeight - kHeaderHeight, contentWidth, kHeaderHeight)];
@@ -132,12 +130,22 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerBar.layer.backgroundColor = [CSTheme controlSurface].CGColor;
     [container addSubview:self.headerBar];
 
-    self.headerTitleLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"Choxieshoot  ·  %ld × %ld",
-                                                          (long)lround(displaySize.width),
-                                                          (long)lround(displaySize.height)]];
-    self.headerTitleLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
-    self.headerTitleLabel.textColor = [CSTheme mutedText];
+    self.headerBorder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, 1.0)];
+    self.headerBorder.wantsLayer = YES;
+    self.headerBorder.layer.backgroundColor = [CSTheme border].CGColor;
+    [self.headerBar addSubview:self.headerBorder];
+
+    self.headerTitleLabel = [NSTextField labelWithString:@"Choxieshoot"];
+    self.headerTitleLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    self.headerTitleLabel.textColor = [CSTheme text];
     [self.headerBar addSubview:self.headerTitleLabel];
+
+    self.headerSizeLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld × %ld",
+                                                         (long)lround(displaySize.width),
+                                                         (long)lround(displaySize.height)]];
+    self.headerSizeLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    self.headerSizeLabel.textColor = [CSTheme mutedText];
+    [self.headerBar addSubview:self.headerSizeLabel];
 
     self.headerPinButton = [self headerButtonWithTitle:@"Pin"
                                                 symbol:@"pin"
@@ -151,9 +159,9 @@ static const CGFloat kMinContentWidth = 640.0;
                                                      action:@selector(minimizeWindow:)];
     [self.headerBar addSubview:self.headerMinimizeButton];
 
-    self.headerCancelButton = [self headerButtonWithTitle:@"Cancel"
+    self.headerCancelButton = [self headerButtonWithTitle:@"Close"
                                                    symbol:@"xmark"
-                                                  tooltip:@"Cancel & Close Window (Esc)"
+                                                  tooltip:@"Close Window (Esc)"
                                                    action:@selector(cancelOperation:)];
     [self.headerBar addSubview:self.headerCancelButton];
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
@@ -381,32 +389,41 @@ static const CGFloat kMinContentWidth = 640.0;
                              symbol:(NSString *)symbolName
                             tooltip:(NSString *)tooltip
                              action:(SEL)action {
-    NSButton *btn = [NSButton buttonWithTitle:title target:self action:action];
-    btn.bezelStyle = NSBezelStyleRounded;
-    btn.controlSize = NSControlSizeSmall;
-    btn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSButton *btn = [[NSButton alloc] initWithFrame:NSZeroRect];
+    btn.bordered = NO;
+    btn.bezelStyle = NSBezelStyleInline;
+    btn.wantsLayer = YES;
+    btn.layer.cornerRadius = CSRadiusSmall;
     btn.toolTip = tooltip;
+    [btn setAccessibilityLabel:title];
+    btn.target = self;
+    btn.action = action;
     NSImage *img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:title];
     if (img != nil) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:10.5
-                                                                                          weight:NSFontWeightSemibold];
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.0
+                                                                                          weight:NSFontWeightMedium];
         btn.image = [img imageWithSymbolConfiguration:cfg] ?: img;
-        btn.imagePosition = NSImageLeading;
+        btn.imagePosition = NSImageOnly;
+    } else {
+        btn.title = title;
     }
+    btn.contentTintColor = [CSTheme mutedText];
     return btn;
 }
 
 - (void)layoutHeaderBarForWidth:(CGFloat)contentWidth displaySize:(NSSize)displaySize {
-    self.headerTitleLabel.stringValue = [NSString stringWithFormat:@"Choxieshoot  ·  %ld × %ld",
-                                         (long)lround(displaySize.width),
-                                         (long)lround(displaySize.height)];
-    self.headerTitleLabel.frame = NSMakeRect(78.0, 8.0, MAX(120.0, contentWidth - 330.0), 18.0);
+    self.headerBorder.frame = NSMakeRect(0.0, 0.0, contentWidth, 1.0);
+    self.headerTitleLabel.frame = NSMakeRect(78.0, 9.0, 82.0, 17.0);
+    self.headerSizeLabel.stringValue = [NSString stringWithFormat:@"%ld × %ld",
+                                        (long)lround(displaySize.width),
+                                        (long)lround(displaySize.height)];
+    self.headerSizeLabel.frame = NSMakeRect(164.0, 9.0, MAX(80.0, contentWidth - 268.0), 16.0);
     CGFloat rightX = contentWidth - 10.0;
-    self.headerCancelButton.frame = NSMakeRect(rightX - 72.0, 5.0, 72.0, 24.0);
-    rightX -= 76.0;
-    self.headerMinimizeButton.frame = NSMakeRect(rightX - 82.0, 5.0, 82.0, 24.0);
-    rightX -= 86.0;
-    self.headerPinButton.frame = NSMakeRect(rightX - 60.0, 5.0, 60.0, 24.0);
+    self.headerCancelButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
+    rightX -= 28.0;
+    self.headerMinimizeButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
+    rightX -= 28.0;
+    self.headerPinButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
 }
 
 - (void)headerPinClicked:(id)sender {
@@ -440,15 +457,16 @@ static const CGFloat kMinContentWidth = 640.0;
     }
     [self enableTrafficLightMinimizeButton];
     self.toolbarView.pinnedOnTop = pinnedOnTop;
-    self.headerPinButton.title = pinnedOnTop ? @"Pinned" : @"Pin";
     NSString *sym = pinnedOnTop ? @"pin.fill" : @"pin";
-    NSImage *img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:self.headerPinButton.title];
+    NSImage *img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:@"Pin"];
     if (img != nil) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:10.5
-                                                                                          weight:NSFontWeightSemibold];
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.0
+                                                                                          weight:NSFontWeightMedium];
         self.headerPinButton.image = [img imageWithSymbolConfiguration:cfg] ?: img;
     }
-    [self showToast:pinnedOnTop ? @"Pinned on top of other windows" : @"Unpinned — normal window order" duration:1.5];
+    self.headerPinButton.contentTintColor = pinnedOnTop ? [CSTheme accent] : [CSTheme mutedText];
+    self.headerPinButton.layer.backgroundColor = (pinnedOnTop ? [CSTheme selectedToolBackground] : [NSColor clearColor]).CGColor;
+    [self showToast:pinnedOnTop ? @"Pinned on top" : @"Unpinned window" duration:1.5];
 }
 
 - (void)minimizeWindow:(nullable id)sender {
@@ -791,7 +809,13 @@ static const CGFloat kMinContentWidth = 640.0;
         NSImage *image = [self.canvasView renderCompositeImage];
         NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
         [pasteboard clearContents];
-        ok = [pasteboard writeObjects:@[image]];
+        NSData *pngData = [self pngDataFromImage:image];
+        if (pngData != nil && pngData.length > 0) {
+            ok = [pasteboard setData:pngData forType:NSPasteboardTypePNG];
+        }
+        if (!ok && image != nil) {
+            ok = [pasteboard writeObjects:@[image]];
+        }
     }
     malloc_zone_pressure_relief(NULL, 0);
     return ok;
@@ -1027,12 +1051,14 @@ static const CGFloat kMinContentWidth = 640.0;
     label.alignment = NSTextAlignmentCenter;
     label.wantsLayer = YES;
     label.layer.backgroundColor = [CSTheme toastBackground].CGColor;
-    label.layer.cornerRadius = CSRadiusSmall;
+    label.layer.cornerRadius = CSRadiusMedium;
+    label.layer.borderWidth = 1.0;
+    label.layer.borderColor = [CSTheme border].CGColor;
     label.layer.masksToBounds = NO;
     label.layer.shadowColor = [NSColor blackColor].CGColor;
-    label.layer.shadowOpacity = 0.25;
-    label.layer.shadowRadius = 6.0;
-    label.layer.shadowOffset = CGSizeMake(0, -1);
+    label.layer.shadowOpacity = 0.24;
+    label.layer.shadowRadius = 8.0;
+    label.layer.shadowOffset = CGSizeMake(0, -2);
 
     [label sizeToFit];
     CGFloat width = label.frame.size.width + 26.0;

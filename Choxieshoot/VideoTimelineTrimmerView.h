@@ -17,6 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) NSTimeInterval currentTime;
 @property (nonatomic) NSTimeInterval trimStartTime;
 @property (nonatomic) NSTimeInterval trimEndTime;
+@property (nonatomic) double nominalFPS;
 @property (nonatomic) BOOL isPlaying;
 
 /// Cut-out segments inside [trimStartTime, trimEndTime]

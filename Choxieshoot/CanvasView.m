@@ -23,8 +23,16 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 @implementation CSCanvasSnapshot
 @end
 
+@class CanvasView;
+
+@interface CSCanvasOverlayView : NSView
+@property (nonatomic, weak, nullable) CanvasView *canvasView;
+@end
+
 @interface CanvasView () <NSTextViewDelegate>
 
+@property (nonatomic, strong) CALayer *backgroundLayer;
+@property (nonatomic, strong) CSCanvasOverlayView *overlayView;
 @property (nonatomic, strong) NSMutableArray<Annotation *> *annotations;
 @property (nonatomic, strong) NSMutableArray<CSCanvasSnapshot *> *history;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, id> *redactionCache;
@@ -57,9 +65,35 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 @property (nonatomic) NSRect initialManipulateBounds;
 @property (nonatomic) BOOL manipulatedDuringDrag;
 
+- (void)drawOverlayInRect:(NSRect)dirtyRect;
+
+@end
+
+@implementation CSCanvasOverlayView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    return nil;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [self.canvasView drawOverlayInRect:dirtyRect];
+}
+
 @end
 
 @implementation CanvasView
+
+- (BOOL)wantsUpdateLayer {
+    return YES;
+}
+
+- (void)updateLayer {
+    [self syncBackgroundLayer];
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
@@ -105,6 +139,81 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     _hoveredOCRIndex = NSNotFound;
     _redactionCache = [NSMutableDictionary dictionary];
     self.wantsLayer = YES;
+
+    _backgroundLayer = [CALayer layer];
+    _backgroundLayer.zPosition = -1.0;
+    _backgroundLayer.contentsGravity = kCAGravityResize;
+    _backgroundLayer.magnificationFilter = kCAFilterLinear;
+    _backgroundLayer.minificationFilter = kCAFilterTrilinear;
+    [self.layer addSublayer:_backgroundLayer];
+
+    _overlayView = [[CSCanvasOverlayView alloc] initWithFrame:self.bounds];
+    _overlayView.canvasView = self;
+    _overlayView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _overlayView.wantsLayer = YES;
+    _overlayView.hidden = YES;
+    [self addSubview:_overlayView];
+}
+
+- (void)syncBackgroundLayer {
+    if (self.backgroundLayer == nil) {
+        return;
+    }
+    CGImageRef cg = NULL;
+    if (self.backgroundImage != nil) {
+        cg = [self.backgroundImage CGImageForProposedRect:NULL context:NULL hints:NULL];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.backgroundLayer.frame = self.bounds;
+    if (cg != NULL) {
+        self.backgroundLayer.contents = (__bridge id)cg;
+        self.backgroundLayer.backgroundColor = nil;
+    } else {
+        self.backgroundLayer.contents = nil;
+        self.backgroundLayer.backgroundColor = [NSColor darkGrayColor].CGColor;
+    }
+    [CATransaction commit];
+}
+
+- (void)layout {
+    [super layout];
+    [self syncBackgroundLayer];
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    self.overlayView.frame = self.bounds;
+    [self syncBackgroundLayer];
+}
+
+- (BOOL)needsOverlayDrawing {
+    if (self.annotations.count > 0 ||
+        self.previewAnnotation != nil ||
+        self.selectedAnnotation != nil ||
+        self.ocrMode) {
+        return YES;
+    }
+    if (self.currentTool == ToolTypeEraser && (self.dragging || self.showHover)) {
+        return YES;
+    }
+    if (self.currentTool == ToolTypeColorPicker && (self.showHover || self.colorPickerLocked) && self.hoverColor != nil) {
+        return YES;
+    }
+    return NO;
+}
+
+- (void)setNeedsDisplay:(BOOL)flag {
+    if (flag) {
+        if ([self needsOverlayDrawing]) {
+            self.overlayView.hidden = NO;
+            [self.overlayView setNeedsDisplay:YES];
+        } else {
+            self.overlayView.hidden = YES;
+            self.overlayView.layer.contents = nil;
+        }
+    }
+    [super setNeedsDisplay:flag];
 }
 
 - (void)tearDown {
@@ -123,6 +232,11 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     self.ocrObservations = nil;
     self.ocrBarcodes = nil;
     self.hoverColor = nil;
+    self.backgroundLayer.contents = nil;
+    [self.backgroundLayer removeFromSuperlayer];
+    self.overlayView.layer.contents = nil;
+    self.overlayView.canvasView = nil;
+    [self.overlayView removeFromSuperview];
     self.layer.contents = nil;
 }
 
@@ -137,6 +251,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
         self.history[0].backgroundImage = backgroundImage;
         self.history[0].canvasSize = self.bounds.size;
     }
+    [self syncBackgroundLayer];
     [self setNeedsDisplay:YES];
 }
 
@@ -407,6 +522,19 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     while (self.history.count > kMaxUndoHistory) {
         [self.history removeObjectAtIndex:0];
     }
+    // Cap retained distinct background images (from crops) to at most 3 to bound memory
+    while (self.history.count > 1) {
+        NSMutableArray<NSImage *> *distinctImages = [NSMutableArray array];
+        for (CSCanvasSnapshot *item in self.history) {
+            if (item.backgroundImage != nil && [distinctImages indexOfObjectIdenticalTo:item.backgroundImage] == NSNotFound) {
+                [distinctImages addObject:item.backgroundImage];
+            }
+        }
+        if (distinctImages.count <= 3) {
+            break;
+        }
+        [self.history removeObjectAtIndex:0];
+    }
     self.historyIndex = (NSInteger)self.history.count - 1;
     [self.delegate canvasViewDidChangeAnnotations:self];
 }
@@ -432,6 +560,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     }
     if (imageChanged) {
         [self.redactionCache removeAllObjects];
+        [self syncBackgroundLayer];
     }
     if (imageChanged && !NSEqualSizes(snap.canvasSize, NSZeroSize)) {
         [self setFrameSize:snap.canvasSize];
@@ -554,6 +683,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     _backgroundImage = croppedImage;
     [self.redactionCache removeAllObjects];
     [self setFrameSize:clamped.size];
+    [self syncBackgroundLayer];
     [self recordSnapshot];
     self.currentTool = ToolTypeSelect;
     if ([self.delegate respondsToSelector:@selector(canvasView:didResizeCanvasToImage:)]) {
@@ -616,18 +746,8 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 
 #pragma mark - Drawing
 
-- (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-
-    if (self.backgroundImage != nil) {
-        [self.backgroundImage drawInRect:self.bounds
-                                fromRect:NSZeroRect
-                               operation:NSCompositingOperationCopy
-                                fraction:1.0];
-    } else {
-        [[NSColor darkGrayColor] setFill];
-        NSRectFill(self.bounds);
-    }
+- (void)drawOverlayInRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
 
     [self drawAllAnnotationsIncludingPreview:YES];
 
@@ -650,8 +770,6 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     if (self.ocrMode) {
         [self drawOCROverlay];
     }
-
-    [self drawSizeBadge];
 }
 
 - (void)drawAllAnnotationsIncludingPreview:(BOOL)includePreview {

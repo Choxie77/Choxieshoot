@@ -1385,7 +1385,7 @@ static int RunHoverTooltipTest(void) {
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
         CSHoverTooltipManager *mgr = [CSHoverTooltipManager sharedManager];
-        BOOL defaultDelayIsTwo = (fabs(mgr.hoverDelay - 2.0) < 0.001);
+        BOOL defaultDelayIs12 = (fabs(mgr.hoverDelay - 1.2) < 0.001);
 
         NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(480, 280)];
         [img lockFocus];
@@ -1424,11 +1424,11 @@ static int RunHoverTooltipTest(void) {
                 hasRichContent = (shownTitle.length > 0 && mgr.visibleTooltipExplanation.length > 10);
                 [mgr hideImmediately];
                 hiddenAfterDismiss = !mgr.isTooltipVisible;
-                mgr.hoverDelay = 2.0;
+                mgr.hoverDelay = 1.2;
 
-                BOOL allOK = defaultDelayIsTwo && notVisibleEarly && visibleAfterDelay && hasRichContent && hiddenAfterDismiss;
-                printf("hovertooltiptest: default2s=%d notEarly=%d shown=%d rich=%d('%s') hidden=%d -> %s\n",
-                       defaultDelayIsTwo, notVisibleEarly, visibleAfterDelay, hasRichContent,
+                BOOL allOK = defaultDelayIs12 && notVisibleEarly && visibleAfterDelay && hasRichContent && hiddenAfterDismiss;
+                printf("hovertooltiptest: default1_2s=%d notEarly=%d shown=%d rich=%d('%s') hidden=%d -> %s\n",
+                       defaultDelayIs12, notVisibleEarly, visibleAfterDelay, hasRichContent,
                        shownTitle.UTF8String ?: "", hiddenAfterDismiss,
                        allOK ? "ok" : "FAILED");
                 [editor close];
