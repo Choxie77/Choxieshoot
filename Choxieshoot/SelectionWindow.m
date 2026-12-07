@@ -61,10 +61,13 @@
     [self addTrackingArea:_pillTrackingArea];
 }
 
-- (void)mouseMoved:(NSEvent *)event {
-    if (self.window == nil) return;
+- (BOOL)pillInfoAtPoint:(NSPoint)point
+                   rect:(NSRect *)outRect
+             identifier:(NSString **)outIdent
+                  title:(NSString **)outTitle
+               shortcut:(NSString **)outShortcut
+            explanation:(NSString **)outExplanation {
     [self updatePillRects];
-    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
 
     NSRect pillRect = NSZeroRect;
     NSString *ident = nil, *title = nil, *shortcut = nil, *explanation = nil;
@@ -107,15 +110,54 @@
         explanation = @"Dismiss the selection overlay and return to your desktop.";
     }
 
-    if (ident != nil) {
+    if (ident == nil) {
+        return NO;
+    }
+    if (outRect) *outRect = pillRect;
+    if (outIdent) *outIdent = ident;
+    if (outTitle) *outTitle = title;
+    if (outShortcut) *outShortcut = shortcut;
+    if (outExplanation) *outExplanation = explanation;
+    return YES;
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    if (self.window == nil) return;
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    if (tips.isPinnedByRightClick) {
+        return;
+    }
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect pillRect = NSZeroRect;
+    NSString *ident = nil, *title = nil, *shortcut = nil, *explanation = nil;
+    if ([self pillInfoAtPoint:point rect:&pillRect identifier:&ident title:&title shortcut:&shortcut explanation:&explanation]) {
         NSRect winRect = [self convertRect:pillRect toView:nil];
         NSRect scrRect = [self.window convertRectToScreen:winRect];
-        [[CSHoverTooltipManager sharedManager] hoverRegionWithIdentifier:ident
-                                                              screenRect:scrRect
-                                                                inWindow:self.window
-                                                                   title:title
-                                                                shortcut:shortcut
-                                                             explanation:explanation];
+        [tips hoverRegionWithIdentifier:ident
+                             screenRect:scrRect
+                               inWindow:self.window
+                                  title:title
+                               shortcut:shortcut
+                            explanation:explanation];
+    } else {
+        [tips cancelHover];
+    }
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    if (self.window == nil) return;
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect pillRect = NSZeroRect;
+    NSString *ident = nil, *title = nil, *shortcut = nil, *explanation = nil;
+    if ([self pillInfoAtPoint:point rect:&pillRect identifier:&ident title:&title shortcut:&shortcut explanation:&explanation]) {
+        NSRect winRect = [self convertRect:pillRect toView:nil];
+        NSRect scrRect = [self.window convertRectToScreen:winRect];
+        [[CSHoverTooltipManager sharedManager] showRegionImmediatelyWithIdentifier:ident
+                                                                        screenRect:scrRect
+                                                                          inWindow:self.window
+                                                                             title:title
+                                                                          shortcut:shortcut
+                                                                       explanation:explanation];
     } else {
         [[CSHoverTooltipManager sharedManager] cancelHover];
     }
@@ -123,7 +165,10 @@
 
 - (void)mouseExited:(NSEvent *)event {
     [super mouseExited:event];
-    [[CSHoverTooltipManager sharedManager] cancelHover];
+    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    if (!tips.isPinnedByRightClick) {
+        [tips cancelHover];
+    }
 }
 
 - (void)updatePillRects {

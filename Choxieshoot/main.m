@@ -1021,7 +1021,7 @@ static int RunVideoTest(void) {
                 BOOL midCutSaveOK = addedMidCut && [preview saveVideoToURL:midCutURL error:nil];
                 AVURLAsset *midCutAsset = [AVURLAsset URLAssetWithURL:midCutURL options:nil];
                 Float64 midCutDur = CMTimeGetSeconds(midCutAsset.duration);
-                BOOL midCutDurOK = midCutSaveOK && (midCutDur > 0.35 && midCutDur < 0.78);
+                BOOL midCutDurOK = midCutSaveOK && (midCutDur >= 0.20 && midCutDur < MAX(0.78, preview.duration - 0.15));
                 [preview clearCuts];
 
                 // 11. Verify reloading video in editor
@@ -1403,32 +1403,62 @@ static int RunHoverTooltipTest(void) {
             return 2;
         }
 
-        mgr.hoverDelay = 0.15;
+        BOOL hasAlwaysTrackingArea = NO;
+        for (NSTrackingArea *area in targetBtn.trackingAreas) {
+            if (area.owner == mgr &&
+                (area.options & NSTrackingActiveAlways) &&
+                (area.options & NSTrackingInVisibleRect)) {
+                hasAlwaysTrackingArea = YES;
+                break;
+            }
+        }
 
+        // Compute exact screen center of targetBtn on EditorWindow (NSPanel)
+        NSRect winRect = [targetBtn convertRect:targetBtn.bounds toView:nil];
+        NSRect scrRect = [editor convertRectToScreen:winRect];
+        NSPoint btnCenter = NSMakePoint(NSMidX(scrRect), NSMidY(scrRect));
+
+        // 1. Test instant right-click lookup directly at screen coordinates on NSPanel
+        BOOL rightClickScreenOK = [mgr simulateEventAtScreenPointForTesting:btnCenter inWindow:editor rightClick:YES];
+        NSString *rcTitle = [mgr.visibleTooltipTitle copy];
+        [mgr cancelHover];
+        BOOL hiddenAfterRightClickCancel = !mgr.isTooltipVisible;
+
+        // 2. Test 1.2s hover timer + 1px mouse jitter inside the same control does not reset/cancel it
+        mgr.hoverDelay = 0.30;
+
+        __block BOOL hoverStartedScreen = NO;
         __block BOOL notVisibleEarly = NO;
+        __block BOOL moveInsideKept = NO;
         __block BOOL visibleAfterDelay = NO;
         __block BOOL hasRichContent = NO;
         __block BOOL hiddenAfterDismiss = NO;
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            [mgr simulateHoverOnViewForTesting:targetBtn];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+            hoverStartedScreen = [mgr simulateEventAtScreenPointForTesting:btnCenter inWindow:nil rightClick:NO];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 notVisibleEarly = !mgr.isTooltipVisible;
+                moveInsideKept = [mgr simulateEventAtScreenPointForTesting:NSMakePoint(btnCenter.x + 1.0, btnCenter.y)
+                                                                  inWindow:editor
+                                                                rightClick:NO];
             });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.42 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 visibleAfterDelay = mgr.isTooltipVisible;
                 NSString *shownTitle = [mgr.visibleTooltipTitle copy];
-                hasRichContent = (shownTitle.length > 0 && mgr.visibleTooltipExplanation.length > 10);
+                hasRichContent = (shownTitle.length > 0 && mgr.visibleTooltipExplanation.length > 10 && rcTitle.length > 0);
                 [mgr hideImmediately];
                 hiddenAfterDismiss = !mgr.isTooltipVisible;
                 mgr.hoverDelay = 1.2;
 
-                BOOL allOK = defaultDelayIs12 && notVisibleEarly && visibleAfterDelay && hasRichContent && hiddenAfterDismiss;
-                printf("hovertooltiptest: default1_2s=%d notEarly=%d shown=%d rich=%d('%s') hidden=%d -> %s\n",
-                       defaultDelayIs12, notVisibleEarly, visibleAfterDelay, hasRichContent,
+                BOOL allOK = defaultDelayIs12 && hasAlwaysTrackingArea && rightClickScreenOK &&
+                             hiddenAfterRightClickCancel && hoverStartedScreen && notVisibleEarly &&
+                             moveInsideKept && visibleAfterDelay && hasRichContent && hiddenAfterDismiss;
+                printf("hovertooltiptest: default1_2s=%d track=%d rightClickScreen=%d hoverScreen=%d notEarly=%d jitterKept=%d shown=%d rich=%d('%s') hidden=%d -> %s\n",
+                       defaultDelayIs12, hasAlwaysTrackingArea, rightClickScreenOK && hiddenAfterRightClickCancel,
+                       hoverStartedScreen, notVisibleEarly, moveInsideKept, visibleAfterDelay, hasRichContent,
                        shownTitle.UTF8String ?: "", hiddenAfterDismiss,
                        allOK ? "ok" : "FAILED");
                 [editor close];

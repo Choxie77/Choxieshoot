@@ -2,6 +2,13 @@
 #import "CSTheme.h"
 #import <QuartzCore/QuartzCore.h>
 
+@interface CSWeakViewBox : NSObject
+@property (nonatomic, weak, nullable) NSView *view;
+@end
+
+@implementation CSWeakViewBox
+@end
+
 @interface CSHoverTooltipItem : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy, nullable) NSString *shortcut;
@@ -41,6 +48,7 @@
 @property (nonatomic) CFAbsoluteTime lastTooltipShownOrHiddenAt;
 
 @property (nonatomic, readwrite) BOOL isTooltipVisible;
+@property (nonatomic, readwrite) BOOL isPinnedByRightClick;
 @property (nonatomic, copy, nullable, readwrite) NSString *visibleTooltipTitle;
 @property (nonatomic, copy, nullable, readwrite) NSString *visibleTooltipExplanation;
 
@@ -88,10 +96,10 @@
                         NSEventMaskKeyDown |
                         NSEventMaskScrollWheel);
     self.localEventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
-                                                                   handler:^NSEvent *(NSEvent *event) {
+                                                                   handler:^NSEvent * _Nullable(NSEvent *event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (strongSelf != nil) {
-            [strongSelf handleLocalEvent:event];
+            return [strongSelf handleLocalEvent:event];
         }
         return event;
     }];
@@ -132,7 +140,7 @@
     item.explanation = explanation;
     [self.registeredViews setObject:item forKey:view];
 
-    // Prevent macOS's native tooltip from popping up at ~0.7s and colliding with the 2s explainer.
+    // Prevent macOS's native tooltip from popping up early and colliding with the 1.2s explainer.
     view.toolTip = nil;
     if ([view accessibilityLabel].length == 0) {
         NSString *acc = shortcut.length > 0
@@ -140,51 +148,227 @@
             : [NSString stringWithFormat:@"%@ — %@", title, explanation];
         [view setAccessibilityLabel:acc];
     }
-}
 
-- (void)handleLocalEvent:(NSEvent *)event {
-    if (self.isTestingHover) {
-        return;
-    }
-    if (event.type != NSEventTypeMouseMoved) {
-        self.lastTooltipShownOrHiddenAt = 0.0;
-        [self cancelHover];
-        return;
-    }
-
-    NSWindow *win = event.window;
-    if (win == nil || win == self.panel) {
-        [self cancelHoverKeepingGrace:YES];
-        return;
-    }
-
-    NSView *hitView = [win.contentView hitTest:event.locationInWindow];
-    NSView *matchedView = nil;
-    CSHoverTooltipItem *matchedItem = nil;
-    for (NSView *cur = hitView; cur != nil; cur = cur.superview) {
-        CSHoverTooltipItem *candidate = [self.registeredViews objectForKey:cur];
-        if (candidate != nil) {
-            matchedView = cur;
-            matchedItem = candidate;
+    // Attach NSTrackingArea so hover enter/exit works reliably even on inactive/non-key NSPanel windows.
+    BOOL hasArea = NO;
+    for (NSTrackingArea *existing in view.trackingAreas) {
+        if (existing.owner == self) {
+            hasArea = YES;
             break;
         }
     }
+    if (!hasArea) {
+        CSWeakViewBox *box = [[CSWeakViewBox alloc] init];
+        box.view = view;
+        NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:view.bounds
+                                                           options:(NSTrackingMouseEnteredAndExited |
+                                                                    NSTrackingActiveAlways |
+                                                                    NSTrackingInVisibleRect)
+                                                             owner:self
+                                                          userInfo:@{@"box": box}];
+        [view addTrackingArea:area];
+    }
+}
 
-    if (matchedView != nil && !matchedView.isHiddenOrHasHiddenAncestor) {
+- (void)mouseEntered:(NSEvent *)event {
+    if (self.isTestingHover || self.isPinnedByRightClick) {
+        return;
+    }
+    CSWeakViewBox *box = event.trackingArea.userInfo[@"box"];
+    NSView *view = box.view;
+    if (view == nil || view.isHiddenOrHasHiddenAncestor || view.window == nil || !view.window.isVisible) {
+        return;
+    }
+    CSHoverTooltipItem *item = [self.registeredViews objectForKey:view];
+    if (item == nil) {
+        return;
+    }
+    if (view == self.pendingView && (self.hoverTimer != nil || self.isTooltipVisible)) {
+        return;
+    }
+    [self startHoverForView:view item:item testing:NO];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    if (self.isTestingHover || self.isPinnedByRightClick) {
+        return;
+    }
+    CSWeakViewBox *box = event.trackingArea.userInfo[@"box"];
+    NSView *view = box.view;
+    if (view != nil && view == self.pendingView) {
+        [self cancelHoverKeepingGrace:YES];
+    }
+}
+
+- (nullable NSView *)registeredViewAtScreenPoint:(NSPoint)screenPoint
+                                   eventWindow:(nullable NSWindow *)eventWindow
+                                       itemOut:(CSHoverTooltipItem * _Nullable * _Nullable)itemOut {
+    NSWindow *topWin = nil;
+    if (eventWindow != nil && eventWindow != self.panel && eventWindow.isVisible &&
+        NSPointInRect(screenPoint, eventWindow.frame)) {
+        topWin = eventWindow;
+    }
+
+    if (topWin == nil) {
+        NSInteger winNum = [NSWindow windowNumberAtPoint:screenPoint belowWindowWithWindowNumber:0];
+        if (self.panel != nil && winNum == self.panel.windowNumber) {
+            winNum = [NSWindow windowNumberAtPoint:screenPoint belowWindowWithWindowNumber:self.panel.windowNumber];
+        }
+        NSWindow *w = (winNum > 0) ? [NSApp windowWithWindowNumber:winNum] : nil;
+        if (w != nil && w != self.panel && w.isVisible) {
+            topWin = w;
+        }
+    }
+
+    if (topWin == nil) {
+        // Note: [NSApp windows] includes NSPanel windows, whereas [NSApp orderedWindows] excludes them.
+        NSWindow *bestCandidateWin = nil;
+        for (NSWindow *w in [NSApp windows]) {
+            if (w == nil || !w.isVisible || w == self.panel) {
+                continue;
+            }
+            if (!NSPointInRect(screenPoint, w.frame)) {
+                continue;
+            }
+            if (bestCandidateWin == nil ||
+                w.level > bestCandidateWin.level ||
+                (w.level == bestCandidateWin.level && w.isKeyWindow && !bestCandidateWin.isKeyWindow)) {
+                bestCandidateWin = w;
+            }
+        }
+        topWin = bestCandidateWin;
+    }
+
+    if (topWin == nil) {
+        if (itemOut != NULL) {
+            *itemOut = nil;
+        }
+        return nil;
+    }
+
+    NSPoint winPt = [topWin convertPointFromScreen:screenPoint];
+    NSView *bestView = nil;
+    CSHoverTooltipItem *bestItem = nil;
+    CGFloat bestArea = CGFLOAT_MAX;
+
+    for (NSView *candidateView in [self.registeredViews keyEnumerator]) {
+        if (candidateView.window != topWin || candidateView.isHiddenOrHasHiddenAncestor) {
+            continue;
+        }
+        NSPoint localPt = [candidateView convertPoint:winPt fromView:nil];
+        if (NSPointInRect(localPt, NSInsetRect(candidateView.bounds, -1.0, -1.0))) {
+            CGFloat area = NSWidth(candidateView.bounds) * NSHeight(candidateView.bounds);
+            if (area < bestArea) {
+                bestArea = area;
+                bestView = candidateView;
+                bestItem = [self.registeredViews objectForKey:candidateView];
+            }
+        }
+    }
+
+    if (itemOut != NULL) {
+        *itemOut = bestItem;
+    }
+    return bestView;
+}
+
+- (nullable NSEvent *)handleLocalEvent:(NSEvent *)event {
+    if (self.isTestingHover) {
+        return event;
+    }
+
+    BOOL isRightOrCtrlClick = (event.type == NSEventTypeRightMouseDown) ||
+        (event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl) != 0);
+    if (isRightOrCtrlClick) {
+        CSHoverTooltipItem *matchedItem = nil;
+        NSView *matchedView = [self registeredViewAtScreenPoint:[NSEvent mouseLocation]
+                                                    eventWindow:event.window
+                                                        itemOut:&matchedItem];
+        if (matchedView != nil && matchedItem != nil) {
+            [self showTooltipImmediatelyForView:matchedView item:matchedItem pinned:YES];
+            return nil; // Consume right-click on registered feature controls so explainer card stays clean
+        }
+        [self cancelHover];
+        return event;
+    }
+
+    if (event.type != NSEventTypeMouseMoved) {
+        self.isPinnedByRightClick = NO;
+        self.lastTooltipShownOrHiddenAt = 0.0;
+        [self cancelHover];
+        return event;
+    }
+
+    if (self.isPinnedByRightClick) {
+        return event;
+    }
+
+    CSHoverTooltipItem *matchedItem = nil;
+    NSView *matchedView = [self registeredViewAtScreenPoint:[NSEvent mouseLocation]
+                                                eventWindow:event.window
+                                                    itemOut:&matchedItem];
+
+    if (matchedView != nil && matchedItem != nil) {
         if (matchedView == self.pendingView && (self.hoverTimer != nil || self.isTooltipVisible)) {
-            return;
+            return event;
         }
         [self startHoverForView:matchedView item:matchedItem testing:NO];
-        return;
+        return event;
     }
 
     // If a custom-drawn region is active and cursor is still inside it, let that view's mouseMoved maintain it.
-    if (self.pendingIdentifier != nil && win == self.pendingWindow &&
+    if (self.pendingIdentifier != nil && self.pendingWindow != nil &&
         NSPointInRect([NSEvent mouseLocation], NSInsetRect(self.pendingAnchorRect, -2.0, -2.0))) {
-        return;
+        return event;
     }
 
     [self cancelHoverKeepingGrace:YES];
+    return event;
+}
+
+- (void)showTooltipImmediatelyForView:(NSView *)view item:(CSHoverTooltipItem *)item pinned:(BOOL)pinned {
+    if (view == nil || item == nil || view.window == nil || !view.window.isVisible) {
+        return;
+    }
+    [self cancelHoverKeepingGrace:NO];
+    NSRect winRect = [view convertRect:view.bounds toView:nil];
+    NSRect screenRect = [view.window convertRectToScreen:winRect];
+
+    self.pendingView = view;
+    self.pendingItem = item;
+    self.pendingIdentifier = nil;
+    self.pendingWindow = view.window;
+    self.pendingAnchorRect = screenRect;
+    self.isTestingHover = NO;
+    self.isPinnedByRightClick = pinned;
+    [self showTooltipWithItem:item anchorScreenRect:screenRect instant:NO];
+}
+
+- (void)showRegionImmediatelyWithIdentifier:(NSString *)identifier
+                                 screenRect:(NSRect)anchorScreenRect
+                                   inWindow:(NSWindow *)window
+                                      title:(NSString *)title
+                                   shortcut:(nullable NSString *)shortcut
+                                explanation:(NSString *)explanation {
+    if (identifier.length == 0 || window == nil || title.length == 0 || explanation.length == 0) {
+        return;
+    }
+    [self ensureObserversInstalled];
+    [self cancelHoverKeepingGrace:NO];
+
+    CSHoverTooltipItem *item = [[CSHoverTooltipItem alloc] init];
+    item.title = title;
+    item.shortcut = (shortcut.length > 0) ? shortcut : nil;
+    item.explanation = explanation;
+
+    self.pendingView = nil;
+    self.pendingItem = item;
+    self.pendingIdentifier = identifier;
+    self.pendingWindow = window;
+    self.pendingAnchorRect = anchorScreenRect;
+    self.isTestingHover = NO;
+    self.isPinnedByRightClick = YES;
+    [self showTooltipWithItem:item anchorScreenRect:anchorScreenRect instant:NO];
 }
 
 - (void)hoverRegionWithIdentifier:(NSString *)identifier
@@ -371,11 +555,19 @@
 - (void)showTooltipWithItem:(CSHoverTooltipItem *)item anchorScreenRect:(NSRect)anchor instant:(BOOL)instant {
     [self ensurePanelBuilt];
 
-    // Refresh theme colors in case Dark/Light appearance changed
-    self.cardView.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
-    self.cardView.layer.borderColor = [CSTheme border].CGColor;
-    self.shortcutBadge.layer.backgroundColor = [CSTheme pillSurface].CGColor;
-    self.shortcutBadge.layer.borderColor = [CSTheme border].CGColor;
+    NSAppearance *appAppearance = self.pendingWindow.effectiveAppearance ?: NSApp.effectiveAppearance;
+    self.panel.appearance = appAppearance;
+    self.panel.level = MAX(NSScreenSaverWindowLevel + 1, self.pendingWindow.level + 1);
+
+    [appAppearance performAsCurrentDrawingAppearance:^{
+        self.cardView.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
+        self.cardView.layer.borderColor = [CSTheme border].CGColor;
+        self.shortcutBadge.layer.backgroundColor = [CSTheme pillSurface].CGColor;
+        self.shortcutBadge.layer.borderColor = [CSTheme border].CGColor;
+        self.titleLabel.textColor = [CSTheme text];
+        self.shortcutBadge.textColor = [CSTheme text];
+        self.explanationLabel.textColor = [CSTheme mutedText];
+    }];
 
     self.titleLabel.stringValue = item.title;
     self.explanationLabel.stringValue = item.explanation;
@@ -445,6 +637,7 @@
 
     [self.panel setFrame:NSMakeRect(x, y, cardW, cardH) display:YES];
     self.cardView.frame = NSMakeRect(0, 0, cardW, cardH);
+    [self.cardView setNeedsDisplay:YES];
     [self.cardView.layer removeAllAnimations];
     if (!instant && ![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
         CATransform3D startTransform = CATransform3DIdentity;
@@ -489,7 +682,7 @@
             [strongSelf cancelHoverKeepingGrace:YES];
             return;
         }
-        if (!strongSelf.isTestingHover) {
+        if (!strongSelf.isTestingHover && !strongSelf.isPinnedByRightClick) {
             NSPoint mouse = [NSEvent mouseLocation];
             if (!NSPointInRect(mouse, NSInsetRect(strongSelf.pendingAnchorRect, -6.0, -6.0))) {
                 [strongSelf cancelHoverKeepingGrace:YES];
@@ -513,6 +706,7 @@
     self.pendingWindow = nil;
     self.pendingAnchorRect = NSZeroRect;
     self.isTestingHover = NO;
+    self.isPinnedByRightClick = NO;
     if (!keepGrace) {
         self.lastTooltipShownOrHiddenAt = 0.0;
     } else if (self.isTooltipVisible) {
@@ -528,6 +722,7 @@
         self.lastTooltipShownOrHiddenAt = CFAbsoluteTimeGetCurrent();
     }
     self.isTooltipVisible = NO;
+    self.isPinnedByRightClick = NO;
     self.visibleTooltipTitle = nil;
     self.visibleTooltipExplanation = nil;
     if (self.panel != nil && self.panel.isVisible) {
@@ -541,6 +736,36 @@
     if (item != nil) {
         [self startHoverForView:view item:item testing:YES];
     }
+}
+
+- (BOOL)simulateRightClickOnViewForTesting:(NSView *)view {
+    CSHoverTooltipItem *item = [self.registeredViews objectForKey:view];
+    if (item == nil) {
+        return NO;
+    }
+    [self showTooltipImmediatelyForView:view item:item pinned:YES];
+    return self.isTooltipVisible;
+}
+
+- (BOOL)simulateEventAtScreenPointForTesting:(NSPoint)screenPoint
+                                    inWindow:(nullable NSWindow *)window
+                                  rightClick:(BOOL)rightClick {
+    CSHoverTooltipItem *matchedItem = nil;
+    NSView *matchedView = [self registeredViewAtScreenPoint:screenPoint
+                                                eventWindow:window
+                                                    itemOut:&matchedItem];
+    if (matchedView == nil || matchedItem == nil) {
+        return NO;
+    }
+    if (rightClick) {
+        [self showTooltipImmediatelyForView:matchedView item:matchedItem pinned:YES];
+        return self.isTooltipVisible && self.isPinnedByRightClick;
+    }
+    if (matchedView == self.pendingView && (self.hoverTimer != nil || self.isTooltipVisible)) {
+        return YES;
+    }
+    [self startHoverForView:matchedView item:matchedItem testing:YES];
+    return (self.hoverTimer != nil || self.isTooltipVisible);
 }
 
 @end

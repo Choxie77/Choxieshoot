@@ -249,6 +249,10 @@
     [hud addSubview:self.cancelButton];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:micPill
+                 title:@"Microphone Status"
+              shortcut:@"M"
+           explanation:@"Shows whether microphone audio is included in this screen recording."];
     [tips registerView:smoothPill
                  title:@"Recording Quality"
               shortcut:nil
