@@ -18,7 +18,7 @@ static BOOL CGImageHasOpaquePixels(CGImageRef cgImage) {
     uint8_t pixels[8 * 8 * 4];
     memset(pixels, 0, sizeof(pixels));
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8 * 4, space, kCGImageAlphaPremultipliedLast);
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8 * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (context != NULL) {
         CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), cgImage);
         CGContextRelease(context);

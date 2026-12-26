@@ -1180,7 +1180,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
                 return;
             }
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-            CGContextRef bmp = CGBitmapContextCreate(buf, cropW, cropH, 8, bytesPerRow, cs, kCGImageAlphaPremultipliedLast);
+            CGContextRef bmp = CGBitmapContextCreate(buf, cropW, cropH, 8, bytesPerRow, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
             if (bmp != NULL) {
                 CGContextDrawImage(bmp, CGRectMake(0, 0, cropW, cropH), subImage);
                 CGContextRelease(bmp);
@@ -1234,7 +1234,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
                     }
                 }
 
-                CGContextRef outCtx = CGBitmapContextCreate(outBuf, cols, rows, 8, outBytesPerRow, cs, kCGImageAlphaPremultipliedLast);
+                CGContextRef outCtx = CGBitmapContextCreate(outBuf, cols, rows, 8, outBytesPerRow, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
                 if (outCtx != NULL) {
                     createdPatch = CGBitmapContextCreateImage(outCtx);
                     CGContextRelease(outCtx);
@@ -2564,7 +2564,7 @@ static CGPathRef CGPathCreateFromNSBezierPath(NSBezierPath *path) {
     uint8_t pixel[4] = {0, 0, 0, 0};
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, colorSpace,
-                                                 kCGImageAlphaPremultipliedLast);
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (context != NULL) {
         CGContextDrawImage(context, CGRectMake(0, 0, 1, 1), crop);
         CGContextRelease(context);

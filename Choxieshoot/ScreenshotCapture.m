@@ -147,7 +147,7 @@ NSImage * _Nullable CropTightNSImageFromFrozenImages(NSDictionary<NSValue *, id>
         8,
         0,
         colorSpace,
-        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little
+        (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little
     );
     CGColorSpaceRelease(colorSpace);
     if (ctx == NULL) {
