@@ -2,21 +2,21 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Floating HUD control bar + click-through region frame shown during active video recording.
+/// The small bar shown while recording, plus a thin frame around the recorded area.
 @interface RecordingControlWindow : NSPanel
+
+- (instancetype)initWithRecordedScreenRect:(NSRect)screenRect
+                                microphone:(BOOL)microphone
+                               systemAudio:(BOOL)systemAudio;
 
 @property (nonatomic, copy, nullable) void (^onPauseResume)(void);
 @property (nonatomic, copy, nullable) void (^onStop)(void);
 @property (nonatomic, copy, nullable) void (^onCancel)(void);
-@property (nonatomic, copy, nullable) void (^onTimerTick)(NSTimeInterval elapsed);
+/// Called about once a second with the text on the clock.
+@property (nonatomic, copy, nullable) void (^onTick)(NSString *clock);
 
-/// Window number of the lowest recording overlay window so screen capture can exclude both overlay and HUD.
-@property (nonatomic, readonly) CGWindowID lowestOverlayWindowID;
-
-- (instancetype)initWithRecordedScreenRect:(NSRect)screenRect
-                          recordMicrophone:(BOOL)recordMicrophone;
-
-- (void)updateElapsedSeconds:(NSTimeInterval)elapsed;
+/// Counts down from `seconds`, then calls `completion`. Zero starts straight away.
+- (void)countDownFrom:(NSInteger)seconds completion:(dispatch_block_t)completion;
 - (void)setPaused:(BOOL)paused;
 - (void)dismissAllOverlays;
 

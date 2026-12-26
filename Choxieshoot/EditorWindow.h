@@ -7,19 +7,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 
-/// Editing window: header bar with window controls on top, captured screenshot in center, annotation toolbar below.
+/// The screenshot with drawing tools under it. Floats above other windows unless unpinned.
 @interface EditorWindow : NSPanel
 
 - (instancetype)initWithScreenRect:(NSRect)screenRect image:(NSImage *)image;
 
 @property (nonatomic, copy, nullable) EditorWindowCloseBlock onClose;
+@property (nonatomic, copy, nullable) void (^onNewCapture)(void);
+/// The picture was copied and the window is about to close.
+@property (nonatomic, copy, nullable) void (^onCopied)(NSImage *image);
 @property (nonatomic) BOOL pinnedOnTop;
 @property (nonatomic, strong, readonly) CanvasView *canvasView;
 @property (nonatomic, readonly) BOOL ocrInProgress;
 
 - (void)minimizeWindow:(nullable id)sender;
+- (void)showToast:(NSString *)message duration:(NSTimeInterval)duration;
+/// Puts the finished picture on the clipboard and closes, ready to paste where you were.
+- (void)copyAndClose;
 
-/// Writes the annotated composite as PNG (used by the save panel and by tests).
+/// Writes the annotated picture. The file extension picks PNG or JPEG.
 - (BOOL)saveCompositeToURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
 
 /// Exposed for automated tests; equivalent to pressing the toolbar buttons.

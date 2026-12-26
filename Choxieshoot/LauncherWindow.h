@@ -2,27 +2,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef void (^LauncherActionBlock)(void);
-
-/// The Dock app's home window: start a capture, see Screen Recording status
-/// and fix it without hunting through menus.
+/// Home window: start a capture, and fix Screen Recording access if macOS has not allowed it yet.
 @interface LauncherWindow : NSPanel
 
-@property (nonatomic, copy, nullable) LauncherActionBlock recordVideoBlock;
-@property (nonatomic, copy, nullable) LauncherActionBlock openVideoBlock;
-@property (nonatomic, copy, nullable) LauncherActionBlock onClose;
+/// Buttons send the capture actions declared in AppDelegate.h to `target`.
+- (instancetype)initWithTarget:(id)target delaySeconds:(NSInteger)delaySeconds;
 
-- (instancetype)initWithNewCapture:(LauncherActionBlock)newCapture
-                    delayedCapture:(LauncherActionBlock)delayed
-                        fullScreen:(LauncherActionBlock)fullScreen
-                   grantPermission:(LauncherActionBlock)grant
-                   checkPermission:(LauncherActionBlock)check
-                      restartBlock:(LauncherActionBlock)restart
-                        resetBlock:(LauncherActionBlock)reset;
+- (void)setPermissionGranted:(BOOL)granted;
+/// Draws attention to the permission card.
+- (void)highlightPermission;
 
-- (void)updateScreenRecordingGranted:(BOOL)granted;
-- (void)setDelaySeconds:(NSInteger)seconds;
-- (void)focusPermissions;
+@property (nonatomic, copy, nullable) void (^onClose)(void);
 
 @end
 

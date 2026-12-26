@@ -1,0 +1,554 @@
+#import "CaptureOverlay.h"
+#import "CSControls.h"
+#import "CSHoverTooltip.h"
+#import "CSTheme.h"
+#import "ChoxieshootPreferences.h"
+#import "ScreenshotCapture.h"
+#import <Carbon/Carbon.h>
+#import <malloc/malloc.h>
+
+typedef NSDictionary<NSValue *, id> CSSnapshots;  // screen frame -> CGImage
+
+static CSSnapshots *FreezeScreens(void) {
+    NSMutableDictionary<NSValue *, id> *snapshots = [NSMutableDictionary dictionary];
+    if (getenv("CS_TEST_MODE") != NULL) {
+        return snapshots;
+    }
+    for (NSScreen *screen in [NSScreen screens]) {
+        CGImageRef image = CaptureDisplayFrozenExcludingSelf(screen);
+        if (image != NULL) {
+            snapshots[[NSValue valueWithRect:screen.frame]] = CFBridgingRelease(image);
+        }
+    }
+    return snapshots;
+}
+
+NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
+    return CropTightNSImageFromFrozenImages(FreezeScreens(), screenRect);
+}
+
+@implementation CSCaptureResult
+@end
+
+@class CSOverlayView;
+
+@interface CaptureOverlay ()
+@property (nonatomic, strong) CSSnapshots *snapshots;
+@property (nonatomic, copy) NSArray<NSValue *> *windowFrames;  // front to back, AppKit coordinates
+- (void)refreshViews;
+- (void)finishFullScreen;
+@end
+
+@interface CSOverlayPanel : NSPanel
+@end
+
+@implementation CSOverlayPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen { return rect; }
+@end
+
+#pragma mark - Bar
+
+@interface CSOverlayBar : NSView
+@property (nonatomic, weak) CaptureOverlay *overlay;
+- (void)refresh;
+@end
+
+@implementation CSOverlayBar {
+    CSSegments *_modes;
+    CSButton *_mic, *_sound, *_full, *_close;
+}
+
+- (instancetype)initWithOverlay:(CaptureOverlay *)overlay {
+    if ((self = [super initWithFrame:NSMakeRect(0, 0, 100, 44)])) {
+        _overlay = overlay;
+        self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        self.wantsLayer = YES;
+        self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        self.layer.cornerRadius = CSRadiusLarge;
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = [CSTheme hudBorder].CGColor;
+
+        _modes = [[CSSegments alloc] initWithFrame:NSZeroRect];
+        _modes.labels = @[@"Screenshot", @"Video", @"Text"];
+        __weak typeof(self) weakSelf = self;
+        _modes.onSelect = ^(NSInteger index) { weakSelf.overlay.mode = (CSCaptureMode)index; };
+        [self addSubview:_modes];
+
+        _mic = [self button:nil symbol:@"mic.fill" action:@selector(toggleMic:) title:@"Microphone" shortcut:@"M"
+                explanation:@"Records your voice along with the screen."];
+        _sound = [self button:nil symbol:@"speaker.wave.2.fill" action:@selector(toggleSound:) title:@"Mac sound" shortcut:@"A"
+                  explanation:@"Records what is playing on this Mac. Needs macOS 13 or later."];
+        _full = [self button:@"Full screen" symbol:nil action:@selector(fullScreen:) title:@"Full screen" shortcut:@"↩"
+                 explanation:@"Takes the whole screen the pointer is on."];
+        _close = [self button:nil symbol:@"xmark" action:@selector(close:) title:@"Cancel" shortcut:@"Esc"
+                  explanation:@"Closes this without capturing anything."];
+        _close.kind = CSButtonKindGhost;
+        [self refresh];
+    }
+    return self;
+}
+
+- (CSButton *)button:(nullable NSString *)text symbol:(nullable NSString *)symbol action:(SEL)action
+               title:(NSString *)title shortcut:(NSString *)shortcut explanation:(NSString *)explanation {
+    CSButton *button = [CSButton buttonWithTitle:text symbol:symbol kind:CSButtonKindPlain target:self action:action];
+    button.accentColor = [CSTheme videoAccent];
+    [button setAccessibilityLabel:title];
+    [[CSHoverTooltipManager sharedManager] registerView:button title:title shortcut:shortcut explanation:explanation];
+    [self addSubview:button];
+    return button;
+}
+
+- (void)refresh {
+    BOOL video = self.overlay.mode == CSCaptureModeVideo;
+    _modes.selectedIndex = self.overlay.mode;
+    _modes.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
+    BOOL canRecordSound = NO;
+    if (@available(macOS 13.0, *)) { canRecordSound = YES; }
+    _mic.hidden = !video;
+    _sound.hidden = !video || !canRecordSound;
+    _mic.active = [CSPrefs boolForKey:CSRecordMicrophoneKey];
+    _mic.symbolName = _mic.active ? @"mic.fill" : @"mic.slash";
+    _sound.active = [CSPrefs boolForKey:CSRecordSystemAudioKey];
+    _sound.symbolName = _sound.active ? @"speaker.wave.2.fill" : @"speaker.slash";
+
+    CGFloat x = 6.0;
+    _modes.frame = NSMakeRect(x, 6.0, [_modes fittingWidth], 32.0);
+    x = NSMaxX(_modes.frame) + 6.0;
+    for (CSButton *button in @[_mic, _sound, _full, _close]) {
+        if (button.hidden) {
+            continue;
+        }
+        CGFloat width = button.title.length > 0 ? [button fittingWidth] : 34.0;
+        button.frame = NSMakeRect(x, 6.0, width, 32.0);
+        x += width + 6.0;
+    }
+    [self setFrameSize:NSMakeSize(x, 44.0)];
+}
+
+- (void)toggleMic:(id)sender {
+    [CSPrefs setBool:!_mic.active forKey:CSRecordMicrophoneKey];
+    [self.overlay refreshViews];
+}
+- (void)toggleSound:(id)sender {
+    [CSPrefs setBool:!_sound.active forKey:CSRecordSystemAudioKey];
+    [self.overlay refreshViews];
+}
+- (void)fullScreen:(id)sender { [self.overlay finishFullScreen]; }
+- (void)close:(id)sender { [self.overlay cancel]; }
+
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)mouseDown:(NSEvent *)event {}  // Between the buttons: do not start a selection underneath.
+- (void)cursorUpdate:(NSEvent *)event { [[NSCursor arrowCursor] set]; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:[NSCursor arrowCursor]]; }
+
+@end
+
+#pragma mark - Label
+
+@interface CSOverlayLabel : NSView
+@property (nonatomic, copy) NSString *text;
+@end
+
+@implementation CSOverlayLabel
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (NSDictionary *)attributes {
+    return @{NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium],
+             NSForegroundColorAttributeName: [NSColor whiteColor]};
+}
+- (void)setText:(NSString *)text {
+    if (![_text isEqualToString:text]) {
+        _text = [text copy];
+        NSSize size = [text sizeWithAttributes:[self attributes]];
+        [self setFrameSize:NSMakeSize(ceil(size.width) + 18.0, 24.0)];
+        self.needsDisplay = YES;
+    }
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    [[CSTheme hudSurface] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:CSRadiusSmall yRadius:CSRadiusSmall] fill];
+    [self.text drawAtPoint:NSMakePoint(9.0, 4.5) withAttributes:[self attributes]];
+}
+@end
+
+#pragma mark - One screen
+
+/// Built from a handful of solid layers rather than one screen-sized bitmap, which keeps memory flat.
+@interface CSOverlayView : NSView
+@property (nonatomic, weak) CaptureOverlay *overlay;
+- (void)refresh;
+- (void)updateHoveredWindow;
+- (void)setBackdrop:(nullable id)image;
+@end
+
+@implementation CSOverlayView {
+    CALayer *_backdrop;
+    CALayer *_dim[4];
+    CALayer *_outline;
+    CSOverlayBar *_bar;
+    CSOverlayLabel *_hint;
+    CSOverlayLabel *_size;
+
+    BOOL _pressed, _dragged;
+    NSPoint _anchor, _last;
+    NSRect _selection;
+    NSRect _hoveredWindow;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame overlay:(CaptureOverlay *)overlay {
+    if ((self = [super initWithFrame:frame])) {
+        _overlay = overlay;
+        self.wantsLayer = YES;
+        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+        _backdrop = [CALayer layer];
+        _backdrop.frame = self.bounds;
+        _backdrop.contentsGravity = kCAGravityResize;
+        [self.layer addSublayer:_backdrop];
+        CGColorRef dim = [NSColor colorWithWhite:0.0 alpha:[CSTheme selectionDimAlpha]].CGColor;
+        for (int i = 0; i < 4; i++) {
+            _dim[i] = [CALayer layer];
+            _dim[i].backgroundColor = dim;
+            [self.layer addSublayer:_dim[i]];
+        }
+        _outline = [CALayer layer];
+        _outline.borderWidth = 2.0;
+        [self.layer addSublayer:_outline];
+
+        _hint = [[CSOverlayLabel alloc] initWithFrame:NSZeroRect];
+        _size = [[CSOverlayLabel alloc] initWithFrame:NSZeroRect];
+        _bar = [[CSOverlayBar alloc] initWithOverlay:overlay];
+        [self addSubview:_hint];
+        [self addSubview:_size];
+        [self addSubview:_bar];
+        [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                           options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                                                    NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+                                                             owner:self userInfo:nil]];
+    }
+    return self;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)cursorUpdate:(NSEvent *)event { [[NSCursor crosshairCursor] set]; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:[NSCursor crosshairCursor]]; }
+
+- (void)setBackdrop:(nullable id)image {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _backdrop.contents = image;
+    [CATransaction commit];
+}
+
+- (NSRect)screenRectFor:(NSRect)rect { return [self.window convertRectToScreen:[self convertRect:rect toView:nil]]; }
+
+- (void)updateHoveredWindow {
+    _hoveredWindow = NSZeroRect;
+    NSPoint mouse = [NSEvent mouseLocation];
+    NSPoint local = [self convertPoint:[self.window convertPointFromScreen:mouse] fromView:nil];
+    if (!NSPointInRect(mouse, self.window.frame) || NSPointInRect(local, _bar.frame)) {
+        return;
+    }
+    for (NSValue *value in self.overlay.windowFrames) {
+        if (NSPointInRect(mouse, value.rectValue)) {
+            NSRect visible = NSIntersectionRect(value.rectValue, self.window.frame);
+            _hoveredWindow = [self convertRect:[self.window convertRectFromScreen:visible] fromView:nil];
+            return;
+        }
+    }
+}
+
+- (void)refresh {
+    CaptureOverlay *overlay = self.overlay;
+    BOOL isMouseHere = NSPointInRect([NSEvent mouseLocation], self.window.frame);
+    NSRect box = _dragged ? _selection : _hoveredWindow;
+    BOOL hasBox = NSWidth(box) >= 1.0 && NSHeight(box) >= 1.0;
+    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _dim[0].frame = hasBox ? CGRectMake(0, NSMaxY(box), w, h - NSMaxY(box)) : self.bounds;
+    _dim[1].frame = hasBox ? CGRectMake(0, 0, w, NSMinY(box)) : CGRectZero;
+    _dim[2].frame = hasBox ? CGRectMake(0, NSMinY(box), NSMinX(box), NSHeight(box)) : CGRectZero;
+    _dim[3].frame = hasBox ? CGRectMake(NSMaxX(box), NSMinY(box), w - NSMaxX(box), NSHeight(box)) : CGRectZero;
+    _outline.hidden = !hasBox;
+    _outline.frame = NSInsetRect(box, -2.0, -2.0);
+    _outline.borderColor = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]).CGColor;
+    [CATransaction commit];
+
+    [_bar refresh];
+    CGFloat top = NSMaxY(self.window.screen.visibleFrame) - NSMinY(self.window.frame);
+    if (!(top > 100.0 && top <= h)) {
+        top = h - 30.0;
+    }
+    [_bar setFrameOrigin:NSMakePoint(floor((w - NSWidth(_bar.frame)) / 2.0), floor(top - 64.0))];
+    _bar.hidden = !isMouseHere || _dragged;
+    _hint.text = overlay.mode == CSCaptureModeVideo ? @"Drag the area to record, or click a window"
+        : (overlay.mode == CSCaptureModeText ? @"Drag over the words to copy" : @"Drag an area, or click a window");
+    [_hint setFrameOrigin:NSMakePoint(floor((w - NSWidth(_hint.frame)) / 2.0), NSMinY(_bar.frame) - 32.0)];
+    _hint.hidden = _bar.hidden;
+
+    _size.hidden = !hasBox;
+    if (hasBox) {
+        CGFloat scale = self.window.backingScaleFactor;
+        _size.text = [NSString stringWithFormat:@"%.0f × %.0f", round(NSWidth(box) * scale), round(NSHeight(box) * scale)];
+        CGFloat y = NSMaxY(box) + 8.0;
+        if (y + 24.0 > h) {
+            y = NSMinY(box) - 32.0 >= 0.0 ? NSMinY(box) - 32.0 : NSMaxY(box) - 32.0;
+        }
+        [_size setFrameOrigin:NSMakePoint(MIN(MAX(NSMinX(box), 6.0), w - NSWidth(_size.frame) - 6.0), y)];
+    }
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    if (!_pressed) {
+        [self updateHoveredWindow];
+        [self refresh];
+    }
+}
+- (void)mouseEntered:(NSEvent *)event {
+    [self.window makeKeyWindow];
+    [self.overlay refreshViews];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (!_pressed) {
+        _hoveredWindow = NSZeroRect;
+        [self refresh];
+    }
+}
+
+- (NSPoint)clampedPoint:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    return NSMakePoint(MIN(MAX(p.x, 0.0), NSWidth(self.bounds)), MIN(MAX(p.y, 0.0), NSHeight(self.bounds)));
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    _pressed = YES;
+    _dragged = NO;
+    _anchor = _last = [self clampedPoint:event];
+    _selection = NSZeroRect;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_pressed) {
+        return;
+    }
+    NSPoint p = [self clampedPoint:event];
+    if (!_dragged && hypot(p.x - _anchor.x, p.y - _anchor.y) < 4.0) {
+        return;
+    }
+    _dragged = YES;
+    if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, kVK_Space)) {
+        // Holding Space moves the whole selection.
+        _anchor.x += p.x - _last.x;
+        _anchor.y += p.y - _last.y;
+    }
+    _last = p;
+    CGFloat dx = p.x - _anchor.x, dy = p.y - _anchor.y;
+    if (event.modifierFlags & NSEventModifierFlagShift) {
+        CGFloat side = MIN(fabs(dx), fabs(dy));
+        dx = copysign(side, dx);
+        dy = copysign(side, dy);
+    }
+    NSRect rect = NSMakeRect(MIN(_anchor.x, _anchor.x + dx), MIN(_anchor.y, _anchor.y + dy), fabs(dx), fabs(dy));
+    // Whole pixels, so the edges of the picture are never blurred.
+    _selection = NSIntersectionRect([self backingAlignedRect:rect options:NSAlignAllEdgesNearest], self.bounds);
+    [self refresh];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!_pressed) {
+        return;
+    }
+    _pressed = NO;
+    NSRect rect = _dragged ? _selection : _hoveredWindow;
+    if (NSWidth(rect) >= 4.0 && NSHeight(rect) >= 4.0) {
+        [self.overlay finishWithScreenRect:[self screenRectFor:rect]];
+    } else {
+        // A slip of the mouse: stay open and let them try again.
+        _dragged = NO;
+        [self refresh];
+    }
+}
+
+- (void)rightMouseDown:(NSEvent *)event { [self.overlay cancel]; }
+
+@end
+
+#pragma mark - Overlay
+
+@implementation CaptureOverlay {
+    void (^_completion)(CSCaptureResult * _Nullable);
+    NSMutableArray<CSOverlayPanel *> *_panels;
+    id _keyMonitor;
+}
+
+- (instancetype)initWithMode:(CSCaptureMode)mode completion:(void (^)(CSCaptureResult * _Nullable))completion {
+    if ((self = [super init])) {
+        _mode = mode;
+        _completion = [completion copy];
+        _panels = [NSMutableArray array];
+        _snapshots = mode == CSCaptureModeVideo ? @{} : FreezeScreens();
+        _windowFrames = [self findWindowFrames];
+    }
+    return self;
+}
+
+- (NSArray<NSWindow *> *)windows { return [_panels copy]; }
+
+/// Ordinary windows of other apps, so a click can pick one.
+- (NSArray<NSValue *> *)findWindowFrames {
+    NSArray<NSDictionary *> *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    CGFloat primaryHeight = NSHeight([NSScreen screens].firstObject.frame);
+    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
+    for (NSDictionary *info in list) {
+        CGRect bounds = CGRectZero;
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds);
+        if ([info[(id)kCGWindowLayer] integerValue] != 0 || [info[(id)kCGWindowOwnerPID] intValue] == getpid() ||
+            [info[(id)kCGWindowAlpha] doubleValue] < 0.1 || bounds.size.width < 60.0 || bounds.size.height < 40.0) {
+            continue;
+        }
+        [frames addObject:[NSValue valueWithRect:NSMakeRect(bounds.origin.x, primaryHeight - CGRectGetMaxY(bounds),
+                                                            bounds.size.width, bounds.size.height)]];
+    }
+    return frames;
+}
+
+- (void)show {
+    // One window per screen: macOS will not draw a single window across displays that have separate Spaces.
+    for (NSScreen *screen in [NSScreen screens]) {
+        CSOverlayPanel *panel = [[CSOverlayPanel alloc] initWithContentRect:screen.frame
+                                                                  styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                                    backing:NSBackingStoreBuffered defer:NO];
+        panel.level = NSScreenSaverWindowLevel;
+        panel.hidesOnDeactivate = NO;
+        panel.releasedWhenClosed = NO;
+        panel.opaque = NO;
+        panel.backgroundColor = [NSColor clearColor];
+        panel.hasShadow = NO;
+        panel.animationBehavior = NSWindowAnimationBehaviorNone;
+        panel.acceptsMouseMovedEvents = YES;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                   NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
+        [panel setFrame:screen.frame display:NO];
+        CSOverlayView *view = [[CSOverlayView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(screen.frame), NSHeight(screen.frame)) overlay:self];
+        panel.contentView = view;
+        [_panels addObject:panel];
+    }
+    [self refreshViews];
+    for (CSOverlayPanel *panel in _panels) {
+        [(CSOverlayView *)panel.contentView updateHoveredWindow];
+        [(CSOverlayView *)panel.contentView refresh];
+        [panel orderFrontRegardless];
+    }
+    CSOverlayPanel *front = _panels.firstObject;
+    for (CSOverlayPanel *panel in _panels) {
+        if (NSPointInRect([NSEvent mouseLocation], panel.frame)) {
+            front = panel;
+        }
+    }
+    [front makeKeyWindow];
+    __weak typeof(self) weakSelf = self;
+    _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+        return [weakSelf handleKey:event] ? nil : event;
+    }];
+}
+
+- (void)refreshViews {
+    for (CSOverlayPanel *panel in _panels) {
+        CSOverlayView *view = (CSOverlayView *)panel.contentView;
+        id image = self.mode == CSCaptureModeVideo ? nil : self.snapshots[[NSValue valueWithRect:panel.frame]];
+        [view setBackdrop:image];
+        [view refresh];
+    }
+}
+
+- (void)setMode:(CSCaptureMode)mode {
+    _mode = mode;
+    if (mode != CSCaptureModeVideo && self.snapshots.count == 0) {
+        self.snapshots = FreezeScreens();
+    }
+    [self refreshViews];
+}
+
+- (BOOL)handleKey:(NSEvent *)event {
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (event.keyCode == kVK_Escape) {
+        [self cancel];
+    } else if (event.keyCode == kVK_Tab) {
+        self.mode = (CSCaptureMode)((self.mode + 1) % 3);
+    } else if (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter || [key isEqualToString:@"f"]) {
+        [self finishFullScreen];
+    } else if ([key isEqualToString:@"s"] || [key isEqualToString:@"1"]) {
+        self.mode = CSCaptureModeScreenshot;
+    } else if ([key isEqualToString:@"v"] || [key isEqualToString:@"2"]) {
+        self.mode = CSCaptureModeVideo;
+    } else if ([key isEqualToString:@"t"] || [key isEqualToString:@"3"]) {
+        self.mode = CSCaptureModeText;
+    } else if ([key isEqualToString:@"r"] && !NSIsEmptyRect(self.lastArea)) {
+        [self finishWithScreenRect:self.lastArea];
+    } else if (([key isEqualToString:@"m"] || [key isEqualToString:@"a"]) && self.mode == CSCaptureModeVideo) {
+        NSString *setting = [key isEqualToString:@"m"] ? CSRecordMicrophoneKey : CSRecordSystemAudioKey;
+        [CSPrefs setBool:![CSPrefs boolForKey:setting] forKey:setting];
+        [self refreshViews];
+    }
+    return YES;  // Nothing typed here should reach the app underneath.
+}
+
+- (void)finishFullScreen {
+    NSScreen *target = [NSScreen mainScreen];
+    for (NSScreen *screen in [NSScreen screens]) {
+        if (NSPointInRect([NSEvent mouseLocation], screen.frame)) {
+            target = screen;
+        }
+    }
+    [self finishWithScreenRect:target.frame];
+}
+
+- (void)finishWithScreenRect:(NSRect)screenRect {
+    CSCaptureResult *result = [[CSCaptureResult alloc] init];
+    result.mode = self.mode;
+    result.screenRect = screenRect;
+    if (self.mode != CSCaptureModeVideo) {
+        result.image = CropTightNSImageFromFrozenImages(self.snapshots, screenRect);
+    }
+    [self endWithResult:result];
+}
+
+- (void)cancel { [self endWithResult:nil]; }
+
+- (void)endWithResult:(nullable CSCaptureResult *)result {
+    void (^completion)(CSCaptureResult *) = _completion;
+    if (completion == nil) {
+        return;
+    }
+    _completion = nil;
+    [[CSHoverTooltipManager sharedManager] cancelHover];
+    if (_keyMonitor != nil) {
+        [NSEvent removeMonitor:_keyMonitor];
+        _keyMonitor = nil;
+    }
+    self.snapshots = @{};
+    NSArray<CSOverlayPanel *> *panels = _panels;
+    _panels = [NSMutableArray array];
+    for (CSOverlayPanel *panel in panels) {
+        [(CSOverlayView *)panel.contentView setBackdrop:nil];
+        [panel orderOut:nil];
+    }
+    // AppKit may still be delivering the click or key that got us here, so let go of the windows afterwards.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (CSOverlayPanel *panel in panels) {
+            [panel close];
+        }
+    });
+    completion(result);
+}
+
+- (void)dealloc {
+    if (_keyMonitor != nil) {
+        [NSEvent removeMonitor:_keyMonitor];
+    }
+}
+
+@end

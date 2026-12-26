@@ -1,6 +1,7 @@
 #import "ColorInspectorView.h"
 #import "CSColorFormatter.h"
 #import "CSTheme.h"
+#import "CSControls.h"
 #import <QuartzCore/QuartzCore.h>
 
 @interface ColorInspectorView ()
@@ -83,9 +84,7 @@
 
     self.hexCopyButton = [self copyButtonWithTitle:@"Copy HEX" action:@selector(copyHex:)];
     self.hexCopyButton.frame = NSMakeRect(12, 12, 104, 26);
-    if (@available(macOS 11.0, *)) {
-        self.hexCopyButton.bezelColor = [CSTheme accent];
-    }
+    ((CSButton *)self.hexCopyButton).kind = CSButtonKindPrimary;
     self.rgbCopyButton = [self copyButtonWithTitle:@"Copy RGB" action:@selector(copyRGB:)];
     self.rgbCopyButton.frame = NSMakeRect(124, 12, 104, 26);
     [self addSubview:self.hexCopyButton];
@@ -223,10 +222,8 @@
 }
 
 - (NSButton *)copyButtonWithTitle:(NSString *)title action:(SEL)action {
-    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
-    button.bezelStyle = NSBezelStyleRounded;
-    button.controlSize = NSControlSizeSmall;
-    button.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+    CSButton *button = [CSButton buttonWithTitle:title symbol:nil kind:CSButtonKindPlain target:self action:action];
+    button.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
     return button;
 }
 

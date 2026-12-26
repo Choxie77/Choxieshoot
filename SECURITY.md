@@ -1,10 +1,7 @@
-# Security & Privacy Policy
+# Security
 
-## Privacy First
-Choxieshoot is architected as a 100% offline, local utility:
-- **No Network Requests**: Choxieshoot contains no network code, telemetry, analytics, or external API endpoints.
-- **Local OCR**: All Optical Character Recognition is computed on-device using Apple's Vision framework.
-- **Local Storage**: All screenshots, recordings, and configurations reside exclusively on your local machine.
+Choxieshoot has no network code. Screenshots, recordings and settings stay on your Mac, and text recognition runs on the device.
 
-## Reporting a Vulnerability
-If you discover a security vulnerability or unintended behavior, please report it responsibly by opening a GitHub issue or submitting a security advisory through the repository's Security tab.
+Temporary files (unsaved recordings and videos copied to the clipboard) live in your user's temporary folder and are removed after three days.
+
+If you find a security problem, please report it privately through [Security → Report a vulnerability](https://github.com/Choxie77/Choxieshoot/security/advisories/new) instead of opening a public issue.

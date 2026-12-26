@@ -1,810 +1,250 @@
 #import "VideoCropOverlayView.h"
 #import "CSTheme.h"
 
-typedef NS_ENUM(NSInteger, CSCropDragHandle) {
-    CSCropDragHandleNone = 0,
-    CSCropDragHandleMove,
-    CSCropDragHandleTopLeft,
-    CSCropDragHandleTop,
-    CSCropDragHandleTopRight,
-    CSCropDragHandleRight,
-    CSCropDragHandleBottomRight,
-    CSCropDragHandleBottom,
-    CSCropDragHandleBottomLeft,
-    CSCropDragHandleLeft,
-    CSCropDragHandleNewBox
-};
+static const CGFloat kMinCrop = 32.0;
 
-@interface VideoCropOverlayView ()
+@implementation VideoCropOverlayView {
+    CGRect _box;          // unrounded, so slow drags do not lose movement
+    CGRect _startBox;
+    NSPoint _startPoint;  // source pixels
+    int _dirX, _dirY;     // which edges move: -1 left/top, 1 right/bottom, 0 neither
+    BOOL _dragging, _moving, _drawing;
+}
 
-@property (nonatomic) CSCropDragHandle activeHandle;
-@property (nonatomic) NSPoint dragStartPoint;
-@property (nonatomic) CGRect dragInitialCropRect;
-@property (nonatomic, strong, nullable) NSTrackingArea *trackingArea;
-@property (nonatomic) BOOL snappedCenterX;
-@property (nonatomic) BOOL snappedCenterY;
-
-@end
-
-@implementation VideoCropOverlayView
-
-- (instancetype)initWithFrame:(NSRect)frame videoNaturalSize:(NSSize)videoNaturalSize {
-    self = [super initWithFrame:frame];
-    if (self) {
-        _videoNaturalSize = videoNaturalSize.width > 0 && videoNaturalSize.height > 0
-            ? videoNaturalSize
-            : NSMakeSize(1920, 1080);
-        _cropActive = NO;
-        _aspectPreset = CSVideoCropAspectFreeform;
-        _normalizedCropRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
-        _activeHandle = CSCropDragHandleNone;
-        self.wantsLayer = YES;
+- (instancetype)initWithFrame:(NSRect)frame videoSize:(NSSize)videoSize {
+    if ((self = [super initWithFrame:frame])) {
+        _videoSize = videoSize;
+        [self reset];
+        [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                           options:(NSTrackingMouseMoved | NSTrackingCursorUpdate |
+                                                                    NSTrackingActiveAlways | NSTrackingInVisibleRect)
+                                                             owner:self userInfo:nil]];
     }
     return self;
 }
 
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    if (self.trackingArea != nil) {
-        [self removeTrackingArea:self.trackingArea];
-    }
-    NSTrackingAreaOptions options = NSTrackingActiveInKeyWindow |
-                                    NSTrackingMouseMoved |
-                                    NSTrackingCursorUpdate |
-                                    NSTrackingInVisibleRect;
-    self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
-                                                     options:options
-                                                       owner:self
-                                                    userInfo:nil];
-    [self addTrackingArea:self.trackingArea];
+// Without this, dragging the crop box moves the window instead.
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)isFlipped { return YES; }
+
+#pragma mark State
+
+- (void)setVideoSize:(NSSize)videoSize {
+    _videoSize = videoSize;
+    [self reset];
 }
 
-- (void)setCropActive:(BOOL)cropActive {
-    if (_cropActive != cropActive) {
-        _cropActive = cropActive;
-        self.needsDisplay = YES;
-        if (!_cropActive) {
-            [[NSCursor arrowCursor] set];
-        }
-    }
-}
-
-- (void)setAspectPreset:(CSVideoCropAspect)aspectPreset {
-    _aspectPreset = aspectPreset;
-    if (aspectPreset != CSVideoCropAspectFreeform) {
-        [self applyCurrentAspectConstraint];
-    }
-    self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
-    }
-}
-
-- (CGFloat)targetAspectRatio {
-    switch (self.aspectPreset) {
-        case CSVideoCropAspect16_9:
-            return 16.0 / 9.0;
-        case CSVideoCropAspect9_16:
-            return 9.0 / 16.0;
-        case CSVideoCropAspect1_1:
-            return 1.0;
-        case CSVideoCropAspect4_5:
-            return 4.0 / 5.0;
-        case CSVideoCropAspect4_3:
-            return 4.0 / 3.0;
-        case CSVideoCropAspect21_9:
-            return 21.0 / 9.0;
-        case CSVideoCropAspectOriginal:
-            return self.videoNaturalSize.width / MAX(1.0, self.videoNaturalSize.height);
-        case CSVideoCropAspectFreeform:
-        default:
-            return 0.0;
-    }
-}
-
-- (NSString *)aspectRatioTitle {
-    switch (self.aspectPreset) {
-        case CSVideoCropAspect16_9: return @"16:9 Landscape";
-        case CSVideoCropAspect9_16: return @"9:16 Portrait / Reels";
-        case CSVideoCropAspect1_1:  return @"1:1 Square";
-        case CSVideoCropAspect4_5:  return @"4:5 Social";
-        case CSVideoCropAspect4_3:  return @"4:3 Classic";
-        case CSVideoCropAspect21_9: return @"21:9 Cinema";
-        case CSVideoCropAspectOriginal: return @"Original Ratio";
-        case CSVideoCropAspectFreeform:
-        default: {
-            CGRect px = [self pixelCropRect];
-            if (px.size.height > 0) {
-                CGFloat r = px.size.width / px.size.height;
-                return [NSString stringWithFormat:@"%.2f:1 Free", r];
-            }
-            return @"Freeform";
-        }
-    }
-}
-
-- (void)centerCropInVideo {
-    CGFloat normW = _normalizedCropRect.size.width;
-    CGFloat normH = _normalizedCropRect.size.height;
-    CGFloat normX = (1.0 - normW) / 2.0;
-    CGFloat normY = (1.0 - normH) / 2.0;
-    _normalizedCropRect = CGRectMake(MAX(0.0, normX), MAX(0.0, normY), normW, normH);
-    self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
-    }
-}
-
-- (void)swapOrientation {
-    // If set to 16:9, toggle to 9:16
-    if (self.aspectPreset == CSVideoCropAspect16_9) {
-        self.aspectPreset = CSVideoCropAspect9_16;
-        return;
-    }
-    if (self.aspectPreset == CSVideoCropAspect9_16) {
-        self.aspectPreset = CSVideoCropAspect16_9;
-        return;
-    }
-
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-    CGFloat pixelW = _normalizedCropRect.size.width * natW;
-    CGFloat pixelH = _normalizedCropRect.size.height * natH;
-
-    CGFloat newPixelW = pixelH;
-    CGFloat newPixelH = pixelW;
-    if (newPixelW > natW) {
-        CGFloat s = natW / newPixelW;
-        newPixelW = natW;
-        newPixelH *= s;
-    }
-    if (newPixelH > natH) {
-        CGFloat s = natH / newPixelH;
-        newPixelH = natH;
-        newPixelW *= s;
-    }
-
-    CGFloat normW = newPixelW / natW;
-    CGFloat normH = newPixelH / natH;
-    CGFloat normX = (_normalizedCropRect.origin.x + _normalizedCropRect.size.width / 2.0) - normW / 2.0;
-    CGFloat normY = (_normalizedCropRect.origin.y + _normalizedCropRect.size.height / 2.0) - normH / 2.0;
-    normX = MIN(MAX(normX, 0.0), 1.0 - normW);
-    normY = MIN(MAX(normY, 0.0), 1.0 - normH);
-
-    _normalizedCropRect = CGRectMake(normX, normY, normW, normH);
-    if (self.aspectPreset != CSVideoCropAspect1_1) {
-        _aspectPreset = CSVideoCropAspectFreeform;
-    }
-    self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
-    }
-}
-
-- (void)setPixelCropSize:(NSSize)size {
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-
-    CGFloat w = MIN(MAX(size.width, 32.0), natW);
-    CGFloat h = MIN(MAX(size.height, 32.0), natH);
-
-    CGFloat normW = w / natW;
-    CGFloat normH = h / natH;
-    CGFloat normX = (1.0 - normW) / 2.0;
-    CGFloat normY = (1.0 - normH) / 2.0;
-
-    _normalizedCropRect = CGRectMake(MAX(0.0, normX), MAX(0.0, normY), normW, normH);
-    _aspectPreset = CSVideoCropAspectFreeform;
-    self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
-    }
-}
-
-- (void)applyCurrentAspectConstraint {
-    CGFloat targetAspect = [self targetAspectRatio];
-    if (targetAspect <= 0.0) {
-        return;
-    }
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-
-    // Current pixel size
-    CGFloat currentPixelW = _normalizedCropRect.size.width * natW;
-    CGFloat currentPixelH = _normalizedCropRect.size.height * natH;
-    CGFloat currentAspect = currentPixelW / MAX(1.0, currentPixelH);
-
-    CGFloat newW = currentPixelW;
-    CGFloat newH = currentPixelH;
-
-    if (currentAspect > targetAspect) {
-        // Too wide, reduce width
-        newW = newH * targetAspect;
-    } else {
-        // Too tall, reduce height
-        newH = newW / targetAspect;
-    }
-
-    if (newW > natW) {
-        newW = natW;
-        newH = newW / targetAspect;
-    }
-    if (newH > natH) {
-        newH = natH;
-        newW = newH * targetAspect;
-    }
-
-    CGFloat normW = newW / natW;
-    CGFloat normH = newH / natH;
-    CGFloat normX = _normalizedCropRect.origin.x + (_normalizedCropRect.size.width - normW) / 2.0;
-    CGFloat normY = _normalizedCropRect.origin.y + (_normalizedCropRect.size.height - normH) / 2.0;
-
-    normX = MIN(MAX(normX, 0.0), 1.0 - normW);
-    normY = MIN(MAX(normY, 0.0), 1.0 - normH);
-
-    _normalizedCropRect = CGRectMake(normX, normY, normW, normH);
-}
-
-- (NSRect)videoDisplayRect {
-    NSRect bounds = self.bounds;
-    if (bounds.size.width <= 0 || bounds.size.height <= 0) {
-        return NSZeroRect;
-    }
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-    CGFloat videoAspect = natW / natH;
-    CGFloat viewAspect = bounds.size.width / bounds.size.height;
-
-    CGFloat w, h;
-    if (viewAspect > videoAspect) {
-        // Pillarboxed (bars on left/right)
-        h = bounds.size.height;
-        w = floor(h * videoAspect);
-    } else {
-        // Letterboxed (bars on top/bottom)
-        w = bounds.size.width;
-        h = floor(w / videoAspect);
-    }
-    CGFloat x = floor((bounds.size.width - w) / 2.0);
-    CGFloat y = floor((bounds.size.height - h) / 2.0);
-    return NSMakeRect(x, y, w, h);
-}
-
-- (NSRect)displayCropRect {
-    NSRect vRect = [self videoDisplayRect];
-    if (vRect.size.width <= 0 || vRect.size.height <= 0) {
-        return NSZeroRect;
-    }
-    CGFloat x = vRect.origin.x + _normalizedCropRect.origin.x * vRect.size.width;
-    CGFloat w = _normalizedCropRect.size.width * vRect.size.width;
-    CGFloat h = _normalizedCropRect.size.height * vRect.size.height;
-    // Cocoa coordinates: Y=0 is at bottom
-    CGFloat y = vRect.origin.y + (1.0 - _normalizedCropRect.origin.y - _normalizedCropRect.size.height) * vRect.size.height;
-    return NSMakeRect(floor(x), floor(y), MAX(16.0, floor(w)), MAX(16.0, floor(h)));
-}
-
-- (CGRect)pixelCropRect {
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-
-    CGFloat px = _normalizedCropRect.origin.x * natW;
-    CGFloat py = _normalizedCropRect.origin.y * natH;
-    CGFloat pw = _normalizedCropRect.size.width * natW;
-    CGFloat ph = _normalizedCropRect.size.height * natH;
-
-    // Snap to even dimensions for video codecs (H.264)
-    NSInteger evenW = MAX(32, (NSInteger)llround(pw / 2.0) * 2);
-    NSInteger evenH = MAX(32, (NSInteger)llround(ph / 2.0) * 2);
-    evenW = MIN(evenW, (NSInteger)floor(natW / 2.0) * 2);
-    evenH = MIN(evenH, (NSInteger)floor(natH / 2.0) * 2);
-    NSInteger evenX = (NSInteger)llround(px / 2.0) * 2;
-    NSInteger evenY = (NSInteger)llround(py / 2.0) * 2;
-
-    evenX = MIN(MAX(evenX, 0), MAX(0, (NSInteger)natW - evenW));
-    evenY = MIN(MAX(evenY, 0), MAX(0, (NSInteger)natH - evenH));
-    return CGRectMake(evenX, evenY, evenW, evenH);
-}
-
-- (void)setPixelCropRect:(CGRect)pixelRect {
-    CGFloat natW = MAX(1.0, self.videoNaturalSize.width);
-    CGFloat natH = MAX(1.0, self.videoNaturalSize.height);
-
-    CGFloat nx = MIN(MAX(pixelRect.origin.x / natW, 0.0), 1.0);
-    CGFloat ny = MIN(MAX(pixelRect.origin.y / natH, 0.0), 1.0);
-    CGFloat nw = MIN(MAX(pixelRect.size.width / natW, 0.02), 1.0 - nx);
-    CGFloat nh = MIN(MAX(pixelRect.size.height / natH, 0.02), 1.0 - ny);
-
-    CGRect newRect = CGRectMake(nx, ny, nw, nh);
-    if (CGRectEqualToRect(_normalizedCropRect, newRect)) {
-        return;
-    }
-    _normalizedCropRect = newRect;
-    self.dragInitialCropRect = newRect;
+- (void)reset {
+    _aspectRatio = 0.0;
+    _box = CGRectMake(0, 0, self.videoSize.width, self.videoSize.height);
     self.needsDisplay = YES;
 }
 
-- (void)resetToFullVideo {
-    _aspectPreset = CSVideoCropAspectFreeform;
-    _normalizedCropRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
+- (CGRect)cropRect {
+    // Encoders need even sizes.
+    CGFloat maxW = floor(self.videoSize.width / 2.0) * 2.0, maxH = floor(self.videoSize.height / 2.0) * 2.0;
+    CGFloat w = MIN(MAX(round(_box.size.width / 2.0) * 2.0, MIN(kMinCrop, maxW)), maxW);
+    CGFloat h = MIN(MAX(round(_box.size.height / 2.0) * 2.0, MIN(kMinCrop, maxH)), maxH);
+    CGFloat x = MIN(MAX(round(_box.origin.x / 2.0) * 2.0, 0.0), maxW - w);
+    CGFloat y = MIN(MAX(round(_box.origin.y / 2.0) * 2.0, 0.0), maxH - h);
+    return CGRectMake(x, y, w, h);
+}
+
+- (void)setCropRect:(CGRect)rect {
+    CGRect full = CGRectMake(0, 0, self.videoSize.width, self.videoSize.height);
+    CGRect clipped = CGRectIntersection(rect, full);
+    _box = (CGRectIsEmpty(clipped) || rect.size.width < 2.0) ? full : clipped;
     self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
-    }
 }
 
 - (BOOL)isCropped {
-    if (_normalizedCropRect.origin.x > 0.005 ||
-        _normalizedCropRect.origin.y > 0.005 ||
-        _normalizedCropRect.size.width < 0.995 ||
-        _normalizedCropRect.size.height < 0.995) {
-        return YES;
-    }
-    return NO;
+    CGRect crop = self.cropRect;
+    return self.videoSize.width - crop.size.width >= 2.0 || self.videoSize.height - crop.size.height >= 2.0;
 }
 
-#pragma mark - Hit Testing & Handles
-
-- (NSView *)hitTest:(NSPoint)point {
-    if (!self.cropActive || self.hidden) {
-        return nil;
+- (void)setAspectRatio:(CGFloat)ratio {
+    _aspectRatio = ratio;
+    if (ratio > 0.0) {
+        // Largest box of this shape around the current centre.
+        CGFloat w = self.videoSize.width, h = w / ratio;
+        if (h > self.videoSize.height) {
+            h = self.videoSize.height;
+            w = h * ratio;
+        }
+        CGFloat x = MIN(MAX(CGRectGetMidX(_box) - w / 2.0, 0.0), self.videoSize.width - w);
+        CGFloat y = MIN(MAX(CGRectGetMidY(_box) - h / 2.0, 0.0), self.videoSize.height - h);
+        _box = CGRectMake(x, y, w, h);
     }
-    return [super hitTest:point];
-}
-
-- (CSCropDragHandle)handleAtPoint:(NSPoint)point {
-    if (!self.cropActive) {
-        return CSCropDragHandleNone;
-    }
-    NSRect cropRect = [self displayCropRect];
-    CGFloat handleHitRadius = 10.0;
-
-    NSPoint corners[4] = {
-        NSMakePoint(NSMinX(cropRect), NSMaxY(cropRect)), // Top-Left
-        NSMakePoint(NSMaxX(cropRect), NSMaxY(cropRect)), // Top-Right
-        NSMakePoint(NSMaxX(cropRect), NSMinY(cropRect)), // Bottom-Right
-        NSMakePoint(NSMinX(cropRect), NSMinY(cropRect))  // Bottom-Left
-    };
-
-    if (hypot(point.x - corners[0].x, point.y - corners[0].y) <= handleHitRadius) {
-        return CSCropDragHandleTopLeft;
-    }
-    if (hypot(point.x - corners[1].x, point.y - corners[1].y) <= handleHitRadius) {
-        return CSCropDragHandleTopRight;
-    }
-    if (hypot(point.x - corners[2].x, point.y - corners[2].y) <= handleHitRadius) {
-        return CSCropDragHandleBottomRight;
-    }
-    if (hypot(point.x - corners[3].x, point.y - corners[3].y) <= handleHitRadius) {
-        return CSCropDragHandleBottomLeft;
-    }
-
-    // Edge midpoints
-    if (fabs(point.y - NSMaxY(cropRect)) <= 7.0 && point.x >= NSMinX(cropRect) && point.x <= NSMaxX(cropRect)) {
-        return CSCropDragHandleTop;
-    }
-    if (fabs(point.y - NSMinY(cropRect)) <= 7.0 && point.x >= NSMinX(cropRect) && point.x <= NSMaxX(cropRect)) {
-        return CSCropDragHandleBottom;
-    }
-    if (fabs(point.x - NSMinX(cropRect)) <= 7.0 && point.y >= NSMinY(cropRect) && point.y <= NSMaxY(cropRect)) {
-        return CSCropDragHandleLeft;
-    }
-    if (fabs(point.x - NSMaxX(cropRect)) <= 7.0 && point.y >= NSMinY(cropRect) && point.y <= NSMaxY(cropRect)) {
-        return CSCropDragHandleRight;
-    }
-
-    // Inside box -> move
-    if (NSPointInRect(point, cropRect)) {
-        return CSCropDragHandleMove;
-    }
-
-    NSRect vRect = [self videoDisplayRect];
-    if (NSPointInRect(point, vRect)) {
-        return CSCropDragHandleNewBox;
-    }
-
-    return CSCropDragHandleNone;
-}
-
-- (void)cursorUpdate:(NSEvent *)event {
-    if (!self.cropActive) {
-        [super cursorUpdate:event];
-        return;
-    }
-    NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
-    CSCropDragHandle handle = [self handleAtPoint:loc];
-    switch (handle) {
-        case CSCropDragHandleTopLeft:
-        case CSCropDragHandleBottomRight:
-            [[NSCursor crosshairCursor] set];
-            break;
-        case CSCropDragHandleTopRight:
-        case CSCropDragHandleBottomLeft:
-            [[NSCursor crosshairCursor] set];
-            break;
-        case CSCropDragHandleTop:
-        case CSCropDragHandleBottom:
-            [[NSCursor resizeUpDownCursor] set];
-            break;
-        case CSCropDragHandleLeft:
-        case CSCropDragHandleRight:
-            [[NSCursor resizeLeftRightCursor] set];
-            break;
-        case CSCropDragHandleMove:
-            [[NSCursor openHandCursor] set];
-            break;
-        case CSCropDragHandleNewBox:
-            [[NSCursor crosshairCursor] set];
-            break;
-        case CSCropDragHandleNone:
-        default:
-            [[NSCursor arrowCursor] set];
-            break;
+    self.needsDisplay = YES;
+    if (self.onChange != nil) {
+        self.onChange();
     }
 }
 
+#pragma mark Geometry
+
+- (NSRect)videoFrame {
+    if (self.videoSize.width < 1.0 || self.videoSize.height < 1.0) {
+        return NSZeroRect;
+    }
+    CGFloat scale = MIN(NSWidth(self.bounds) / self.videoSize.width, NSHeight(self.bounds) / self.videoSize.height);
+    CGFloat w = self.videoSize.width * scale, h = self.videoSize.height * scale;
+    return NSMakeRect((NSWidth(self.bounds) - w) / 2.0, (NSHeight(self.bounds) - h) / 2.0, w, h);
+}
+
+- (CGFloat)scale {
+    return self.videoSize.width > 0.0 ? MAX(0.0001, NSWidth(self.videoFrame) / self.videoSize.width) : 1.0;
+}
+
+- (NSRect)boxInView {
+    NSRect frame = self.videoFrame;
+    CGFloat s = [self scale];
+    return NSMakeRect(NSMinX(frame) + _box.origin.x * s, NSMinY(frame) + _box.origin.y * s, _box.size.width * s, _box.size.height * s);
+}
+
+- (NSPoint)sourcePointForEvent:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSRect frame = self.videoFrame;
+    CGFloat s = [self scale];
+    return NSMakePoint((p.x - NSMinX(frame)) / s, (p.y - NSMinY(frame)) / s);
+}
+
+/// Sets the moving edges for a point in the view. Returns NO when the point is not on an edge.
+- (BOOL)edgesAtPoint:(NSPoint)p dirX:(int *)dx dirY:(int *)dy {
+    NSRect box = [self boxInView];
+    CGFloat reach = 9.0;
+    if (!NSPointInRect(p, NSInsetRect(box, -reach, -reach))) {
+        return NO;
+    }
+    *dx = fabs(p.x - NSMinX(box)) <= reach ? -1 : (fabs(p.x - NSMaxX(box)) <= reach ? 1 : 0);
+    *dy = fabs(p.y - NSMinY(box)) <= reach ? -1 : (fabs(p.y - NSMaxY(box)) <= reach ? 1 : 0);
+    return *dx != 0 || *dy != 0;
+}
+
+#pragma mark Mouse
+
+- (void)cursorUpdate:(NSEvent *)event { [self mouseMoved:event]; }
 - (void)mouseMoved:(NSEvent *)event {
-    [self cursorUpdate:event];
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    int dx = 0, dy = 0;
+    if ([self edgesAtPoint:p dirX:&dx dirY:&dy]) {
+        [(dx != 0 && dy != 0 ? [NSCursor crosshairCursor]
+                             : (dx != 0 ? [NSCursor resizeLeftRightCursor] : [NSCursor resizeUpDownCursor])) set];
+    } else {
+        [(NSPointInRect(p, [self boxInView]) && self.isCropped ? [NSCursor openHandCursor] : [NSCursor crosshairCursor]) set];
+    }
 }
-
-#pragma mark - Mouse Events
 
 - (void)mouseDown:(NSEvent *)event {
-    if (!self.cropActive) {
-        [super mouseDown:event];
-        return;
-    }
-    NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
-    self.dragStartPoint = loc;
-    self.dragInitialCropRect = _normalizedCropRect;
-    self.activeHandle = [self handleAtPoint:loc];
-
-    if (self.activeHandle == CSCropDragHandleNewBox) {
-        NSRect vRect = [self videoDisplayRect];
-        CGFloat normX = MIN(MAX((loc.x - vRect.origin.x) / vRect.size.width, 0.0), 1.0);
-        CGFloat normY = MIN(MAX(1.0 - (loc.y - vRect.origin.y) / vRect.size.height, 0.0), 1.0);
-        _normalizedCropRect = CGRectMake(normX, normY, 0.01, 0.01);
-        self.activeHandle = CSCropDragHandleBottomRight;
-        self.needsDisplay = YES;
-    } else if (self.activeHandle == CSCropDragHandleMove) {
-        [[NSCursor closedHandCursor] set];
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    _startPoint = [self sourcePointForEvent:event];
+    _startBox = _box;
+    _dragging = YES;
+    _moving = _drawing = NO;
+    if (![self edgesAtPoint:p dirX:&_dirX dirY:&_dirY]) {
+        // Inside an existing crop: move it. Anywhere else, including the untouched full frame: draw a new one.
+        _moving = NSPointInRect(p, [self boxInView]) && self.isCropped;
+        _drawing = !_moving;
     }
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (!self.cropActive || self.activeHandle == CSCropDragHandleNone) {
-        [super mouseDragged:event];
+    if (!_dragging) {
         return;
     }
-    NSPoint loc = [self convertPoint:event.locationInWindow fromView:nil];
-    NSRect vRect = [self videoDisplayRect];
-    if (vRect.size.width <= 0 || vRect.size.height <= 0) {
-        return;
-    }
+    NSPoint p = [self sourcePointForEvent:event];
+    CGFloat dx = p.x - _startPoint.x, dy = p.y - _startPoint.y;
+    CGFloat W = self.videoSize.width, H = self.videoSize.height;
 
-    CGFloat deltaX = (loc.x - self.dragStartPoint.x) / vRect.size.width;
-    // Y in normalized coords: downward delta = -deltaY in Cocoa
-    CGFloat deltaY = -(loc.y - self.dragStartPoint.y) / vRect.size.height;
-
-    CGRect initRect = self.dragInitialCropRect;
-    CGFloat x = initRect.origin.x;
-    CGFloat y = initRect.origin.y;
-    CGFloat w = initRect.size.width;
-    CGFloat h = initRect.size.height;
-
-    CGFloat minSize = 0.05;
-
-    switch (self.activeHandle) {
-        case CSCropDragHandleMove: {
-            x += deltaX;
-            y += deltaY;
-            x = MIN(MAX(x, 0.0), 1.0 - w);
-            y = MIN(MAX(y, 0.0), 1.0 - h);
-
-            // Magnetic snap to center
-            CGFloat midX = x + w / 2.0;
-            if (fabs(midX - 0.5) < 0.016) {
-                x = 0.5 - w / 2.0;
-                self.snappedCenterX = YES;
-            } else {
-                self.snappedCenterX = NO;
+    if (_moving) {
+        CGRect box = _startBox;
+        box.origin.x = MIN(MAX(box.origin.x + dx, 0.0), W - box.size.width);
+        box.origin.y = MIN(MAX(box.origin.y + dy, 0.0), H - box.size.height);
+        CGFloat snap = 6.0 / [self scale];
+        if (fabs(CGRectGetMidX(box) - W / 2.0) < snap) { box.origin.x = (W - box.size.width) / 2.0; }
+        if (fabs(CGRectGetMidY(box) - H / 2.0) < snap) { box.origin.y = (H - box.size.height) / 2.0; }
+        _box = box;
+    } else {
+        CGRect start = _startBox;
+        int dirX = _dirX, dirY = _dirY;
+        if (_drawing) {
+            if (fabs(dx) * [self scale] < 4.0 || fabs(dy) * [self scale] < 4.0) {
+                return;
             }
-
-            CGFloat midY = y + h / 2.0;
-            if (fabs(midY - 0.5) < 0.016) {
-                y = 0.5 - h / 2.0;
-                self.snappedCenterY = YES;
-            } else {
-                self.snappedCenterY = NO;
-            }
-            break;
+            start = CGRectMake(MIN(MAX(_startPoint.x, 0.0), W), MIN(MAX(_startPoint.y, 0.0), H), 0, 0);
+            dirX = dx < 0 ? -1 : 1;
+            dirY = dy < 0 ? -1 : 1;
         }
-        case CSCropDragHandleTopLeft: {
-            x += deltaX;
-            y += deltaY;
-            w -= deltaX;
-            h -= deltaY;
-            break;
+        // The opposite edge stays put; the box may grow until it hits the frame.
+        CGFloat roomX = dirX > 0 ? W - start.origin.x : (dirX < 0 ? CGRectGetMaxX(start) : 2.0 * MIN(CGRectGetMidX(start), W - CGRectGetMidX(start)));
+        CGFloat roomY = dirY > 0 ? H - start.origin.y : (dirY < 0 ? CGRectGetMaxY(start) : 2.0 * MIN(CGRectGetMidY(start), H - CGRectGetMidY(start)));
+        CGFloat w = MIN(MAX(start.size.width + dirX * dx, kMinCrop), dirX == 0 ? start.size.width : roomX);
+        CGFloat h = MIN(MAX(start.size.height + dirY * dy, kMinCrop), dirY == 0 ? start.size.height : roomY);
+        CGFloat ratio = self.aspectRatio;
+        BOOL locked = ratio > 0.0;
+        if (locked) {
+            w = dirX == 0 ? h * ratio : (dirY == 0 ? w : MAX(w, h * ratio));
+            w = MIN(w, MIN(roomX, roomY * ratio));
+            h = w / ratio;
         }
-        case CSCropDragHandleTop: {
-            y += deltaY;
-            h -= deltaY;
-            break;
-        }
-        case CSCropDragHandleTopRight: {
-            y += deltaY;
-            w += deltaX;
-            h -= deltaY;
-            break;
-        }
-        case CSCropDragHandleRight: {
-            w += deltaX;
-            break;
-        }
-        case CSCropDragHandleBottomRight: {
-            w += deltaX;
-            h += deltaY;
-            break;
-        }
-        case CSCropDragHandleBottom: {
-            h += deltaY;
-            break;
-        }
-        case CSCropDragHandleBottomLeft: {
-            x += deltaX;
-            w -= deltaX;
-            h += deltaY;
-            break;
-        }
-        case CSCropDragHandleLeft: {
-            x += deltaX;
-            w -= deltaX;
-            break;
-        }
-        default:
-            break;
+        CGFloat x = dirX > 0 ? start.origin.x : (dirX < 0 ? CGRectGetMaxX(start) - w : (locked ? CGRectGetMidX(start) - w / 2.0 : start.origin.x));
+        CGFloat y = dirY > 0 ? start.origin.y : (dirY < 0 ? CGRectGetMaxY(start) - h : (locked ? CGRectGetMidY(start) - h / 2.0 : start.origin.y));
+        _box = CGRectMake(x, y, w, h);
     }
-
-    // Minimum size enforcement
-    if (w < minSize) {
-        if (self.activeHandle == CSCropDragHandleLeft ||
-            self.activeHandle == CSCropDragHandleTopLeft ||
-            self.activeHandle == CSCropDragHandleBottomLeft) {
-            x = initRect.origin.x + initRect.size.width - minSize;
-        }
-        w = minSize;
-    }
-    if (h < minSize) {
-        if (self.activeHandle == CSCropDragHandleTop ||
-            self.activeHandle == CSCropDragHandleTopLeft ||
-            self.activeHandle == CSCropDragHandleTopRight) {
-            y = initRect.origin.y + initRect.size.height - minSize;
-        }
-        h = minSize;
-    }
-
-    // Boundary constraints
-    x = MIN(MAX(x, 0.0), 1.0 - minSize);
-    y = MIN(MAX(y, 0.0), 1.0 - minSize);
-    w = MIN(w, 1.0 - x);
-    h = MIN(h, 1.0 - y);
-
-    _normalizedCropRect = CGRectMake(x, y, w, h);
-
-    if (self.aspectPreset != CSVideoCropAspectFreeform) {
-        [self applyCurrentAspectConstraint];
-    }
-
     self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
+    if (self.onChange != nil) {
+        self.onChange();
     }
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    if (!self.cropActive) {
-        [super mouseUp:event];
-        return;
-    }
-    // If user clicked or dragged so little that the resulting box is degenerate (< 4% dimension),
-    // restore the previous crop rect, or full frame if previous was also invalid.
-    if (_normalizedCropRect.size.width < 0.04 || _normalizedCropRect.size.height < 0.04) {
-        if (self.dragInitialCropRect.size.width >= 0.04 && self.dragInitialCropRect.size.height >= 0.04) {
-            _normalizedCropRect = self.dragInitialCropRect;
-        } else {
-            _normalizedCropRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
-        }
-    }
-    self.activeHandle = CSCropDragHandleNone;
-    self.snappedCenterX = NO;
-    self.snappedCenterY = NO;
-    [self cursorUpdate:event];
+    _dragging = NO;
     self.needsDisplay = YES;
-    if (self.onCropChanged) {
-        self.onCropChanged([self pixelCropRect]);
+    if (self.onChange != nil) {
+        self.onChange();
     }
 }
 
-#pragma mark - Drawing
+#pragma mark Drawing
 
 - (void)drawRect:(NSRect)dirtyRect {
-    if (!self.cropActive) {
-        return;
+    NSRect frame = self.videoFrame;
+    NSRect box = [self backingAlignedRect:[self boxInView] options:NSAlignAllEdgesNearest];
+    NSBezierPath *shade = [NSBezierPath bezierPathWithRect:frame];
+    [shade appendBezierPathWithRect:box];
+    shade.windingRule = NSWindingRuleEvenOdd;
+    [[NSColor colorWithWhite:0.0 alpha:0.6] setFill];
+    [shade fill];
+
+    if (_dragging) {
+        [[NSColor colorWithWhite:1.0 alpha:0.35] setFill];
+        for (int i = 1; i < 3; i++) {
+            NSRectFillUsingOperation(NSMakeRect(NSMinX(box) + NSWidth(box) * i / 3.0, NSMinY(box), 1.0, NSHeight(box)), NSCompositingOperationSourceOver);
+            NSRectFillUsingOperation(NSMakeRect(NSMinX(box), NSMinY(box) + NSHeight(box) * i / 3.0, NSWidth(box), 1.0), NSCompositingOperationSourceOver);
+        }
     }
 
-    NSRect vRect = [self videoDisplayRect];
-    if (vRect.size.width <= 0 || vRect.size.height <= 0) {
-        return;
-    }
-    NSRect crop = [self displayCropRect];
-
-    // 1. Dim mask outside crop area
-    NSBezierPath *outerPath = [NSBezierPath bezierPathWithRect:vRect];
-    NSBezierPath *innerPath = [NSBezierPath bezierPathWithRect:crop];
-    [outerPath appendBezierPath:[innerPath bezierPathByReversingPath]];
-    [[NSColor colorWithCalibratedWhite:0.0 alpha:0.62] setFill];
-    [outerPath fill];
-
-    // 2. Magnetic center guide lines
-    if (self.snappedCenterX) {
-        CGFloat centerX = floor(vRect.origin.x + vRect.size.width * 0.5);
-        NSBezierPath *guide = [NSBezierPath bezierPath];
-        [guide moveToPoint:NSMakePoint(centerX, NSMinY(vRect))];
-        [guide lineToPoint:NSMakePoint(centerX, NSMaxY(vRect))];
-        CGFloat dash[2] = {5.0, 3.0};
-        [guide setLineDash:dash count:2 phase:0.0];
-        guide.lineWidth = 1.5;
-        [[CSTheme accent] setStroke];
-        [guide stroke];
-    }
-    if (self.snappedCenterY) {
-        CGFloat centerY = floor(vRect.origin.y + vRect.size.height * 0.5);
-        NSBezierPath *guide = [NSBezierPath bezierPath];
-        [guide moveToPoint:NSMakePoint(NSMinX(vRect), centerY)];
-        [guide lineToPoint:NSMakePoint(NSMaxX(vRect), centerY)];
-        CGFloat dash[2] = {5.0, 3.0};
-        [guide setLineDash:dash count:2 phase:0.0];
-        guide.lineWidth = 1.5;
-        [[CSTheme accent] setStroke];
-        [guide stroke];
-    }
-
-    // 3. Rule of thirds grid lines inside crop box
-    NSBezierPath *grid = [NSBezierPath bezierPath];
-    grid.lineWidth = 1.0;
-    CGFloat colW = crop.size.width / 3.0;
-    CGFloat rowH = crop.size.height / 3.0;
-    [grid moveToPoint:NSMakePoint(crop.origin.x + colW, crop.origin.y)];
-    [grid lineToPoint:NSMakePoint(crop.origin.x + colW, crop.origin.y + crop.size.height)];
-    [grid moveToPoint:NSMakePoint(crop.origin.x + colW * 2.0, crop.origin.y)];
-    [grid lineToPoint:NSMakePoint(crop.origin.x + colW * 2.0, crop.origin.y + crop.size.height)];
-    [grid moveToPoint:NSMakePoint(crop.origin.x, crop.origin.y + rowH)];
-    [grid lineToPoint:NSMakePoint(crop.origin.x + crop.size.width, crop.origin.y + rowH)];
-    [grid moveToPoint:NSMakePoint(crop.origin.x, crop.origin.y + rowH * 2.0)];
-    [grid lineToPoint:NSMakePoint(crop.origin.x + crop.size.width, crop.origin.y + rowH * 2.0)];
-    [[NSColor colorWithWhite:1.0 alpha:0.25] setStroke];
-    [grid stroke];
-
-    // 4. Clean border
-    NSBezierPath *border = [NSBezierPath bezierPathWithRect:crop];
+    NSColor *accent = [CSTheme videoAccent];
+    [accent setStroke];
+    NSBezierPath *border = [NSBezierPath bezierPathWithRect:NSInsetRect(box, 0.75, 0.75)];
     border.lineWidth = 1.5;
-    [[CSTheme accent] setStroke];
     [border stroke];
 
-    // 5. Professional L-shaped corner bracket handles
-    CGFloat arm = MIN(18.0, MIN(crop.size.width, crop.size.height) * 0.45);
-    CGFloat cornerW = 3.5;
-    NSColor *handleColor = [NSColor whiteColor];
-    NSColor *accentColor = [CSTheme accent];
-
-    // Top-Left L-bracket
-    NSBezierPath *tl = [NSBezierPath bezierPath];
-    [tl moveToPoint:NSMakePoint(NSMinX(crop), NSMaxY(crop) - arm)];
-    [tl lineToPoint:NSMakePoint(NSMinX(crop), NSMaxY(crop))];
-    [tl lineToPoint:NSMakePoint(NSMinX(crop) + arm, NSMaxY(crop))];
-    tl.lineWidth = cornerW;
-    tl.lineCapStyle = NSLineCapStyleRound;
-    tl.lineJoinStyle = NSLineJoinStyleMiter;
-    [accentColor setStroke];
-    [tl stroke];
-    tl.lineWidth = 2.0;
-    [handleColor setStroke];
-    [tl stroke];
-
-    // Top-Right L-bracket
-    NSBezierPath *tr = [NSBezierPath bezierPath];
-    [tr moveToPoint:NSMakePoint(NSMaxX(crop) - arm, NSMaxY(crop))];
-    [tr lineToPoint:NSMakePoint(NSMaxX(crop), NSMaxY(crop))];
-    [tr lineToPoint:NSMakePoint(NSMaxX(crop), NSMaxY(crop) - arm)];
-    tr.lineWidth = cornerW;
-    tr.lineCapStyle = NSLineCapStyleRound;
-    tr.lineJoinStyle = NSLineJoinStyleMiter;
-    [accentColor setStroke];
-    [tr stroke];
-    tr.lineWidth = 2.0;
-    [handleColor setStroke];
-    [tr stroke];
-
-    // Bottom-Right L-bracket
-    NSBezierPath *br = [NSBezierPath bezierPath];
-    [br moveToPoint:NSMakePoint(NSMaxX(crop), NSMinY(crop) + arm)];
-    [br lineToPoint:NSMakePoint(NSMaxX(crop), NSMinY(crop))];
-    [br lineToPoint:NSMakePoint(NSMaxX(crop) - arm, NSMinY(crop))];
-    br.lineWidth = cornerW;
-    br.lineCapStyle = NSLineCapStyleRound;
-    br.lineJoinStyle = NSLineJoinStyleMiter;
-    [accentColor setStroke];
-    [br stroke];
-    br.lineWidth = 2.0;
-    [handleColor setStroke];
-    [br stroke];
-
-    // Bottom-Left L-bracket
-    NSBezierPath *bl = [NSBezierPath bezierPath];
-    [bl moveToPoint:NSMakePoint(NSMinX(crop) + arm, NSMinY(crop))];
-    [bl lineToPoint:NSMakePoint(NSMinX(crop), NSMinY(crop))];
-    [bl lineToPoint:NSMakePoint(NSMinX(crop), NSMinY(crop) + arm)];
-    bl.lineWidth = cornerW;
-    bl.lineCapStyle = NSLineCapStyleRound;
-    bl.lineJoinStyle = NSLineJoinStyleMiter;
-    [accentColor setStroke];
-    [bl stroke];
-    bl.lineWidth = 2.0;
-    [handleColor setStroke];
-    [bl stroke];
-
-    // 6. Midpoint pill grips (Top, Bottom, Left, Right)
-    CGFloat pillLen = 18.0;
-    CGFloat pillThick = 5.0;
-    NSRect pills[4] = {
-        NSMakeRect(NSMidX(crop) - pillLen / 2.0, NSMaxY(crop) - pillThick / 2.0, pillLen, pillThick), // Top
-        NSMakeRect(NSMidX(crop) - pillLen / 2.0, NSMinY(crop) - pillThick / 2.0, pillLen, pillThick), // Bottom
-        NSMakeRect(NSMinX(crop) - pillThick / 2.0, NSMidY(crop) - pillLen / 2.0, pillThick, pillLen), // Left
-        NSMakeRect(NSMaxX(crop) - pillThick / 2.0, NSMidY(crop) - pillLen / 2.0, pillThick, pillLen)  // Right
-    };
-    for (int i = 0; i < 4; i++) {
-        NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:pills[i] xRadius:2.5 yRadius:2.5];
-        [accentColor setFill];
-        [pill fill];
-        [handleColor setStroke];
-        pill.lineWidth = 1.0;
-        [pill stroke];
+    // Handles sit inside the box so they stay visible when it fills the frame.
+    CGFloat arm = MIN(18.0, MIN(NSWidth(box), NSHeight(box)) * 0.3), thick = 4.0;
+    [accent setFill];
+    for (int right = 0; right < 2; right++) {
+        for (int bottom = 0; bottom < 2; bottom++) {
+            CGFloat x = right ? NSMaxX(box) : NSMinX(box), y = bottom ? NSMaxY(box) : NSMinY(box);
+            NSRectFill(NSMakeRect(right ? x - arm : x, bottom ? y - thick : y, arm, thick));
+            NSRectFill(NSMakeRect(right ? x - thick : x, bottom ? y - arm : y, thick, arm));
+        }
     }
-
-    // 7. Dimension badge
-    CGRect pxRect = [self pixelCropRect];
-    CGFloat pct = (pxRect.size.width * pxRect.size.height) / MAX(1.0, (self.videoNaturalSize.width * self.videoNaturalSize.height)) * 100.0;
-    NSString *aspectStr = [self aspectRatioTitle];
-    NSString *badgeText = [NSString stringWithFormat:@"%ld×%ld px   %@ (%.0f%%)",
-                           (long)pxRect.size.width, (long)pxRect.size.height, aspectStr, pct];
-
-    NSDictionary *attr = @{
-        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName: [NSColor whiteColor]
-    };
-    NSSize textSize = [badgeText sizeWithAttributes:attr];
-    CGFloat badgeW = textSize.width + 16.0;
-    CGFloat badgeH = textSize.height + 8.0;
-
-    CGFloat badgeX = floor(NSMidX(crop) - badgeW / 2.0);
-    badgeX = MIN(MAX(badgeX, NSMinX(vRect) + 4.0), NSMaxX(vRect) - badgeW - 4.0);
-
-    CGFloat badgeY = NSMaxY(crop) + 8.0;
-    if (badgeY + badgeH > NSMaxY(vRect)) {
-        badgeY = NSMinY(crop) - badgeH - 8.0;
-    }
-    if (badgeY < NSMinY(vRect)) {
-        badgeY = NSMinY(crop) + 8.0;
-    }
-
-    NSRect badgeRect = NSMakeRect(badgeX, badgeY, badgeW, badgeH);
-    NSBezierPath *badgeBg = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
-    [[[NSColor colorWithSRGBRed:0.078 green:0.078 blue:0.098 alpha:1.0] colorWithAlphaComponent:0.92] setFill];
-    [badgeBg fill];
-    [[[NSColor whiteColor] colorWithAlphaComponent:0.18] setStroke];
-    badgeBg.lineWidth = 1.0;
-    [badgeBg stroke];
-
-    [badgeText drawAtPoint:NSMakePoint(badgeX + 8.0, badgeY + 4.0) withAttributes:attr];
+    NSRectFill(NSMakeRect(NSMidX(box) - arm / 2.0, NSMinY(box), arm, thick));
+    NSRectFill(NSMakeRect(NSMidX(box) - arm / 2.0, NSMaxY(box) - thick, arm, thick));
+    NSRectFill(NSMakeRect(NSMinX(box), NSMidY(box) - arm / 2.0, thick, arm));
+    NSRectFill(NSMakeRect(NSMaxX(box) - thick, NSMidY(box) - arm / 2.0, thick, arm));
 }
 
 @end

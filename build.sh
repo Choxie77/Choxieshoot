@@ -1,91 +1,94 @@
 #!/bin/bash
-# Build Choxieshoot into a self-contained macOS .app bundle and DMG installer.
-# Usage: ./build.sh
+# Builds Choxieshoot.app. Needs only the Xcode Command Line Tools.
+#
+#   ./build.sh             build/Choxieshoot.app for Apple silicon and Intel
+#   ./build.sh --install   the same, then put it in /Applications and start it
+#   ./build.sh --release   the same, plus the .dmg and .zip that go on GitHub
+#   ./build.sh --test      build and run the tests
 set -euo pipefail
-
 cd "$(dirname "$0")"
 
-APP_NAME="Choxieshoot"
-BUNDLE="build/${APP_NAME}.app"
-CONTENTS="${BUNDLE}/Contents"
-MACOS_DIR="${CONTENTS}/MacOS"
-RESOURCES_DIR="${CONTENTS}/Resources"
+APP="Choxieshoot"
+BUNDLE="build/${APP}.app"
+VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Choxieshoot/Info.plist)
+MODE="${1:-}"
+export COPYFILE_DISABLE=1
 
-VERSION=$(grep -A1 'CFBundleShortVersionString' Choxieshoot/Info.plist | grep '<string>' | sed -E 's/.*<string>(.*)<\/string>/\1/')
+FLAGS=(-fobjc-arc -Wall -Wno-deprecated-declarations -mmacosx-version-min=11.0 -I Choxieshoot)
+LIBS=(-framework Cocoa -framework Carbon -framework QuartzCore -framework CoreImage -framework Vision
+      -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework ImageIO
+      -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit -weak_framework ServiceManagement)
 
-rm -rf "${BUNDLE}" "build/${APP_NAME} "*.app "build/${APP_NAME}.dmg"
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p build
+# Sources only, never the "._" files macOS leaves on external drives.
+SOURCES=()
+for file in Choxieshoot/*.m; do SOURCES+=("$file"); done
 
-echo "==> Compiling Objective-C sources (v${VERSION})…"
-clang \
-  -fobjc-arc \
-  -fblocks \
-  -O2 \
-  -Wall \
-  -Wno-deprecated-declarations \
-  -mmacosx-version-min=11.0 \
-  -framework Cocoa \
-  -framework QuartzCore \
-  -framework Carbon \
-  -framework CoreGraphics \
-  -framework CoreImage \
-  -framework Vision \
-  -framework AVFoundation \
-  -framework AVKit \
-  -framework CoreMedia \
-  -framework CoreVideo \
-  -framework UniformTypeIdentifiers \
-  -weak_framework ScreenCaptureKit \
-  -o "${MACOS_DIR}/${APP_NAME}" \
-  Choxieshoot/*.m \
-  -I Choxieshoot
-
-echo "==> Packaging app bundle…"
-cp Choxieshoot/Info.plist "${CONTENTS}/Info.plist"
-if [ -f Choxieshoot/AppIcon.icns ]; then
-  cp Choxieshoot/AppIcon.icns "${RESOURCES_DIR}/AppIcon.icns"
-fi
-printf 'APPL????' > "${CONTENTS}/PkgInfo"
-
-echo "==> Signing (ad-hoc)…"
-codesign --force --deep --sign - "${BUNDLE}" >/dev/null 2>&1 || {
-  echo "warning: ad-hoc codesign failed; app may still run locally"
+# Compiles every source given on stdin into $1, several at a time.
+compile() {
+  local out="$1"; shift
+  mkdir -p "$out"
+  tr '\n' '\0' | xargs -0 -P "$(sysctl -n hw.ncpu)" -I{} sh -c '
+    out="$1"; file="$2"; shift 2
+    clang "$@" -c "$file" -o "$out/$(basename "$file" .m).o"' sh "$out" {} "${FLAGS[@]}" "$@"
 }
 
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-for DEST_DIR in "${HOME}/Applications" "/Applications"; do
-  if [ -d "${DEST_DIR}" ] && [ -w "${DEST_DIR}" ]; then
-    echo "==> Syncing ${DEST_DIR}/${APP_NAME}.app…"
-    rm -rf "${DEST_DIR}/${APP_NAME}.app"
-    ditto "${BUNDLE}" "${DEST_DIR}/${APP_NAME}.app"
-    codesign --force --deep --sign - "${DEST_DIR}/${APP_NAME}.app" >/dev/null 2>&1 || true
-    if [ -x "${LSREGISTER}" ]; then
-      "${LSREGISTER}" -f "${DEST_DIR}/${APP_NAME}.app" >/dev/null 2>&1 || true
-    fi
-  fi
+OBJECTS=$(mktemp -d)
+STAGE=$(mktemp -d)
+trap 'rm -rf "$OBJECTS" "$STAGE"' EXIT
+
+if [ "$MODE" = "--test" ]; then
+  echo "==> Building tests"
+  { printf '%s\n' "${SOURCES[@]}" | grep -v '/main.m$'; echo Tests/Tests.m; } | compile "$OBJECTS/test" -O1 -g
+  clang "$OBJECTS"/test/*.o "${LIBS[@]}" -mmacosx-version-min=11.0 -o build/ChoxieshootTests
+  shift
+  if [ $# -gt 0 ]; then build/ChoxieshootTests "$@"; exit; fi
+  # Groups that do not get in each other's way run side by side.
+  build/ChoxieshootTests export recorder cuts > "$OBJECTS/a.log" 2>&1 & A=$!
+  build/ChoxieshootTests draw textedit save memory ocr > "$OBJECTS/b.log" 2>&1 & B=$!
+  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel > "$OBJECTS/c.log" 2>&1 & C=$!
+  STATUS=0
+  for job in $A $B $C; do wait "$job" || STATUS=1; done
+  cat "$OBJECTS"/?.log
+  exit $STATUS
+fi
+
+echo "==> Compiling ${APP} ${VERSION}"
+# Assembled in a temporary folder: external drives add hidden "._" files that break the signature.
+STAGED="$STAGE/$APP.app"
+mkdir -p "$STAGED/Contents/MacOS" "$STAGED/Contents/Resources"
+for arch in arm64 x86_64; do
+  printf '%s\n' "${SOURCES[@]}" | compile "$OBJECTS/$arch" -Oz -flto -arch "$arch"
+  clang -flto -Oz -arch "$arch" -mmacosx-version-min=11.0 -Wl,-dead_strip "$OBJECTS/$arch"/*.o "${LIBS[@]}" -o "$OBJECTS/$APP-$arch"
 done
-if [ -x "${LSREGISTER}" ]; then
-  "${LSREGISTER}" -f "$(pwd)/${BUNDLE}" >/dev/null 2>&1 || true
+lipo -create "$OBJECTS/$APP-arm64" "$OBJECTS/$APP-x86_64" -output "$STAGED/Contents/MacOS/$APP"
+strip -x "$STAGED/Contents/MacOS/$APP" 2>/dev/null
+cat Choxieshoot/Info.plist > "$STAGED/Contents/Info.plist"
+cat Choxieshoot/AppIcon.icns > "$STAGED/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "$STAGED/Contents/PkgInfo"
+codesign --force --sign "${CODESIGN_IDENTITY:--}" ${CODESIGN_IDENTITY:+--options runtime --timestamp} "$STAGED" 2>/dev/null
+codesign --verify --strict "$STAGED"
+rm -rf "$BUNDLE"
+ditto --norsrc --noextattr "$STAGED" "$BUNDLE"
+
+if [ "$MODE" = "--release" ]; then
+  echo "==> Packaging"
+  rm -f "build/$APP.dmg" "build/$APP.zip"
+  (cd "$STAGE" && ditto -c -k --keepParent "$APP.app" "$APP.zip")
+  mv "$STAGE/$APP.zip" "build/$APP.zip"
+  ln -s /Applications "$STAGE/Applications"
+  hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format ULFO "build/$APP.dmg" >/dev/null
+  (cd build && shasum -a 256 "$APP.dmg" "$APP.zip")
 fi
 
-echo "==> Creating release zip archives…"
-ditto -c -k --sequesterRsrc --keepParent "${BUNDLE}" "build/${APP_NAME}-${VERSION}.zip"
-cp -f "build/${APP_NAME}-${VERSION}.zip" "build/${APP_NAME}.zip"
+if [ "$MODE" = "--install" ]; then
+  echo "==> Installing to /Applications"
+  osascript -e "tell application id \"com.choxieshoot.app\" to quit" >/dev/null 2>&1 || true
+  sleep 1
+  rm -rf "/Applications/$APP.app"
+  ditto "$STAGE/$APP.app" "/Applications/$APP.app"
+  open "/Applications/$APP.app"
+  echo "    macOS may ask for Screen Recording access again after an update."
+fi
 
-echo "==> Creating drag-and-drop DMG installer…"
-DMG_STAGE="build/dmg_stage"
-rm -rf "${DMG_STAGE}"
-mkdir -p "${DMG_STAGE}"
-cp -R "${BUNDLE}" "${DMG_STAGE}/"
-ln -s /Applications "${DMG_STAGE}/Applications"
-hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "build/${APP_NAME}.dmg" >/dev/null 2>&1 || {
-  echo "warning: DMG creation failed (hdiutil non-fatal)"
-}
-rm -rf "${DMG_STAGE}"
-
-echo "==> Built ${BUNDLE} (v${VERSION})"
-echo "    App bundle:   ${BUNDLE}"
-echo "    Release zip:  build/${APP_NAME}-${VERSION}.zip"
-echo "    Installer:    build/${APP_NAME}.dmg"
-echo "    Run app:      open \"${BUNDLE}\""
-echo "    Self-test:    \"${MACOS_DIR}/${APP_NAME}\" --selftest"
+echo "==> $BUNDLE ($(du -sk "$STAGE/$APP.app" | cut -f1) KB)"

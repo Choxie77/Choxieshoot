@@ -2,14 +2,71 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, CSAppearance) {
+    CSAppearanceDark = 0,
+    CSAppearanceSystem = 1,
+    CSAppearanceLight = 2
+};
+
+/// What happens the moment you let go of the mouse.
+typedef NS_ENUM(NSInteger, CSAfterCapture) {
+    CSAfterCaptureEdit = 0,         ///< Open the editor
+    CSAfterCaptureEditAndCopy = 1,  ///< Open the editor, image is already on the clipboard
+    CSAfterCaptureCopy = 2,         ///< Clipboard only, no window
+    CSAfterCaptureSave = 3,         ///< File only, no window
+    CSAfterCaptureCopyAndSave = 4   ///< Clipboard and file, no window
+};
+
+typedef NS_ENUM(NSInteger, CSImageFormat) {
+    CSImageFormatPNG = 0,
+    CSImageFormatJPEG = 1
+};
+
+// General
+FOUNDATION_EXPORT NSString *const CSAppearanceKey;
 FOUNDATION_EXPORT NSString *const CSShowLauncherKey;
 FOUNDATION_EXPORT NSString *const CSShowMenuBarIconKey;
+FOUNDATION_EXPORT NSString *const CSShowDockIconKey;
+
+// Capture
+FOUNDATION_EXPORT NSString *const CSAfterCaptureKey;
+FOUNDATION_EXPORT NSString *const CSCloseAfterCopyKey;
+FOUNDATION_EXPORT NSString *const CSKeepOnTopKey;
+FOUNDATION_EXPORT NSString *const CSShowThumbnailKey;
+FOUNDATION_EXPORT NSString *const CSAskWhereToSaveKey;
+FOUNDATION_EXPORT NSString *const CSSaveFolderKey;
+FOUNDATION_EXPORT NSString *const CSImageFormatKey;
 FOUNDATION_EXPORT NSString *const CSPlaySoundKey;
 FOUNDATION_EXPORT NSString *const CSDelaySecondsKey;
+FOUNDATION_EXPORT NSString *const CSLastAreaKey;
+
+// Video
 FOUNDATION_EXPORT NSString *const CSRecordMicrophoneKey;
+FOUNDATION_EXPORT NSString *const CSRecordSystemAudioKey;
+FOUNDATION_EXPORT NSString *const CSVideoCountdownKey;
 FOUNDATION_EXPORT NSString *const CSVideoFPSKey;
+FOUNDATION_EXPORT NSString *const CSVideoHEVCKey;
 FOUNDATION_EXPORT NSString *const CSVideoMotionBlurKey;
 FOUNDATION_EXPORT NSString *const CSVideoRecordCursorKey;
 FOUNDATION_EXPORT NSString *const CSVideoCursorMotionBlurKey;
+
+/// Typed access to the settings, with every default in one place.
+@interface CSPrefs : NSObject
+
++ (BOOL)boolForKey:(NSString *)key;
++ (NSInteger)integerForKey:(NSString *)key;
++ (void)setBool:(BOOL)value forKey:(NSString *)key;
++ (void)setInteger:(NSInteger)value forKey:(NSString *)key;
+
+/// The chosen save folder, or the Desktop if none is set or it no longer exists.
++ (NSURL *)saveFolder;
++ (void)setSaveFolder:(NSURL *)url;
+
+/// A free path in the save folder, e.g. "Choxieshoot 2026-12-26 at 19.04.11.png".
++ (NSURL *)newFileURLWithExtension:(NSString *)extension;
++ (NSString *)newFileNameWithExtension:(NSString *)extension;
++ (NSString *)imageExtension;
+
+@end
 
 NS_ASSUME_NONNULL_END

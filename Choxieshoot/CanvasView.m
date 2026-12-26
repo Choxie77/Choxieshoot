@@ -1195,8 +1195,10 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
             uint8_t *outBuf = (uint8_t *)calloc(rows, outBytesPerRow);
 
             if (outBuf != NULL) {
-                NSInteger radiusPx = isBlur ? (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX)) : 0;
-                NSInteger stride = isBlur ? MAX(1, radiusPx / 3) : 1;
+                // Blur averages a wide area; pixelate averages exactly the block it is about to fill.
+                NSInteger radiusPx = isBlur ? (NSInteger)MAX(4.0, round(annotation.lineWidth * 2.2 * scaleX))
+                                            : (NSInteger)MAX(1.0, floor(step * scaleX / 2.0));
+                NSInteger stride = isBlur ? MAX(1, radiusPx / 3) : MAX(1, radiusPx / 6);
 
                 for (size_t gy = 0; gy < rows; gy++) {
                     CGFloat yTopView = NSMaxY(rect) - ((CGFloat)gy + 0.5) * step;
@@ -1209,7 +1211,7 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
                         NSInteger cx = MIN(MAX((NSInteger)lround(xView * scaleX) - cropMinX, 0), (NSInteger)cropW - 1);
 
                         size_t dstOff = gy * outBytesPerRow + gx * 4;
-                        if (isBlur) {
+                        {
                             NSInteger sumR = 0, sumG = 0, sumB = 0, count = 0;
                             for (NSInteger dy = -radiusPx; dy <= radiusPx; dy += stride) {
                                 NSInteger py = MIN(MAX(cy + dy, 0), (NSInteger)cropH - 1);
@@ -1228,12 +1230,6 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
                                 outBuf[dstOff + 2] = (uint8_t)(sumB / count);
                                 outBuf[dstOff + 3] = 255;
                             }
-                        } else {
-                            size_t srcOff = (size_t)cy * bytesPerRow + (size_t)cx * 4;
-                            outBuf[dstOff]     = buf[srcOff];
-                            outBuf[dstOff + 1] = buf[srcOff + 1];
-                            outBuf[dstOff + 2] = buf[srcOff + 2];
-                            outBuf[dstOff + 3] = 255;
                         }
                     }
                 }
@@ -1592,12 +1588,12 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
                          (long)lround(NSWidth(cropRect)), (long)lround(NSHeight(cropRect))];
     NSDictionary *attrs = @{
         NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName: [CSTheme badgeText]
+        NSForegroundColorAttributeName: [CSTheme onAccent]
     };
     NSSize ts = [sizeStr sizeWithAttributes:attrs];
     NSRect pill = NSMakeRect(NSMinX(cropRect) + 6.0, NSMinY(cropRect) + 6.0, ts.width + 12.0, ts.height + 6.0);
     NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:4.0 yRadius:4.0];
-    [[CSTheme badgeBackground] setFill];
+    [[CSTheme accent] setFill];
     [pillPath fill];
     [sizeStr drawAtPoint:NSMakePoint(NSMinX(pill) + 6.0, NSMinY(pill) + 3.0) withAttributes:attrs];
 }

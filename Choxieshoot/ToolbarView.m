@@ -1,6 +1,7 @@
 #import "ToolbarView.h"
 #import "CSTheme.h"
 #import "CSHoverTooltip.h"
+#import "CSControls.h"
 
 static const CGFloat kToolSize = 26.0;
 static const CGFloat kToolSpacing = 2.0;
@@ -9,7 +10,7 @@ static const CGFloat kActionSpacing = 4.0;
 static const CGFloat kMargin = 10.0;
 static const CGFloat kSwatchSize = 14.0;
 static const CGFloat kSwatchSpacing = 3.0;
-static const CGFloat kCompactThreshold = 1110.0;
+static const CGFloat kCompactThreshold = 1130.0;
 
 #pragma mark - Live Stroke Preview View
 
@@ -231,10 +232,6 @@ static const CGFloat kCompactThreshold = 1110.0;
     return YES;
 }
 
-- (void)resetCursorRects {
-    [self addCursorRect:self.bounds cursor:[NSCursor pointingHandCursor]];
-}
-
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     for (NSTrackingArea *area in [self trackingAreas]) {
@@ -289,20 +286,16 @@ static const CGFloat kCompactThreshold = 1110.0;
     self.layer.borderWidth = 0.0;
     if (self.busy) {
         background = [CSTheme selectedToolBackground];
-        self.layer.borderWidth = 1.0;
-        self.layer.borderColor = [CSTheme selectedToolBorder].CGColor;
         self.contentTintColor = [CSTheme accent];
     } else if (self.isEnabled) {
         if (self.state == NSControlStateValueOn) {
             background = [CSTheme selectedToolBackground];
-            self.layer.borderWidth = 1.0;
-            self.layer.borderColor = [CSTheme selectedToolBorder].CGColor;
             self.contentTintColor = [CSTheme accent];
         } else if (self.hovered) {
             background = [CSTheme hoverBackground];
             self.contentTintColor = self.defaultTintColor ?: [CSTheme text];
         } else {
-            self.contentTintColor = self.defaultTintColor;
+            self.contentTintColor = self.defaultTintColor ?: [CSTheme mutedText];
         }
     }
     self.layer.backgroundColor = background.CGColor;
@@ -330,12 +323,9 @@ static const CGFloat kCompactThreshold = 1110.0;
 @property (nonatomic, strong) CSIconButton *ocrButton;
 @property (nonatomic, strong) CSOCRLoadingView *ocrLoadingView;
 @property (nonatomic, strong) CSIconButton *captureButton;
-@property (nonatomic, strong) CSIconButton *duplicateButton;
-@property (nonatomic, strong) CSIconButton *saveButton;
+@property (nonatomic, strong) CSButton *duplicateButton;
+@property (nonatomic, strong) CSButton *saveButton;
 @property (nonatomic, strong) CSIconButton *shareButton;
-@property (nonatomic, strong) CSIconButton *pinButton;
-@property (nonatomic, strong) CSIconButton *minimizeButton;
-@property (nonatomic, strong) CSIconButton *closeButton;
 @property (nonatomic, strong) NSArray<NSColor *> *predefinedColors;
 @property (nonatomic, strong) NSImage *ocrIdleImage;
 @property (nonatomic, strong) NSString *ocrIdleTooltip;
@@ -709,6 +699,8 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     [self addSubview:self.lineWidthLabel];
 
     self.lineWidthSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    self.lineWidthSlider.controlSize = NSControlSizeSmall;
+    self.lineWidthSlider.trackFillColor = [CSTheme accent];
     self.lineWidthSlider.minValue = 1.0;
     self.lineWidthSlider.maxValue = 20.0;
     self.lineWidthSlider.doubleValue = self.currentLineWidth;
@@ -721,6 +713,32 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
                                                   title:@"Stroke Width"
                                                shortcut:@"[ / ]"
                                             explanation:@"Adjust line thickness (1–20 px), redaction intensity, or eraser radius. You can also scroll on the canvas."];
+}
+
+/// Left to right.
+- (NSArray<NSButton *> *)actionButtons {
+    return @[self.undoButton, self.redoButton, self.captureButton, self.shareButton, self.ocrButton, self.saveButton, self.duplicateButton];
+}
+
+- (CGFloat)widthOfAction:(NSButton *)button {
+    return [button isKindOfClass:[CSButton class]] ? [(CSButton *)button fittingWidth] : kActionSize;
+}
+
+- (CGFloat)actionsWidth {
+    CGFloat width = -kActionSpacing;
+    for (NSButton *button in [self actionButtons]) {
+        width += [self widthOfAction:button] + kActionSpacing;
+    }
+    return width;
+}
+
+- (void)placeActionsFrom:(CGFloat)x centredOn:(CGFloat)midY {
+    for (NSButton *button in [self actionButtons]) {
+        CGFloat width = [self widthOfAction:button];
+        CGFloat height = [button isKindOfClass:[CSButton class]] ? 30.0 : kActionSize;
+        button.frame = NSMakeRect(x, floor(midY - height / 2.0), width, height);
+        x += width + kActionSpacing;
+    }
 }
 
 - (void)buildActionButtons {
@@ -736,21 +754,11 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     self.captureButton = [self iconButtonWithSymbol:@"camera.viewfinder" tooltip:@"New Screenshot (⌘N)" action:@selector(newCaptureClicked:)];
     self.ocrIdleImage = self.ocrButton.image;
     self.ocrIdleTooltip = self.ocrButton.toolTip;
-    self.duplicateButton = [self iconButtonWithSymbol:@"doc.on.doc" tooltip:@"Copy Image (⌘C)" action:@selector(copyClicked:)];
-    self.saveButton = [self iconButtonWithSymbol:@"square.and.arrow.down" tooltip:@"Save PNG (⌘S)" action:@selector(saveClicked:)];
     self.shareButton = [self iconButtonWithSymbol:@"square.and.arrow.up" tooltip:@"Share…" action:@selector(shareClicked:)];
-    self.pinButton = [self iconButtonWithSymbol:@"pin" tooltip:@"Keep Window on Top" action:@selector(pinClicked:)];
-    [self.pinButton setButtonType:NSButtonTypePushOnPushOff];
-    self.pinButton.state = NSControlStateValueOff;
-    self.minimizeButton = [self iconButtonWithSymbol:@"minus" tooltip:@"Minimize Window (⌘M)" action:@selector(minimizeClicked:)];
-    self.closeButton = [self iconButtonWithSymbol:@"xmark" tooltip:@"Cancel / Close (Esc)" action:@selector(closeClicked:)];
-    self.closeButton.defaultTintColor = [CSTheme danger];
-    self.closeButton.contentTintColor = [CSTheme danger];
+    self.saveButton = [CSButton buttonWithTitle:@"Save" symbol:nil kind:CSButtonKindPlain target:self action:@selector(saveClicked:)];
+    self.duplicateButton = [CSButton buttonWithTitle:@"Copy" symbol:@"doc.on.doc" kind:CSButtonKindPrimary target:self action:@selector(copyClicked:)];
 
-    for (CSIconButton *button in @[self.undoButton, self.redoButton, self.ocrButton,
-                                   self.duplicateButton, self.saveButton, self.shareButton,
-                                   self.captureButton, self.pinButton, self.minimizeButton,
-                                   self.closeButton]) {
+    for (NSButton *button in [self actionButtons]) {
         [self addSubview:button];
     }
     self.undoButton.enabled = NO;
@@ -772,11 +780,11 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     [tips registerView:self.duplicateButton
                  title:@"Copy Image"
               shortcut:@"⌘C"
-           explanation:@"Copy the annotated screenshot to your clipboard for pasting into chats, docs, or emails."];
+           explanation:@"Puts the picture on the clipboard. ⌘V or ↩ copies it and closes this window."];
     [tips registerView:self.saveButton
-                 title:@"Save PNG"
+                 title:@"Save"
               shortcut:@"⌘S"
-           explanation:@"Export the annotated screenshot as a full-resolution PNG file to disk."];
+           explanation:@"Saves the picture at full resolution. ⇧⌘S always asks where."];
     [tips registerView:self.shareButton
                  title:@"Share"
               shortcut:nil
@@ -785,18 +793,6 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
                  title:@"New Screenshot"
               shortcut:@"⌘N"
            explanation:@"Start a fresh screen region capture right away."];
-    [tips registerView:self.pinButton
-                 title:@"Pin on Top"
-              shortcut:nil
-           explanation:@"Keep this screenshot window floating above other apps as a reference while you work."];
-    [tips registerView:self.minimizeButton
-                 title:@"Minimize Window"
-              shortcut:@"⌘M"
-           explanation:@"Minimize this screenshot editor into the Dock with a live thumbnail."];
-    [tips registerView:self.closeButton
-                 title:@"Close Editor"
-              shortcut:@"Esc"
-           explanation:@"Discard this screenshot window and free its memory."];
 }
 
 #pragma mark - OCR busy state
@@ -897,18 +893,9 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     self.lineWidthSlider.frame = NSMakeRect(x, floor((height - 20.0) / 2.0), 54.0, 20.0);
     x += 60.0;
 
-    // Actions are right aligned
-    CGFloat right = width - kMargin - 2.0;
-    NSArray<CSIconButton *> *ordered = @[self.closeButton, self.minimizeButton, self.pinButton,
-                                        self.captureButton, self.shareButton,
-                                        self.saveButton, self.duplicateButton, self.ocrButton,
-                                        self.redoButton, self.undoButton];
-    for (CSIconButton *button in ordered) {
-        button.frame = NSMakeRect(right - kActionSize, floor((height - kActionSize) / 2.0), kActionSize, kActionSize);
-        right -= kActionSize + kActionSpacing;
-    }
-    CGFloat actionsLeft = right + kActionSpacing - 8.0;
-    self.dividerX2 = (actionsLeft > x + 6.0) ? actionsLeft : 0.0;
+    CGFloat actionsX = width - kMargin - 2.0 - [self actionsWidth];
+    [self placeActionsFrom:actionsX centredOn:height / 2.0];
+    self.dividerX2 = (actionsX - 10.0 > x) ? actionsX - 10.0 : 0.0;
 }
 
 - (void)layoutTwoRowsWithHeight:(CGFloat)height width:(CGFloat)width {
@@ -932,16 +919,8 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     topX += kToolSize + kToolSpacing;
     self.shadowButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
 
-    // Bottom row: Palette on left + Actions on right
-    NSArray<CSIconButton *> *ordered = @[self.undoButton, self.redoButton, self.ocrButton,
-                                        self.duplicateButton, self.saveButton, self.shareButton,
-                                        self.captureButton, self.pinButton, self.minimizeButton,
-                                        self.closeButton];
-    CGFloat actionsW = ordered.count * kActionSize + (ordered.count - 1) * kActionSpacing;
-    CGFloat swatchesW = self.swatchButtons.count * (kSwatchSize + kSwatchSpacing);
-    CGFloat paletteW = 26.0 + swatchesW + 4.0 + 20.0 + 28.0 + 56.0;
-    CGFloat totalBottomW = paletteW + 16.0 + actionsW;
-    CGFloat bx = MAX(kMargin, floor((width - totalBottomW) / 2.0));
+    // Bottom row: colours and stroke on the left, actions on the right
+    CGFloat bx = kMargin + 2.0;
 
     self.colorWell.frame = NSMakeRect(bx, floor(bottomRowCenter - 11.0), 22.0, 22.0);
     bx += 26.0;
@@ -955,13 +934,7 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     self.lineWidthLabel.frame = NSMakeRect(bx, floor(bottomRowCenter - 7.0), 26.0, 14.0);
     bx += 28.0;
     self.lineWidthSlider.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), 56.0, 20.0);
-    bx += 56.0 + 16.0;
-
-    CGFloat actionY = floor(bottomRowCenter - kActionSize / 2.0);
-    for (CSIconButton *button in ordered) {
-        button.frame = NSMakeRect(bx, actionY, kActionSize, kActionSize);
-        bx += kActionSize + kActionSpacing;
-    }
+    [self placeActionsFrom:width - kMargin - 2.0 - [self actionsWidth] centredOn:bottomRowCenter];
 }
 
 #pragma mark - State
@@ -1000,18 +973,6 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
 - (void)setShapeShadow:(BOOL)shapeShadow {
     _shapeShadow = shapeShadow;
     self.shadowButton.state = shapeShadow ? NSControlStateValueOn : NSControlStateValueOff;
-}
-
-- (void)setPinnedOnTop:(BOOL)pinnedOnTop {
-    _pinnedOnTop = pinnedOnTop;
-    self.pinButton.state = pinnedOnTop ? NSControlStateValueOn : NSControlStateValueOff;
-    NSString *sym = pinnedOnTop ? @"pin.fill" : @"pin";
-    NSImage *img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:@"Keep Window on Top"];
-    if (img != nil) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:13.0
-                                                                                          weight:NSFontWeightMedium];
-        self.pinButton.image = [img imageWithSymbolConfiguration:cfg] ?: img;
-    }
 }
 
 - (void)fillClicked:(CSIconButton *)sender {
@@ -1123,24 +1084,6 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
 
 - (void)shareClicked:(id)sender {
     [self.delegate toolbarViewDidRequestShare:self];
-}
-
-- (void)pinClicked:(CSIconButton *)sender {
-    BOOL nextPinned = (sender.state == NSControlStateValueOn);
-    self.pinnedOnTop = nextPinned;
-    if ([self.delegate respondsToSelector:@selector(toolbarView:didChangePinnedOnTop:)]) {
-        [self.delegate toolbarView:self didChangePinnedOnTop:nextPinned];
-    }
-}
-
-- (void)minimizeClicked:(id)sender {
-    if ([self.delegate respondsToSelector:@selector(toolbarViewDidRequestMinimize:)]) {
-        [self.delegate toolbarViewDidRequestMinimize:self];
-    }
-}
-
-- (void)closeClicked:(id)sender {
-    [self.delegate toolbarViewDidRequestClose:self];
 }
 
 @end

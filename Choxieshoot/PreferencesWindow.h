@@ -4,23 +4,23 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol PreferencesWindowDelegate <NSObject>
-- (CSShortcut *)preferencesCurrentShortcut;
-- (BOOL)preferencesApplyShortcut:(CSShortcut *)shortcut errorMessage:(NSString * _Nullable * _Nullable)errorMessage;
-- (void)preferencesGeneralSettingsChanged;
-- (BOOL)preferencesScreenRecordingGranted;
-- (void)preferencesGrantScreenRecording;
-- (void)preferencesCheckScreenRecording;
-- (void)preferencesRestartApplication;
-- (void)preferencesResetScreenRecording;
+/// Registers and stores a shortcut. On failure, leaves the old one in place and explains why.
+- (BOOL)preferencesSetShortcut:(nullable CSShortcut *)shortcut forAction:(CSHotKeyAction)action error:(NSString * _Nonnull * _Nonnull)message;
+/// The menu bar or Dock setting changed.
+- (void)preferencesChanged;
+- (void)preferencesAppearanceChanged;
+- (void)grantPermission:(nullable id)sender;
+- (void)resetPermission:(nullable id)sender;
+- (void)relaunch:(nullable id)sender;
 @end
 
 @interface PreferencesWindow : NSPanel
 
-@property (nonatomic, copy, nullable) void (^onClose)(void);
-
 - (instancetype)initWithDelegate:(id<PreferencesWindowDelegate>)delegate;
+/// 0 General, 1 Screenshots, 2 Video, 3 Shortcuts
+- (void)showTab:(NSInteger)index;
 
-- (void)refreshFromSettings;
+@property (nonatomic, copy, nullable) void (^onClose)(void);
 
 @end
 

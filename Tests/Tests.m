@@ -1,0 +1,1606 @@
+// Tests for Choxieshoot. Run them all with ./build.sh --test, or one with build/ChoxieshootTests <name>.
+#import <Cocoa/Cocoa.h>
+#import <AVFoundation/AVFoundation.h>
+#import <Carbon/Carbon.h>
+#import <CoreImage/CoreImage.h>
+#import <ImageIO/ImageIO.h>
+#import <mach/mach.h>
+#import <malloc/malloc.h>
+#import "Annotation.h"
+#import "AppDelegate.h"
+#import "CSImageOutput.h"
+#import "CSControls.h"
+#import "CSShortcut.h"
+#import "CSTheme.h"
+#import "CanvasView.h"
+#import "ChoxieshootPreferences.h"
+#import "ColorInspectorView.h"
+#import "EditorWindow.h"
+#import "LauncherWindow.h"
+#import "PreferencesWindow.h"
+#import "RecordingControlWindow.h"
+#import "ScreenshotCapture.h"
+#import "TextOptionsView.h"
+#import "TextRecognizer.h"
+#import "VideoPreviewWindow.h"
+#import "VideoRecorder.h"
+
+static int gFailures = 0;
+#define CHECK(condition, ...) do { \
+    if (!(condition)) { gFailures++; printf("  FAIL %s:%d  ", __FILE_NAME__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
+} while (0)
+
+static void Spin(NSTimeInterval seconds) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static BOOL WaitFor(NSTimeInterval timeout, BOOL (^done)(void)) {
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    while (!done() && limit.timeIntervalSinceNow > 0) {
+        Spin(0.02);
+    }
+    return done();
+}
+
+static int RunSelfTest(void) {
+    @autoreleasepool {
+        NSImage *capture = CaptureMainScreen();
+        if (capture == nil) {
+            fprintf(stderr, "selftest: screen capture returned nil (Screen Recording permission missing?)\n");
+            return 2;
+        }
+
+        NSData *tiff = [capture TIFFRepresentation];
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        [png writeToFile:@"/tmp/choxieshoot-selftest-capture.png" atomically:YES];
+        printf("selftest: captured %.0fx%.0f pt (%.0fx%.0f px) -> /tmp/choxieshoot-selftest-capture.png\n",
+               capture.size.width, capture.size.height,
+               (double)rep.pixelsWide, (double)rep.pixelsHigh);
+
+        // Exercise the annotation renderer on a synthetic canvas.
+        CanvasView *canvas = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 480, 320)];
+        canvas.backgroundImage = capture;
+
+        Annotation *rect = [Annotation new];
+        rect.toolType = ToolTypeRectangle;
+        rect.color = [NSColor systemRedColor];
+        rect.lineWidth = 4.0;
+        rect.path = [NSBezierPath bezierPathWithRect:NSMakeRect(24, 24, 160, 100)];
+        [canvas addAnnotation:rect];
+
+        Annotation *arrow = [Annotation new];
+        arrow.toolType = ToolTypeArrow;
+        arrow.color = [NSColor systemBlueColor];
+        arrow.lineWidth = 4.0;
+        arrow.path = [NSBezierPath bezierPath];
+        [canvas addAnnotation:arrow];
+
+        Annotation *text = [Annotation new];
+        text.toolType = ToolTypeText;
+        text.color = [NSColor systemGreenColor];
+        text.text = @"Choxieshoot selftest";
+        text.textPosition = NSMakePoint(30, 160);
+        [canvas addAnnotation:text];
+
+        BOOL undoRedoOk = [canvas canUndo] && ![canvas canRedo];
+        for (NSInteger i = 0; i < 3; i++) {
+            [canvas undo];
+        }
+        undoRedoOk = undoRedoOk && ![canvas canUndo] && [canvas canRedo];
+        for (NSInteger i = 0; i < 3; i++) {
+            [canvas redo];
+        }
+        undoRedoOk = undoRedoOk && [canvas canUndo] && ![canvas canRedo];
+        printf("selftest: undo/redo %s\n", undoRedoOk ? "ok" : "FAILED");
+
+        NSImage *composite = [canvas renderCompositeImage];
+        NSBitmapImageRep *compositeRep = [NSBitmapImageRep imageRepWithData:[composite TIFFRepresentation]];
+        NSData *compositePNG = [compositeRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        BOOL ok = [compositePNG writeToFile:@"/tmp/choxieshoot-selftest-composite.png" atomically:YES];
+        printf("selftest: composite %.0fx%.0f px -> /tmp/choxieshoot-selftest-composite.png (%s)\n",
+               (double)compositeRep.pixelsWide, (double)compositeRep.pixelsHigh,
+               ok ? "ok" : "failed");
+        return ok ? 0 : 3;
+    }
+}
+
+#import "EditorWindow.h"
+
+
+static int RunDrawTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        NSImage *background = [[NSImage alloc] initWithSize:NSMakeSize(500, 300)];
+        [background lockFocus];
+        [[NSColor colorWithSRGBRed:0.10 green:0.12 blue:0.16 alpha:1.0] setFill];
+        NSRectFill(NSMakeRect(0, 0, 500, 300));
+        [background unlockFocus];
+
+        CanvasView *canvas = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)];
+        canvas.backgroundImage = background;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 300)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.contentView = canvas;
+
+        // 1. Verify window dragging is disabled on canvas and panels
+        BOOL canvasCannotMove = ![canvas mouseDownCanMoveWindow];
+        TextOptionsView *tov = [[TextOptionsView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        BOOL tovCannotMove = ![tov mouseDownCanMoveWindow];
+        ColorInspectorView *civ = [[ColorInspectorView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        BOOL civCannotMove = ![civ mouseDownCanMoveWindow];
+        BOOL windowMoveOk = canvasCannotMove && tovCannotMove && civCannotMove;
+
+        NSEvent *(^eventAt)(NSEventType, NSPoint, NSEventModifierFlags) = ^NSEvent *(NSEventType type, NSPoint point, NSEventModifierFlags flags) {
+            return [NSEvent mouseEventWithType:type
+                                      location:point
+                                 modifierFlags:flags
+                                     timestamp:0
+                                  windowNumber:window.windowNumber
+                                       context:nil
+                                   eventNumber:1
+                                    clickCount:1
+                                      pressure:1.0];
+        };
+
+        // 2. Pencil: single click dot
+        canvas.currentTool = ToolTypePencil;
+        canvas.currentColor = [NSColor systemRedColor];
+        canvas.currentLineWidth = 4.0;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(20, 20), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(20, 20), 0)];
+        BOOL pencilDotOk = canvas.canUndo;
+
+        // 3. Line tool with Shift snap
+        canvas.currentTool = ToolTypeLine;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(50, 50), NSEventModifierFlagShift)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(150, 58), NSEventModifierFlagShift)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(150, 58), NSEventModifierFlagShift)];
+        BOOL lineOk = canvas.canUndo;
+
+        // 4. Arrow tool: normal and short arrow
+        canvas.currentTool = ToolTypeArrow;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(200, 50), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(260, 50), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(260, 50), 0)];
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(280, 50), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(288, 50), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(288, 50), 0)];
+        BOOL arrowOk = canvas.canUndo;
+
+        // 5. Rectangle tool: outline and filled
+        canvas.currentTool = ToolTypeRectangle;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(50, 100), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(150, 200), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(150, 200), 0)];
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(200, 100), NSEventModifierFlagOption)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(300, 200), NSEventModifierFlagOption)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(300, 200), NSEventModifierFlagOption)];
+        BOOL rectOk = canvas.canUndo;
+
+        // 6. Ellipse tool: outline and filled
+        canvas.currentTool = ToolTypeEllipse;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(320, 100), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(420, 200), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(420, 200), 0)];
+        BOOL ellipseOk = canvas.canUndo;
+
+        // 7. Marker tool: click dot and drag
+        canvas.currentTool = ToolTypeMarker;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(30, 250), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(120, 250), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(120, 250), 0)];
+        BOOL markerOk = canvas.canUndo;
+
+        // 8. Eraser precision test
+        while (canvas.canUndo) {
+            [canvas undo];
+        }
+        BOOL (^hasRedPixel)(NSImage *) = ^BOOL(NSImage *image) {
+            NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]];
+            if (bitmap == nil) {
+                return NO;
+            }
+            for (NSInteger y = 0; y < bitmap.pixelsHigh; y += 6) {
+                for (NSInteger x = 0; x < bitmap.pixelsWide; x += 6) {
+                    NSColor *color = [bitmap colorAtX:x y:y];
+                    if (color.redComponent > 0.6 && color.greenComponent < 0.4) {
+                        return YES;
+                    }
+                }
+            }
+            return NO;
+        };
+
+        canvas.currentTool = ToolTypeRectangle;
+        canvas.currentLineWidth = 4.0;
+        canvas.currentColor = [NSColor systemRedColor];
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(50, 50), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(200, 200), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(200, 200), 0)];
+        BOOL hasRect = hasRedPixel([canvas renderCompositeImage]);
+
+        // Empty center (125, 125) must NOT erase
+        canvas.currentTool = ToolTypeEraser;
+        canvas.currentLineWidth = 4.0;
+        [canvas eraseAtPoint:NSMakePoint(125, 125)];
+        BOOL centerNotErased = hasRedPixel([canvas renderCompositeImage]);
+
+        // Left stroke at (50, 120) MUST erase
+        [canvas eraseAtPoint:NSMakePoint(50, 120)];
+        BOOL strokeErased = !hasRedPixel([canvas renderCompositeImage]);
+
+        [canvas undo];
+        BOOL restored = hasRedPixel([canvas renderCompositeImage]);
+
+        // 9. Color picker sampling & click-to-lock freeze
+        canvas.currentTool = ToolTypeColorPicker;
+        NSColor *sampledAnn = [canvas sampleColorAtPoint:NSMakePoint(50, 120)];
+        NSColor *srgbAnn = [sampledAnn colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        BOOL sampledAnnOk = srgbAnn && srgbAnn.redComponent > 0.8 && srgbAnn.greenComponent < 0.3;
+
+        NSColor *sampledBg = [canvas sampleColorAtPoint:NSMakePoint(400, 250)];
+        NSColor *srgbBg = [sampledBg colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        BOOL sampledBgOk = srgbBg && srgbBg.redComponent < 0.2 && srgbBg.blueComponent > 0.1;
+
+        // Click at red stroke (50, 120) should lock the picker so moving over dark background (400, 250) does NOT overwrite currentColor
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(50, 120), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(50, 120), 0)];
+        BOOL pickerLocked = canvas.colorPickerLocked;
+        [canvas mouseMoved:eventAt(NSEventTypeMouseMoved, NSMakePoint(400, 250), 0)];
+        NSColor *afterMove = [canvas.currentColor colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        BOOL lockPreservedColor = pickerLocked && afterMove && afterMove.redComponent > 0.8 && afterMove.greenComponent < 0.3;
+        sampledBgOk = sampledBgOk && lockPreservedColor;
+
+        // 10. Numbered Callouts (1, 2, 3...) + undo/erase re-numbering
+        canvas.currentTool = ToolTypeCallout;
+        BOOL calloutStartOk = ([canvas nextCalloutNumber] == 1);
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(300, 80), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(300, 80), 0)];
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(340, 80), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(380, 120), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(380, 120), 0)];
+        BOOL calloutIncOk = ([canvas nextCalloutNumber] == 3);
+        [canvas undo];
+        BOOL calloutUndoOk = ([canvas nextCalloutNumber] == 2);
+        BOOL calloutOk = calloutStartOk && calloutIncOk && calloutUndoOk;
+
+        // 11. Pixelate & Blur Redaction tool
+        canvas.currentTool = ToolTypePixelate;
+        canvas.currentLineWidth = 6.0;
+        canvas.redactMode = CSRedactModePixelate;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(40, 40), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(160, 140), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(160, 140), 0)];
+        canvas.redactMode = CSRedactModeBlur;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(170, 40), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(230, 100), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(230, 100), 0)];
+        BOOL pixelateOk = canvas.canUndo && ([canvas renderCompositeImage] != nil);
+
+        // 12. Spotlight dimming + shapes (Rounded, Circle, Pill) + feather & dim opacity
+        canvas.shapeFilled = NO;
+        canvas.currentTool = ToolTypeSpotlight;
+        canvas.spotlightShape = CSSpotlightShapeEllipse;
+        canvas.spotlightDimOpacity = 0.65;
+        canvas.spotlightFeather = YES;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(220, 140), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(360, 240), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(360, 240), 0)];
+        canvas.spotlightShape = CSSpotlightShapePill;
+        NSImage *spotImage = [canvas renderCompositeImage];
+        BOOL spotlightOk = (spotImage != nil && canvas.selectedAnnotation != nil);
+
+        // 13. Curved Arrow, Magnifier Loupe & Select/Move/Delete
+        canvas.currentTool = ToolTypeArrow;
+        canvas.arrowCurved = YES;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(60, 180), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(180, 260), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(180, 260), 0)];
+
+        canvas.currentTool = ToolTypeLoupe;
+        canvas.loupeMagnification = 2.5;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(380, 180), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(450, 250), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(450, 250), 0)];
+
+        canvas.currentTool = ToolTypeSelect;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(415, 215), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(425, 225), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(425, 225), 0)];
+        BOOL selectLoupeOk = (canvas.selectedAnnotation != nil && canvas.selectedAnnotation.toolType == ToolTypeLoupe);
+        [canvas deleteSelectedAnnotation];
+        BOOL deleteSelectedOk = (canvas.selectedAnnotation == nil);
+
+        // 14. Crop canvas + Undo restore
+        canvas.currentTool = ToolTypeCrop;
+        [canvas mouseDown:eventAt(NSEventTypeLeftMouseDown, NSMakePoint(20, 20), 0)];
+        [canvas mouseDragged:eventAt(NSEventTypeLeftMouseDragged, NSMakePoint(260, 180), 0)];
+        [canvas mouseUp:eventAt(NSEventTypeLeftMouseUp, NSMakePoint(260, 180), 0)];
+        BOOL croppedSizeOk = (fabs(NSWidth(canvas.bounds) - 240.0) < 2.0 && fabs(NSHeight(canvas.bounds) - 160.0) < 2.0);
+        [canvas undo];
+        BOOL uncroppedSizeOk = (fabs(NSWidth(canvas.bounds) - 500.0) < 2.0 && fabs(NSHeight(canvas.bounds) - 300.0) < 2.0);
+        BOOL cropOk = croppedSizeOk && uncroppedSizeOk;
+
+        BOOL ok = windowMoveOk && pencilDotOk && lineOk && arrowOk && rectOk && ellipseOk &&
+                  markerOk && hasRect && centerNotErased && strokeErased && restored &&
+                  sampledAnnOk && sampledBgOk && calloutOk && pixelateOk && spotlightOk &&
+                  selectLoupeOk && deleteSelectedOk && cropOk;
+
+        printf("drawtest: windowMove=%d pencil=%d line=%d arrow=%d rect=%d ellipse=%d marker=%d "
+               "eraserCenterSafe=%d eraserStroke=%d restore=%d colorAnn=%d colorBg=%d "
+               "callout=%d pixelateBlur=%d spotlight=%d selectLoupe=%d delete=%d crop=%d -> %s\n",
+               windowMoveOk, pencilDotOk, lineOk, arrowOk, rectOk, ellipseOk, markerOk,
+               centerNotErased, strokeErased, restored, sampledAnnOk, sampledBgOk,
+               calloutOk, pixelateOk, spotlightOk, selectLoupeOk, deleteSelectedOk, cropOk,
+               ok ? "ok" : "FAILED");
+        return ok ? 0 : 3;
+    }
+}
+
+static int RunCopyTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(500, 300)];
+        [image lockFocus];
+        [[NSColor orangeColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 500, 300));
+        [image unlockFocus];
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 300) image:image];
+        [editor makeKeyAndOrderFront:nil];
+        [editor copyImageForTesting];
+
+        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSArray *images = [pasteboard readObjectsForClasses:@[[NSImage class]] options:nil];
+        BOOL ok = images.count > 0;
+        printf("copytest: pasteboard images=%lu -> %s\n", (unsigned long)images.count, ok ? "ok" : "FAILED");
+        [editor close];
+        return ok ? 0 : 4;
+    }
+}
+
+static int RunSaveTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(500, 300)];
+        [image lockFocus];
+        [[NSColor colorWithSRGBRed:0.2 green:0.4 blue:0.6 alpha:1.0] setFill];
+        NSRectFill(NSMakeRect(0, 0, 500, 300));
+        [image unlockFocus];
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 300) image:image];
+        [editor makeKeyAndOrderFront:nil];
+
+        NSString *path = @"/tmp/choxieshoot-savetest.png";
+        NSError *error = nil;
+        BOOL wrote = [editor saveCompositeToURL:[NSURL fileURLWithPath:path] error:&error];
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        BOOL pngSignature = data.length > 8 && ((const unsigned char *)data.bytes)[0] == 0x89 &&
+                            ((const unsigned char *)data.bytes)[1] == 0x50;
+        BOOL ok = wrote && data.length > 1000 && pngSignature;
+        printf("savetest: wrote=%d bytes=%lu png=%d -> %s\n",
+               wrote, (unsigned long)data.length, pngSignature, ok ? "ok" : "FAILED");
+        [editor close];
+        return ok ? 0 : 5;
+    }
+}
+
+
+
+static int RunTextEditTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        NSImage *background = [[NSImage alloc] initWithSize:NSMakeSize(500, 300)];
+        [background lockFocus];
+        [[NSColor colorWithSRGBRed:0.10 green:0.12 blue:0.16 alpha:1.0] setFill];
+        NSRectFill(NSMakeRect(0, 0, 500, 300));
+        [background unlockFocus];
+        CanvasView *canvas = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)];
+        canvas.backgroundImage = background;
+        canvas.currentColor = [NSColor whiteColor];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 300)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.contentView = canvas;
+        canvas.currentTool = ToolTypeText;
+        [canvas beginTextEntryForTestingAtPoint:NSMakePoint(40, 240)];
+        BOOL editorOpened = [canvas hasActiveTextEditor];
+        [canvas setTextEditorStringForTesting:@"Text edit test\nsecond line"];
+        [canvas commitTextEditorForTesting];
+        BOOL committed = canvas.canUndo && ![canvas hasActiveTextEditor];
+        printf("textedittest: editor=%d committed=%d -> %s\n",
+               editorOpened, committed, (editorOpened && committed) ? "ok" : "FAILED");
+        return (editorOpened && committed) ? 0 : 3;
+    }
+}
+
+
+
+
+
+static NSImage *GenerateQRImage(NSString *payload, CGFloat size) {
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setDefaults];
+    [filter setValue:[payload dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage *output = filter.outputImage;
+    if (output == nil) {
+        return nil;
+    }
+    CGRect extent = CGRectIntegral(output.extent);
+    CGFloat scale = size / MAX(CGRectGetWidth(extent), CGRectGetHeight(extent));
+    CIImage *scaled = [output imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+    CIContext *ciCtx = [CIContext contextWithOptions:nil];
+    CGImageRef cgImg = [ciCtx createCGImage:scaled fromRect:scaled.extent];
+    if (cgImg == nil) {
+        return nil;
+    }
+    NSImage *nsImg = [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(size, size)];
+    CGImageRelease(cgImg);
+    return nsImg;
+}
+
+static int RunOCRFlowTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        NSImage *qrImg = GenerateQRImage(@"https://choxieshoot.local/qr", 110.0);
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(560, 240)];
+        [image lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 560, 240));
+        NSDictionary *attributes = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:30 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: [NSColor blackColor]
+        };
+        [@"Clipboard OCR 98765" drawAtPoint:NSMakePoint(24, 120) withAttributes:attributes];
+        [@"second line" drawAtPoint:NSMakePoint(24, 70) withAttributes:attributes];
+        if (qrImg != nil) {
+            [qrImg drawInRect:NSMakeRect(420, 65, 110, 110)
+                     fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver
+                     fraction:1.0];
+        }
+        [image unlockFocus];
+
+        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        [pasteboard clearContents];
+        [pasteboard setString:@"SENTINEL_UNTOUCHED" forType:NSPasteboardTypeString];
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(120, 160, 560, 240)
+                                                                  image:image];
+        [editor makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+
+        // 1. Open interactive text recognizer (should NOT overwrite clipboard automatically)
+        __block BOOL wasBusyAtStart = NO;
+        [editor openTextRecognizerWithCompletion:^(BOOL foundText) {
+            BOOL busyClearedOnFinish = ![editor isOCRBusyForTesting];
+            NSString *beforeCopy = [pasteboard stringForType:NSPasteboardTypeString];
+            BOOL notAutoCopied = [beforeCopy isEqualToString:@"SENTINEL_UNTOUCHED"];
+
+            // 2. Select only block index 1 ("second line") and press Copy
+            [editor selectOCRBlockIndexesForTesting:[NSIndexSet indexSetWithIndex:1]];
+            [editor copySelectedOCRTextForTesting];
+            NSString *singleBlockCopy = [pasteboard stringForType:NSPasteboardTypeString];
+            BOOL blockSelectOK = [singleBlockCopy containsString:@"second"] && ![singleBlockCopy containsString:@"98765"];
+
+            // 3. Select all blocks, highlight first 9 chars ("Clipboard"), and press Copy
+            [editor selectOCRBlockIndexesForTesting:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]];
+            [editor selectOCRTextRangeForTesting:NSMakeRange(0, 9)];
+            [editor copySelectedOCRTextForTesting];
+            NSString *rangeCopy = [pasteboard stringForType:NSPasteboardTypeString];
+            BOOL rangeSelectOK = [rangeCopy isEqualToString:@"Clipboard"];
+
+            // 4. Copy detected QR code payload with one-click action
+            [editor copyDetectedBarcodeForTesting];
+            NSString *qrCopy = [pasteboard stringForType:NSPasteboardTypeString];
+            BOOL qrCopyOK = [qrCopy isEqualToString:@"https://choxieshoot.local/qr"];
+
+            printf("ocrflowtest: busyAnim=%d->%d notAutoCopied=%d singleBlock='%s'(%d) rangeCopy='%s'(%d) qrCopy='%s'(%d)\n",
+                   wasBusyAtStart, !busyClearedOnFinish,
+                   notAutoCopied,
+                   singleBlockCopy.UTF8String ?: "(nil)", blockSelectOK,
+                   rangeCopy.UTF8String ?: "(nil)", rangeSelectOK,
+                   qrCopy.UTF8String ?: "(nil)", qrCopyOK);
+            BOOL ok = foundText && wasBusyAtStart && busyClearedOnFinish && notAutoCopied && blockSelectOK && rangeSelectOK && qrCopyOK;
+            printf("ocrflowtest: %s\n", ok ? "ok" : "FAILED");
+            [NSApp terminate:nil];
+            exit(ok ? 0 : 4);
+        }];
+        wasBusyAtStart = [editor isOCRBusyForTesting];
+        [app run];
+        return 0;
+    }
+}
+
+
+static int RunOCRTest(void) {
+    @autoreleasepool {
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(560, 220)];
+        [image lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 560, 220));
+        NSDictionary *attributes = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:34 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: [NSColor blackColor]
+        };
+        [@"Choxieshoot OCR test" drawAtPoint:NSMakePoint(30, 130) withAttributes:attributes];
+        [@"Order #12345" drawAtPoint:NSMakePoint(30, 70) withAttributes:attributes];
+        [image unlockFocus];
+
+        NSError *error = nil;
+        NSString *text = [TextRecognizer recognizeTextInImageSync:image error:&error];
+        if (text == nil) {
+            fprintf(stderr, "ocrselftest: FAILED: %s\n", error.localizedDescription.UTF8String ?: "unknown error");
+            return 2;
+        }
+        printf("ocrselftest recognized: %s\n", [[text stringByReplacingOccurrencesOfString:@"\n" withString:@" | "] UTF8String]);
+        BOOL ok = [text containsString:@"Choxieshoot"] || [text containsString:@"12345"];
+        printf("ocrselftest: %s\n", ok ? "ok" : "unexpected text");
+
+        // Two-column ordering: band grouping should keep each visual line
+        // left-to-right rather than interleaving observations arbitrarily.
+        NSImage *columns = [[NSImage alloc] initWithSize:NSMakeSize(720, 280)];
+        [columns lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 720, 280));
+        NSDictionary *colAttributes = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:26 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor blackColor]
+        };
+        [@"left top" drawAtPoint:NSMakePoint(30, 180) withAttributes:colAttributes];
+        [@"right top" drawAtPoint:NSMakePoint(390, 180) withAttributes:colAttributes];
+        [@"left bottom" drawAtPoint:NSMakePoint(30, 90) withAttributes:colAttributes];
+        [@"right bottom" drawAtPoint:NSMakePoint(390, 90) withAttributes:colAttributes];
+        [columns unlockFocus];
+        NSString *columnText = [TextRecognizer recognizeTextInImageSync:columns error:NULL];
+        NSRange leftRange = [columnText rangeOfString:@"left top"];
+        NSRange rightRange = [columnText rangeOfString:@"right top"];
+        BOOL orderOK = leftRange.location != NSNotFound && rightRange.location != NSNotFound &&
+                       leftRange.location < rightRange.location;
+        printf("ocrselftest: two-column order %s (%s)\n",
+               orderOK ? "ok" : "FAILED",
+               [columnText stringByReplacingOccurrencesOfString:@"\n" withString:@" | "].UTF8String ?: "");
+
+        NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(320, 200)];
+        [blank lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 320, 200));
+        [blank unlockFocus];
+        NSString *blankText = [TextRecognizer recognizeTextInImageSync:blank error:NULL];
+        BOOL blankOK = blankText.length == 0;
+        printf("ocrselftest: no-text screenshot %s (%lu chars)\n",
+               blankOK ? "ok" : "unexpected text", (unsigned long)blankText.length);
+
+        NSImage *capture = CaptureMainScreen();
+        if (capture != nil) {
+            NSError *captureError = nil;
+            NSString *captureText = [TextRecognizer recognizeTextInImageSync:capture error:&captureError];
+            NSString *flat = [captureText stringByReplacingOccurrencesOfString:@"\n" withString:@" | "];
+            if (flat.length > 160) {
+                flat = [[flat substringToIndex:160] stringByAppendingString:@"…"];
+            }
+            printf("ocrselftest: screen capture OCR (%lu chars): %s\n",
+                   (unsigned long)captureText.length, flat.UTF8String ?: "(none)");
+        } else {
+            printf("ocrselftest: screen capture unavailable, skipped integration sample\n");
+        }
+        return (ok && blankOK) ? 0 : 3;
+    }
+}
+
+
+
+
+static int RunOCRCancelTest(void) {
+    @autoreleasepool {
+        printf("--- Starting OCRCancelTest ---\n");
+        NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(400, 300)];
+        [img lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 400, 300));
+        [@"Sample text for cancellation test" drawAtPoint:NSMakePoint(20, 150) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:18.0]
+        }];
+        [img unlockFocus];
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 400) image:img];
+        [editor makeKeyAndOrderFront:nil];
+
+        // 1. Start OCR and cancel via cancelTextRecognition
+        [editor openTextRecognizerWithCompletion:nil];
+        BOOL ocrStarted = [editor ocrInProgress];
+
+        [editor cancelTextRecognition];
+        BOOL ocrCancelled = ![editor ocrInProgress];
+
+        // 2. Start OCR and cancel via toggleTextRecognizer (clicking OCR button again)
+        [editor openTextRecognizerWithCompletion:nil];
+        BOOL ocrStarted2 = [editor ocrInProgress];
+        [editor toggleTextRecognizer];
+        BOOL ocrToggleCancelled = ![editor ocrInProgress];
+
+        // 3. Start OCR and cancel via Escape key event
+        [editor openTextRecognizerWithCompletion:nil];
+        NSEvent *escEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                             location:NSZeroPoint
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:editor.windowNumber
+                                              context:nil
+                                           characters:@"\e"
+                          charactersIgnoringModifiers:@"\e"
+                                            isARepeat:NO
+                                              keyCode:53];
+        [editor keyDown:escEvent];
+        BOOL escCancelledOCR = ![editor ocrInProgress];
+        BOOL windowStillVisible = editor.isVisible;
+
+        // 4. In crop tool mode, Escape key switches tool to Select instead of closing window
+        editor.canvasView.currentTool = ToolTypeCrop;
+        [editor keyDown:escEvent];
+        BOOL cropCancelledToSelect = (editor.canvasView.currentTool == ToolTypeSelect);
+        BOOL windowStillOpenAfterCropEsc = editor.isVisible;
+
+        [editor close];
+        BOOL closedCleanly = !editor.isVisible && ![editor ocrInProgress];
+
+        BOOL allOK = ocrStarted && ocrCancelled && ocrStarted2 && ocrToggleCancelled &&
+                     escCancelledOCR && windowStillVisible && cropCancelledToSelect && windowStillOpenAfterCropEsc && closedCleanly;
+        printf("ocrcanceltest: ocrStarted=%d ocrCancelled=%d toggleCancel=%d escCancel=%d winVisible=%d cropEscSelect=%d winOpen=%d closedClean=%d -> %s\n",
+               ocrStarted, ocrCancelled, ocrToggleCancelled, escCancelledOCR, windowStillVisible,
+               cropCancelledToSelect, windowStillOpenAfterCropEsc, closedCleanly,
+               allOK ? "ok" : "FAILED");
+        return allOK ? 0 : 3;
+    }
+}
+
+static int RunTinyPopupTest(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        // Create a tiny 100x50 screenshot with legible text for OCR
+        NSImage *tinyImg = [[NSImage alloc] initWithSize:NSMakeSize(100, 50)];
+        [tinyImg lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 100, 50));
+        [@"OK 42" drawAtPoint:NSMakePoint(8, 12) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:22 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: [NSColor blackColor]
+        }];
+        [tinyImg unlockFocus];
+
+        NSScreen *mainScr = [NSScreen mainScreen] ?: [NSScreen screens].firstObject;
+        NSRect vis = mainScr.visibleFrame;
+        NSRect captureRect = NSMakeRect(NSMinX(vis) + 140.0, NSMidY(vis), 100.0, 50.0);
+
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:captureRect image:tinyImg];
+        [editor makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+
+        NSRect canvasFrame = [editor canvasScreenFrameForTesting];
+
+        // 1. Curved arrow popup
+        [editor selectToolForTesting:ToolTypeArrow];
+        NSRect arrowPopup = [editor activePopupScreenFrameForTesting];
+        BOOL arrowOK = !NSIsEmptyRect(arrowPopup) && !NSIntersectsRect(arrowPopup, canvasFrame);
+
+        // 2. Color picker popup
+        [editor showColorInspectorForTesting:[NSColor systemTealColor]];
+        NSRect colorPopup = [editor activePopupScreenFrameForTesting];
+        BOOL colorOK = !NSIsEmptyRect(colorPopup) && !NSIntersectsRect(colorPopup, canvasFrame);
+
+        // 3. Text options popup
+        [editor showTextToolForTesting];
+        NSRect textPopup = [editor activePopupScreenFrameForTesting];
+        BOOL textOK = !NSIsEmptyRect(textPopup) && !NSIntersectsRect(textPopup, canvasFrame);
+
+        // 4. OCR popup
+        __block BOOL ocrFound = NO;
+        __block BOOL ocrPopupOK = NO;
+        [editor openTextRecognizerWithCompletion:^(BOOL foundText) {
+            ocrFound = foundText;
+            NSRect ocrPopup = [editor activePopupScreenFrameForTesting];
+            ocrPopupOK = foundText && !NSIsEmptyRect(ocrPopup) && !NSIntersectsRect(ocrPopup, canvasFrame);
+            BOOL allOK = arrowOK && colorOK && textOK && ocrPopupOK;
+            printf("tinypopuptest: arrowNoBlock=%d colorNoBlock=%d textNoBlock=%d ocrFound=%d ocrNoBlock=%d -> %s\n",
+                   arrowOK, colorOK, textOK, ocrFound, ocrPopupOK,
+                   allOK ? "ok" : "FAILED");
+            [editor close];
+            [NSApp terminate:nil];
+            exit(allOK ? 0 : 6);
+        }];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            fprintf(stderr, "tinypopuptest: timed out waiting for OCR\n");
+            [editor close];
+            exit(7);
+        });
+
+        [app run];
+        return 0;
+    }
+}
+
+
+
+
+
+#pragma mark - Helpers for video
+
+static NSURL *TempURL(NSString *name) {
+    return [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"cs-test-%d-%@", getpid(), name]];
+}
+
+/// 640x480, 10 s, 30 fps. Corners: red, green / blue, white. The middle gets brighter over time.
+static NSURL *MakeTestVideo(void) {
+    NSURL *url = TempURL(@"source.mp4");
+    [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+    const int W = 640, H = 480, frames = 300;
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(W), AVVideoHeightKey: @(H)}];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
+        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(W), (id)kCVPixelBufferHeightKey: @(H)}];
+    [writer addInput:input];
+    [writer startWriting];
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    for (int f = 0; f < frames; f++) {
+        while (!input.isReadyForMoreMediaData) { usleep(500); }
+        CVPixelBufferRef buffer = NULL;
+        CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &buffer);
+        CVPixelBufferLockBaseAddress(buffer, 0);
+        uint8_t *base = CVPixelBufferGetBaseAddress(buffer);
+        size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                uint8_t *p = base + (size_t)y * stride + x * 4;
+                BOOL top = y < H / 2, left = x < W / 2;
+                int r = (top && left) || (!top && !left) ? 255 : 0;
+                int g = !left ? 255 : 0;
+                int b = !top ? 255 : 0;
+                if (abs(x - W / 2) < W / 8 && abs(y - H / 2) < H / 8) { r = g = b = 255 * f / frames; }
+                p[0] = (uint8_t)b; p[1] = (uint8_t)g; p[2] = (uint8_t)r; p[3] = 255;
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, 0);
+        [adaptor appendPixelBuffer:buffer withPresentationTime:CMTimeMake(f, 30)];
+        CVPixelBufferRelease(buffer);
+    }
+    [input markAsFinished];
+    __block BOOL done = NO;
+    [writer finishWritingWithCompletionHandler:^{ done = YES; }];
+    WaitFor(10, ^{ return done; });
+    return url;
+}
+
+/// "red green blue white" for the four corners in reading order, then the brightness of the middle.
+static NSString *Corners(CGImageRef image, int *middle) {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    uint8_t *data = calloc(w * h, 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(data, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+    NSMutableArray *names = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) {
+        size_t x = i % 2 ? w - 9 : 8, y = i / 2 ? h - 9 : 8;
+        uint8_t *p = data + (y * w + x) * 4;
+        BOOL r = p[0] > 128, g = p[1] > 128, b = p[2] > 128;
+        [names addObject:r && g && b ? @"white" : (r ? @"red" : (g ? @"green" : (b ? @"blue" : @"dark")))];
+    }
+    if (middle != NULL) { *middle = data[(h / 2 * w + w / 2) * 4]; }
+    CGContextRelease(context);
+    free(data);
+    return [names componentsJoinedByString:@" "];
+}
+
+static NSString *FrameCorners(NSURL *url, NSTimeInterval time, int *middle) {
+    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:url]];
+    generator.appliesPreferredTrackTransform = YES;
+    generator.requestedTimeToleranceBefore = generator.requestedTimeToleranceAfter = kCMTimeZero;
+    CGImageRef image = [generator copyCGImageAtTime:CMTimeMakeWithSeconds(time, 60000) actualTime:NULL error:nil];
+    if (image == NULL) { return @"no frame"; }
+    NSString *result = Corners(image, middle);
+    CGImageRelease(image);
+    return result;
+}
+
+static NSTimeInterval Length(NSURL *url) { return CMTimeGetSeconds([AVURLAsset assetWithURL:url].duration); }
+
+static NSValue *Range(NSTimeInterval from, NSTimeInterval to) {
+    return [NSValue valueWithCMTimeRange:CMTimeRangeFromTimeToTime(CMTimeMakeWithSeconds(from, 60000), CMTimeMakeWithSeconds(to, 60000))];
+}
+
+static BOOL Export(NSURL *source, NSURL *destination, CSVideoEdit *edit) {
+    __block BOOL done = NO, ok = NO;
+    [VideoEditorEngine exportVideoAtURL:source edit:edit toDestination:destination progress:nil completion:^(BOOL success, NSError *error) {
+        ok = success;
+        done = YES;
+        if (error != nil) { printf("  export: %s\n", error.localizedDescription.UTF8String); }
+    }];
+    WaitFor(60, ^{ return done; });
+    return ok;
+}
+
+static NSEvent *Mouse(NSEventType type, NSView *view, NSPoint point, NSEventModifierFlags flags) {
+    return [NSEvent mouseEventWithType:type location:[view convertPoint:point toView:nil] modifierFlags:flags timestamp:0
+                          windowNumber:view.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1.0];
+}
+
+static void Drag(NSView *view, NSPoint from, NSPoint to, NSEventModifierFlags flags) {
+    [view mouseDown:Mouse(NSEventTypeLeftMouseDown, view, from, flags)];
+    for (int i = 1; i <= 4; i++) {
+        [view mouseDragged:Mouse(NSEventTypeLeftMouseDragged, view,
+                                 NSMakePoint(from.x + (to.x - from.x) * i / 4.0, from.y + (to.y - from.y) * i / 4.0), flags)];
+    }
+    [view mouseUp:Mouse(NSEventTypeLeftMouseUp, view, to, flags)];
+}
+
+static NSEvent *Key(NSWindow *window, NSString *characters, unsigned short code, NSEventModifierFlags flags) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0
+                        windowNumber:window.windowNumber context:nil characters:characters charactersIgnoringModifiers:characters
+                           isARepeat:NO keyCode:code];
+}
+
+static NSImage *SampleImage(CGFloat width, CGFloat height) {
+    return [NSImage imageWithSize:NSMakeSize(width, height) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor colorWithSRGBRed:0.13 green:0.17 blue:0.2 alpha:1.0] setFill];
+        NSRectFill(rect);
+        return YES;
+    }];
+}
+
+#pragma mark - Video tests
+
+static int RunCutTest(void) {
+    CSCutList *whole = [CSCutList wholeClipOfDuration:10.0];
+    CHECK(!whole.isEdited && whole.count == 1, "a new clip is whole");
+
+    // The case people care about: take a moment out of the middle, keep both ends.
+    CSCutList *middle = [[[whole splitAt:3.0] splitAt:5.0] settingPiece:1 removed:YES];
+    CHECK(middle.keptRanges.count == 2, "two parts are kept, got %lu", middle.keptRanges.count);
+    CHECK(fabs(middle.keptDuration - 8.0) < 0.001, "8 s kept, got %.3f", middle.keptDuration);
+    CHECK(fabs([middle nextKeptTimeFrom:3.5] - 5.0) < 0.001, "playback jumps over the gap");
+    CHECK([middle settingPiece:1 removed:NO].keptRanges.count == 1, "restoring makes it whole again");
+
+    CSCutList *several = [[middle removingFrom:7.0 to:7.5] removingFrom:0.0 to:1.0];
+    CHECK(several.keptRanges.count == 3 && fabs(several.keptDuration - 6.5) < 0.001, "several cuts add up, kept %.3f", several.keptDuration);
+    CHECK(fabs(several.firstKeptTime - 1.0) < 0.001, "starts after the removed start");
+    CHECK(isnan([[whole removingFrom:8.0 to:10.0] nextKeptTimeFrom:9.0]), "nothing is kept after a trimmed end");
+
+    CHECK([whole splitAt:0.0] == nil && [whole splitAt:10.0] == nil, "no split at the ends");
+    CHECK([whole settingPiece:0 removed:YES] == nil && [whole removingFrom:0 to:10] == nil, "the last piece cannot be removed");
+    CHECK([[whole splitAt:4.0] keptRanges].count == 1, "a split alone does not change the export");
+    CSCutList *moved = [[middle movingEdge:1 to:-5.0] tidied];
+    CHECK(moved.keptDuration > 0 && moved.count >= 1, "edges cannot cross");
+    return 0;
+}
+
+static int RunExportTest(void) {
+    NSURL *source = MakeTestVideo(), *out = TempURL(@"out.mp4");
+    int middle = 0;
+    CHECK([FrameCorners(source, 1, NULL) isEqualToString:@"red green blue white"], "test video is right");
+
+    struct { CGRect crop; NSInteger rotation; const char *expected; } cases[] = {
+        {CGRectMake(0, 0, 240, 170), 0, "red red red red"},
+        {CGRectMake(400, 0, 240, 170), 0, "green green green green"},
+        {CGRectMake(0, 300, 240, 170), 0, "blue blue blue blue"},
+        {CGRectMake(400, 300, 240, 170), 0, "white white white white"},
+        {CGRectZero, 90, "blue red white green"},
+        {CGRectZero, 180, "white blue green red"},
+        {CGRectZero, 270, "green white red blue"},
+        {CGRectMake(0, 0, 640, 170), 90, "red red green green"},
+    };
+    for (int i = 0; i < 8; i++) {
+        CSVideoEdit *edit = [CSVideoEdit editKeepingFrom:0 to:1];
+        edit.cropRect = cases[i].crop;
+        edit.rotation = cases[i].rotation;
+        CHECK(Export(source, out, edit), "export %d works", i);
+        NSString *got = FrameCorners(out, 0.5, NULL);
+        CHECK([got isEqualToString:@(cases[i].expected)], "crop/rotate %d: wanted %s, got %s", i, cases[i].expected, got.UTF8String);
+        NSImage *still = [VideoEditorEngine frameOfVideoAtURL:source atTime:0.5 edit:edit error:nil];
+        NSString *stillGot = Corners([still CGImageForProposedRect:NULL context:nil hints:nil], NULL);
+        CHECK([stillGot isEqualToString:got], "still %d matches the export, got %s", i, stillGot.UTF8String);
+    }
+
+    CSVideoEdit *cut = [[CSVideoEdit alloc] init];
+    cut.keptRanges = @[Range(0, 3), Range(7, 10)];
+    CHECK(Export(source, out, cut), "cut export works");
+    CHECK(fabs(Length(out) - 6.0) < 0.1, "6 s left, got %.2f", Length(out));
+    FrameCorners(out, 2.9, &middle);
+    CHECK(middle < 95, "just before the cut, brightness %d", middle);
+    FrameCorners(out, 3.1, &middle);
+    CHECK(middle > 165, "just after the cut, brightness %d", middle);
+
+    cut.speed = 2.0;
+    CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed halves it, got %.2f", Length(out));
+
+    __block BOOL done = NO, ok = NO;
+    NSURL *gif = TempURL(@"out.gif");
+    cut.speed = 1.0;
+    [VideoEditorEngine exportGifAtURL:source edit:cut fps:15 maxDimension:320 toDestination:gif progress:nil completion:^(BOOL success, NSError *error) {
+        ok = success; done = YES;
+    }];
+    WaitFor(60, ^{ return done; });
+    CGImageSourceRef file = CGImageSourceCreateWithURL((__bridge CFURLRef)gif, NULL);
+    double total = 0;
+    for (size_t i = 0; file != NULL && i < CGImageSourceGetCount(file); i++) {
+        NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(file, i, NULL));
+        total += [info[(id)kCGImagePropertyGIFDictionary][(id)kCGImagePropertyGIFUnclampedDelayTime] doubleValue];
+    }
+    CHECK(ok && fabs(total - 6.0) < 0.05, "the GIF runs as long as the clip, got %.2f", total);
+    if (file != NULL) { CFRelease(file); }
+
+    CHECK(Export(source, source, [CSVideoEdit editKeepingFrom:0 to:5]), "saving over the original works");
+    CHECK(fabs(Length(source) - 5.0) < 0.1, "and the file is the edited one, got %.2f", Length(source));
+
+    done = NO; ok = YES;
+    __block NSInteger code = 0;
+    AVAssetExportSession *session = [VideoEditorEngine exportVideoAtURL:source edit:cut toDestination:TempURL(@"cancel.mp4") progress:nil
+                                                             completion:^(BOOL success, NSError *error) { ok = success; code = error.code; done = YES; }];
+    [session cancelExport];
+    WaitFor(10, ^{ return done; });
+    CHECK(!ok && code == NSUserCancelledError, "cancelling reports a cancel");
+    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:TempURL(@"cancel.mp4").path], "and leaves no file");
+    return 0;
+}
+
+static int RunVideoEditorTest(void) {
+    NSURL *source = MakeTestVideo();
+    VideoPreviewWindow *window = [[VideoPreviewWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 640, 480) videoURL:source];
+    [window orderFrontRegardless];
+    Spin(0.3);
+    VideoTimelineView *timeline = window.timeline;
+    CGFloat w = NSWidth(timeline.bounds) - 20.0, y = 25.0;
+    NSPoint (^at)(NSTimeInterval) = ^(NSTimeInterval t) { return NSMakePoint(10.0 + w * t / 10.0, y); };
+
+    CHECK(![timeline mouseDownCanMoveWindow] && ![window.cropOverlay mouseDownCanMoveWindow], "dragging a control does not move the window");
+
+    // Shift-drag removes a stretch in the middle.
+    Drag(timeline, at(3), at(5), NSEventModifierFlagShift);
+    CHECK(window.edit.keptRanges.count == 2 && fabs(timeline.cuts.keptDuration - 8.0) < 0.1, "shift-drag cuts the middle, kept %.2f", timeline.cuts.keptDuration);
+    // Dragging an edge resizes the cut.
+    Drag(timeline, at(5), at(6), 0);
+    CHECK(fabs(timeline.cuts.keptDuration - 7.0) < 0.1, "dragging its edge makes it longer, kept %.2f", timeline.cuts.keptDuration);
+    // Dragging the very start trims.
+    Drag(timeline, at(0), at(1), 0);
+    CHECK(fabs(timeline.cuts.keptDuration - 6.0) < 0.1 && fabs(timeline.cuts.firstKeptTime - 1.0) < 0.1, "the start handle trims, kept %.2f", timeline.cuts.keptDuration);
+    [window undoEdit];
+    CHECK(fabs(timeline.cuts.keptDuration - 7.0) < 0.1, "undo takes back one step, kept %.2f", timeline.cuts.keptDuration);
+    [window undoEdit]; [window undoEdit];
+    CHECK(!timeline.cuts.isEdited, "undo goes all the way back");
+    [window redoEdit];
+    CHECK(fabs(timeline.cuts.keptDuration - 8.0) < 0.1, "redo works");
+    [window undoEdit];
+
+    // Split, split, select, delete with the keyboard.
+    timeline.currentTime = 2.0; [window keyDown:Key(window, @"s", 1, 0)];
+    timeline.currentTime = 4.0; [window keyDown:Key(window, @"s", 1, 0)];
+    [timeline mouseDown:Mouse(NSEventTypeLeftMouseDown, timeline, at(3), 0)];
+    [timeline mouseUp:Mouse(NSEventTypeLeftMouseUp, timeline, at(3), 0)];
+    CHECK(timeline.selectedPiece == 1, "clicking picks the piece, got %ld", (long)timeline.selectedPiece);
+    [window keyDown:Key(window, @"\x7f", 51, 0)];
+    CHECK(fabs(timeline.cuts.keptDuration - 8.0) < 0.1 && window.edit.keptRanges.count == 2, "delete removes it");
+    [window keyDown:Key(window, @"\x7f", 51, 0)];
+    CHECK(!timeline.cuts.isEdited, "delete again restores it");
+
+    // Crop: draw a box over the top-right quarter, then check the pixels that come out.
+    [window toggleCropMode:nil];
+    VideoCropOverlayView *crop = window.cropOverlay;
+    NSRect f = crop.videoFrame;
+    Drag(crop, NSMakePoint(NSMinX(f) + NSWidth(f) * 0.66, NSMinY(f) + 14), NSMakePoint(NSMaxX(f) - 14, NSMinY(f) + NSHeight(f) * 0.33), 0);
+    CGRect box = crop.cropRect;
+    CHECK(box.origin.x > 400 && box.origin.y < 40 && box.size.width > 150 && box.size.height > 100, "drawing a box crops there, got %s", NSStringFromRect(box).UTF8String);
+    CGRect before = crop.cropRect;
+    CGFloat s = NSWidth(f) / 640.0;
+    NSPoint corner = NSMakePoint(NSMinX(f) + before.origin.x * s, NSMinY(f) + CGRectGetMaxY(before) * s);
+    Drag(crop, corner, NSMakePoint(corner.x - 20, corner.y + 20), 0);
+    CHECK(fabs(CGRectGetMaxX(crop.cropRect) - CGRectGetMaxX(before)) <= 2 && fabs(crop.cropRect.origin.y - before.origin.y) <= 2, "resizing keeps the opposite corner still");
+    crop.cropRect = before;
+    [window toggleCropMode:nil];
+    NSURL *out = TempURL(@"window.mp4");
+    __block BOOL done = NO;
+    [window exportToURL:out completion:^(BOOL success, NSError *error) { done = success; }];
+    WaitFor(30, ^{ return done; });
+    CHECK([FrameCorners(out, 1, NULL) isEqualToString:@"green green green green"], "the export shows the part under the box, got %s", FrameCorners(out, 1, NULL).UTF8String);
+    crop.aspectRatio = 1.0;
+    CHECK(fabs(crop.cropRect.size.width - crop.cropRect.size.height) <= 2, "square is square");
+
+    CHECK([window standardWindowButton:NSWindowMiniaturizeButton].isEnabled, "it can be minimised");
+    window.isUnsavedRecording = YES;
+    CHECK([window.title isEqualToString:@"New recording"], "a recording is not titled after its temporary file");
+    CHECK(![(id<NSWindowDelegate>)window windowShouldClose:window], "an unsaved recording is not closed without asking");
+    [window endSheet:window.attachedSheet];
+    window.isUnsavedRecording = NO;
+    [window close];
+    return 0;
+}
+
+static int RunRecorderTest(void) {
+    CSRecordingOptions *options = [[CSRecordingOptions alloc] init];
+    options.framesPerSecond = 30;
+    options.showsCursor = YES;
+    VideoRecorder *recorder = [[VideoRecorder alloc] initWithScreenRect:NSMakeRect(120, 160, 320, 240) options:options];
+    CHECK([recorder startRecordingWithError:nil], "recording starts");
+    Spin(1.0);
+    [recorder pauseRecording];
+    Spin(0.8);
+    [recorder resumeRecording];
+    Spin(1.0);
+    __block NSURL *url = nil;
+    __block BOOL done = NO;
+    [recorder stopRecordingWithCompletion:^(NSURL *result, NSError *error) { url = result; done = YES; }];
+    WaitFor(10, ^{ return done; });
+    CHECK(url != nil && fabs(Length(url) - 2.0) < 0.35, "the pause is left out, got %.2f s", Length(url));
+    [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+
+    VideoRecorder *cancelled = [[VideoRecorder alloc] initWithScreenRect:NSMakeRect(120, 160, 320, 240) options:options];
+    [cancelled startRecordingWithError:nil];
+    Spin(0.3);
+    NSURL *file = cancelled.outputURL;
+    [cancelled cancelRecording];
+    Spin(0.5);
+    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:file.path], "discarding deletes the file");
+    return 0;
+}
+
+#pragma mark - Capture tests
+
+static NSUInteger DepthOf(NSWindow *window) {
+    return [[NSWindow windowNumbersWithOptions:NSWindowNumberListAllApplications] indexOfObject:@(window.windowNumber)];
+}
+
+static CSCaptureResult *Shot(void) {
+    CSCaptureResult *result = [[CSCaptureResult alloc] init];
+    result.screenRect = NSMakeRect(200, 300, 500, 300);
+    result.image = SampleImage(500, 300);
+    return result;
+}
+
+static int RunCaptureFlowTest(void) {
+    AppDelegate *delegate = [[AppDelegate alloc] init];
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+
+    [CSPrefs setInteger:CSAfterCaptureEdit forKey:CSAfterCaptureKey];
+    [delegate handleCaptureResult:Shot()];
+    EditorWindow *first = delegate.editors.firstObject;
+    CHECK([first standardWindowButton:NSWindowMiniaturizeButton].isEnabled, "the editor can be minimised");
+    CHECK(first != nil && first.level == NSFloatingWindowLevel, "the editor opens and stays on top");
+
+    // A normal window opened later sits above an unpinned editor. Taking another capture must not change the order.
+    first.pinnedOnTop = NO;
+    NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(150, 250, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    other.releasedWhenClosed = NO;
+    [other orderFrontRegardless];
+    [first orderFrontRegardless];
+    Spin(0.1);
+    CHECK(DepthOf(first) < DepthOf(other), "editor starts in front");
+    [delegate beginCapture:CSCaptureModeScreenshot];
+    CHECK(delegate.overlay != nil && first.alphaValue == 0.0, "editors are invisible while selecting");
+    [delegate.overlay cancel];
+    Spin(0.1);
+    CHECK(first.alphaValue == 1.0 && DepthOf(first) < DepthOf(other), "and come back exactly where they were");
+    CHECK(delegate.overlay == nil, "the overlay is gone");
+    [other close];
+
+    [pasteboard clearContents];
+    [first performKeyEquivalent:Key(first, @"v", 9, NSEventModifierFlagCommand)];
+    CHECK([pasteboard dataForType:NSPasteboardTypePNG].length > 0, "command-V copies");
+    CHECK(!first.isVisible, "and closes");
+    Spin(0.1);
+    CHECK(delegate.editors.count == 0, "and is let go");
+
+    [CSPrefs setInteger:CSAfterCaptureCopy forKey:CSAfterCaptureKey];
+    [pasteboard clearContents];
+    [delegate handleCaptureResult:Shot()];
+    CHECK([pasteboard dataForType:NSPasteboardTypePNG].length > 0 && delegate.editors.count == 0, "copy only: no window");
+
+    NSURL *folder = TempURL(@"folder");
+    [[NSFileManager defaultManager] removeItemAtURL:folder error:nil];
+    [[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    [CSPrefs setSaveFolder:folder];
+    [CSPrefs setInteger:CSAfterCaptureCopyAndSave forKey:CSAfterCaptureKey];
+    [delegate handleCaptureResult:Shot()];
+    [CSPrefs setInteger:CSImageFormatJPEG forKey:CSImageFormatKey];
+    [delegate handleCaptureResult:Shot()];
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder.path error:nil];
+    CHECK([[files valueForKey:@"pathExtension"] containsObject:@"png"] && [[files valueForKey:@"pathExtension"] containsObject:@"jpg"],
+          "saves in the chosen format, got %s", [files componentsJoinedByString:@", "].UTF8String);
+
+    [CSPrefs setInteger:CSAfterCaptureEditAndCopy forKey:CSAfterCaptureKey];
+    [pasteboard clearContents];
+    [delegate handleCaptureResult:Shot()];
+    CHECK([pasteboard dataForType:NSPasteboardTypePNG].length > 0 && delegate.editors.count == 1, "edit and copy does both");
+    EditorWindow *editor = delegate.editors.firstObject;
+    [CSPrefs setBool:YES forKey:CSCloseAfterCopyKey];
+    [editor performKeyEquivalent:Key(editor, @"c", 8, NSEventModifierFlagCommand)];
+    CHECK(!editor.isVisible, "command-C closes when asked to");
+    Spin(0.1);
+    return 0;
+}
+
+static int RunOverlayTest(void) {
+    __block NSInteger calls = 0;
+    __block CSCaptureResult *result = nil;
+    CaptureOverlay *overlay = [[CaptureOverlay alloc] initWithMode:CSCaptureModeScreenshot completion:^(CSCaptureResult *r) { calls++; result = r; }];
+    [overlay show];
+    CHECK(overlay.windows.count == [NSScreen screens].count, "one window per screen");
+    NSView *view = overlay.windows.firstObject.contentView;
+    [view mouseDown:Mouse(NSEventTypeLeftMouseDown, view, NSMakePoint(5, 5), 0)];
+    [view mouseDragged:Mouse(NSEventTypeLeftMouseDragged, view, NSMakePoint(6, 6), 0)];
+    CHECK(calls == 0, "a tiny slip does not cancel");
+    Drag(view, NSMakePoint(100, 100), NSMakePoint(400, 300), 0);
+    CHECK(calls == 1 && result != nil && NSWidth(result.screenRect) == 300 && NSHeight(result.screenRect) == 200,
+          "dragging gives the area, got %s", NSStringFromRect(result.screenRect).UTF8String);
+    [overlay cancel];
+    CHECK(calls == 1, "it only ever answers once");
+    Spin(0.1);
+
+    calls = 0;
+    overlay = [[CaptureOverlay alloc] initWithMode:CSCaptureModeVideo completion:^(CSCaptureResult *r) { calls++; result = r; }];
+    [overlay show];
+    overlay.mode = CSCaptureModeText;
+    [overlay cancel];
+    CHECK(calls == 1 && result == nil, "cancel answers with nothing");
+    Spin(0.1);
+    return 0;
+}
+
+static int RunSettingsTest(void) {
+    CSShortcut *area = [CSShortcut shortcutForAction:CSHotKeyActionArea];
+    CHECK([[area displayString] isEqualToString:@"⇧⌘2"], "area starts as shift-command-2, got %s", area.displayString.UTF8String);
+    CHECK([CSShortcut shortcutForAction:CSHotKeyActionVideo] == nil, "the others start empty");
+    [CSShortcut setShortcut:[CSShortcut shortcutWithKeyCode:kVK_ANSI_V modifiers:(cmdKey | optionKey)] forAction:CSHotKeyActionVideo];
+    CHECK([[[CSShortcut shortcutForAction:CSHotKeyActionVideo] displayString] isEqualToString:@"⌥⌘V"], "a shortcut is remembered");
+    [CSShortcut setShortcut:nil forAction:CSHotKeyActionArea];
+    CHECK([CSShortcut shortcutForAction:CSHotKeyActionArea] == nil, "even the default can be cleared");
+    CHECK(![[CSShortcut shortcutWithKeyCode:kVK_ANSI_V modifiers:shiftKey] isValid], "shift alone is not enough");
+
+    PreferencesWindow *window = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
+    for (NSInteger tab = 0; tab < 4; tab++) {
+        [window showTab:tab];
+        NSMutableArray<NSView *> *views = [NSMutableArray array];
+        for (NSView *view in window.contentView.subviews.lastObject.subviews) {
+            CHECK(NSMinX(view.frame) >= 0 && NSMaxX(view.frame) <= NSWidth(window.contentView.bounds) && NSMinY(view.frame) >= 0,
+                  "tab %ld: a view is outside the window: %s", (long)tab, NSStringFromRect(view.frame).UTF8String);
+            for (NSView *earlier in views) {
+                CHECK(!NSIntersectsRect(NSInsetRect(view.frame, 1, 1), earlier.frame), "tab %ld: %s overlaps %s", (long)tab,
+                      view.description.UTF8String, earlier.description.UTF8String);
+            }
+            [views addObject:view];
+        }
+    }
+    [window close];
+    return 0;
+}
+
+static double FootprintMB(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count);
+    return info.phys_footprint / 1048576.0;
+}
+
+/// Uses the app the way a day of work does, then checks that it lets go of everything.
+static int RunMemoryTest(void) {
+    AppDelegate *delegate = [[AppDelegate alloc] init];
+    NSURL *video = MakeTestVideo();
+    void (^round)(BOOL) = ^(BOOL withVideo) {
+        @autoreleasepool {
+            CSCaptureResult *result = Shot();
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2560 pixelsHigh:1600 bitsPerSample:8
+                samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+            memset(rep.bitmapData, 0x7f, (size_t)rep.bytesPerRow * 1600);
+            result.image = [[NSImage alloc] initWithSize:NSMakeSize(1280, 800)];
+            [result.image addRepresentation:rep];
+            [delegate handleCaptureResult:result];
+            [delegate.editors.lastObject addSampleTextForTesting];
+            Spin(0.05);
+            [delegate.editors.lastObject close];
+            if (!withVideo) { return; }
+            VideoPreviewWindow *window = [delegate openVideoEditorWithURL:video screenRect:NSMakeRect(100, 100, 640, 480)];
+            Spin(0.15);
+            [window close];
+            Spin(0.05);
+        }
+    };
+    // Memory is returned a moment after a window closes, so wait for it to settle.
+    double (^settled)(double) = ^double(double target) {
+        for (int i = 0; i < 20; i++) {
+            Spin(0.25);
+            malloc_zone_pressure_relief(NULL, 0);
+            if (FootprintMB() <= target) { break; }
+        }
+        return FootprintMB();
+    };
+    for (int video = 0; video < 2; video++) {
+        for (int i = 0; i < 4; i++) { round(video); }
+        double before = settled(0.0 + (video ? 45.0 : 30.0));
+        for (int i = 0; i < 10; i++) { round(video); }
+        double after = settled(before + 2.0);
+        printf("  %s: %.0f MB after 4 rounds, %.0f MB after 14\n", video ? "with video" : "screenshots", before, after);
+        CHECK(after - before < 10.0, "memory comes back: %.0f MB to %.0f MB", before, after);
+    }
+    CHECK(delegate.editors.count == 0, "no editor is left behind");
+    return 0;
+}
+
+#pragma mark - Live test: needs Screen Recording access, so it is not part of the normal run
+
+/// Average difference per channel between two pictures, scaled down to 64x64. 0 is identical.
+static double Difference(CGImageRef a, CGImageRef b) {
+    uint8_t pixels[2][64 * 64 * 4];
+    CGImageRef images[2] = {a, b};
+    for (int i = 0; i < 2; i++) {
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate(pixels[i], 64, 64, 8, 256, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        CGContextDrawImage(context, CGRectMake(0, 0, 64, 64), images[i]);
+        CGContextRelease(context);
+        CGColorSpaceRelease(space);
+    }
+    double total = 0;
+    for (int i = 0; i < 64 * 64 * 4; i++) { if (i % 4 != 3) { total += abs(pixels[0][i] - pixels[1][i]); } }
+    return total / (64 * 64 * 3);
+}
+
+static int RunLiveTest(void) {
+    unsetenv("CS_TEST_MODE");
+    NSScreen *screen = [NSScreen mainScreen];
+    NSRect area = NSMakeRect(NSMinX(screen.frame) + 200, NSMinY(screen.frame) + 300, 640, 400);
+    CFTimeInterval began = CACurrentMediaTime();
+    NSImage *shot = CSCaptureArea(area);
+    printf("  freeze and crop: %.0f ms\n", (CACurrentMediaTime() - began) * 1000.0);
+    CHECK(shot != nil, "a real capture works");
+    CGImageRef pixels = [shot CGImageForProposedRect:NULL context:nil hints:nil];
+    CHECK(CGImageGetWidth(pixels) == (size_t)(640 * screen.backingScaleFactor), "at full resolution, %zu wide", CGImageGetWidth(pixels));
+    for (int hevc = 0; hevc < 2; hevc++) {
+        CSRecordingOptions *options = [[CSRecordingOptions alloc] init];
+        options.framesPerSecond = 60;
+        options.usesHEVC = hevc;
+        options.systemAudio = YES;
+        VideoRecorder *recorder = [[VideoRecorder alloc] initWithScreenRect:area options:options];
+        NSError *error = nil;
+        NSImage *before = CSCaptureArea(area);
+        NSImage *shifted = CSCaptureArea(NSOffsetRect(area, 60, 40));
+        CHECK([recorder startRecordingWithError:&error], "starts: %s", error.localizedDescription.UTF8String);
+        Spin(3.0);
+        __block NSURL *url = nil;
+        __block BOOL done = NO;
+        [recorder stopRecordingWithCompletion:^(NSURL *result, NSError *e) {
+            url = result; done = YES;
+            if (e != nil) { printf("  %s\n", e.localizedDescription.UTF8String); }
+        }];
+        WaitFor(10, ^{ return done; });
+        AVURLAsset *asset = url != nil ? [AVURLAsset assetWithURL:url] : nil;
+        CGSize size = [VideoEditorEngine displaySizeOfAsset:asset];
+        CHECK(url != nil && Length(url) > 2.3 && Length(url) < 3.2, "a still screen gives the full length, got %.2f s", Length(url));
+        AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+        CGImageRef frame = [generator copyCGImageAtTime:CMTimeMakeWithSeconds(0.5, 600) actualTime:NULL error:nil];
+        // The screen may change while recording, so compare with a picture of the wrong place as well.
+        double difference = frame != NULL ? Difference([before CGImageForProposedRect:NULL context:nil hints:nil], frame) : 255;
+        double elsewhere = frame != NULL ? Difference([shifted CGImageForProposedRect:NULL context:nil hints:nil], frame) : 0;
+        CHECK(difference < elsewhere * 0.6, "the video shows the same place as the screenshot: %.1f, elsewhere %.1f", difference, elsewhere);
+        NSNumber *bytes = nil;
+        [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+        printf("  %s: %.0fx%.0f, %.2f s, %lld KB, audio tracks %lu, difference %.1f (elsewhere %.1f)\n", hevc ? "HEVC" : "H.264", size.width, size.height,
+               Length(url), bytes.longLongValue / 1024, [asset tracksWithMediaType:AVMediaTypeAudio].count, difference, elsewhere);
+        CGImageRelease(frame);
+        [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+    }
+    setenv("CS_TEST_MODE", "1", 1);
+    return 0;
+}
+
+#pragma mark - Pictures of every window, for checking the design
+
+static void Snap(NSWindow *window, NSString *folder, NSString *name) {
+    Spin(0.4);
+    NSString *path = [folder stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+    NSTask *task = [NSTask launchedTaskWithLaunchPath:@"/usr/sbin/screencapture"
+                                            arguments:@[@"-x", @"-o", [NSString stringWithFormat:@"-l%ld", (long)window.windowNumber], path]];
+    [task waitUntilExit];
+}
+
+static void RunPictures(NSString *folder) {
+    NSMutableDictionary *none = [NSMutableDictionary dictionary];
+    (void)none;
+    AppDelegate *delegate = [[AppDelegate alloc] init];
+    [CSTheme applyAppearancePreference];
+    for (int granted = 0; granted < 2; granted++) {
+        LauncherWindow *launcher = [[LauncherWindow alloc] initWithTarget:delegate delaySeconds:3];
+        [launcher setPermissionGranted:granted];
+        [launcher center];
+        [launcher orderFrontRegardless];
+        Snap(launcher, folder, granted ? @"launcher" : @"launcher-permission");
+        [launcher close];
+    }
+    PreferencesWindow *settings = [[PreferencesWindow alloc] initWithDelegate:(id)delegate];
+    [settings center];
+    [settings orderFrontRegardless];
+    for (NSInteger tab = 0; tab < 4; tab++) {
+        [settings showTab:tab];
+        Snap(settings, folder, [NSString stringWithFormat:@"settings-%ld", (long)tab]);
+    }
+    [settings close];
+    NSString *picture = NSProcessInfo.processInfo.environment[@"CS_PICTURE"];
+    for (int wide = 0; wide < 2; wide++) {
+        NSImage *image = picture != nil ? [[NSImage alloc] initWithContentsOfFile:picture] : SampleImage(wide ? 1180 : 520, wide ? 620 : 340);
+        EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(120, 180, wide ? 1180 : 520, wide ? 620 : 340) image:image];
+        [editor orderFrontRegardless];
+        Snap(editor, folder, wide ? @"editor-wide" : @"editor");
+        [editor selectToolForTesting:ToolTypeSpotlight];
+        Spin(0.2);
+        Snap(editor.childWindows.firstObject, folder, wide ? @"popup-spotlight" : @"popup-spotlight-small");
+        [editor close];
+    }
+    NSString *video = NSProcessInfo.processInfo.environment[@"CS_VIDEO"];
+    VideoPreviewWindow *studio = [[VideoPreviewWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 960, 600)
+                                                                       videoURL:video != nil ? [NSURL fileURLWithPath:video] : MakeTestVideo()];
+    [studio orderFrontRegardless];
+    Spin(1.0);
+    Snap(studio, folder, @"video");
+    CSVideoEdit *edit = [[CSVideoEdit alloc] init];
+    NSTimeInterval d = studio.duration;
+    edit.keptRanges = @[Range(d * 0.08, d * 0.38), Range(d * 0.56, d)];
+    studio.edit = edit;
+    studio.timeline.currentTime = d * 0.3;
+    Snap(studio, folder, @"video-cut");
+    [studio toggleCropMode:nil];
+    studio.cropOverlay.aspectRatio = 1.0;
+    Snap(studio, folder, @"video-crop");
+    [studio close];
+    RecordingControlWindow *bar = [[RecordingControlWindow alloc] initWithRecordedScreenRect:NSMakeRect(300, 300, 600, 360) microphone:YES systemAudio:YES];
+    [bar countDownFrom:0 completion:^{}];
+    Snap(bar, folder, @"recording-bar");
+    [bar dismissAllOverlays];
+    CaptureOverlay *overlay = [[CaptureOverlay alloc] initWithMode:CSCaptureModeScreenshot completion:^(CSCaptureResult *r) {}];
+    [overlay show];
+    Snap(overlay.windows.firstObject, folder, @"overlay");
+    overlay.mode = CSCaptureModeVideo;
+    Snap(overlay.windows.firstObject, folder, @"overlay-video");
+    [overlay cancel];
+    Spin(0.1);
+}
+
+#pragma mark - Pictures for the README: --readme <folder> <page.png> <recording.mp4>
+
+static NSMutableArray *gFrames;
+static NSPoint gPointer;
+
+static void Shoot(NSWindow *window, int copies) {
+    Spin(0.03);
+    CGImageRef image = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow, (CGWindowID)window.windowNumber,
+                                               kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution);
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+    CGImageRelease(image);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:context flipped:NO]];
+    NSImage *arrow = [NSCursor arrowCursor].image;
+    NSPoint hot = [NSCursor arrowCursor].hotSpot;
+    [arrow drawAtPoint:NSMakePoint(gPointer.x - hot.x, gPointer.y - arrow.size.height + hot.y) fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+    id frame = CFBridgingRelease(CGBitmapContextCreateImage(context));
+    CGContextRelease(context);
+    [gFrames addObject:@[frame, @(copies)]];
+}
+
+static void MovePointer(NSWindow *window, NSPoint to) {
+    NSPoint from = gPointer;
+    for (int i = 1; i <= 9; i++) {
+        double t = i / 9.0;
+        t = t * t * (3.0 - 2.0 * t);
+        gPointer = NSMakePoint(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        Shoot(window, 1);
+    }
+}
+
+static CSButton *FindButton(NSView *root, NSString *title) {
+    for (NSView *view in root.subviews) {
+        if ([view isKindOfClass:[CSButton class]] && [((CSButton *)view).title isEqualToString:title]) { return (CSButton *)view; }
+        CSButton *found = FindButton(view, title);
+        if (found != nil) { return found; }
+    }
+    return nil;
+}
+
+static NSPoint CentreOf(NSView *view) { return [view convertPoint:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds)) toView:nil]; }
+
+static void SnapWithShadow(NSWindow *window, NSString *path) {
+    Spin(0.5);
+    [[NSTask launchedTaskWithLaunchPath:@"/usr/sbin/screencapture"
+                              arguments:@[@"-x", [NSString stringWithFormat:@"-l%ld", (long)window.windowNumber], path]] waitUntilExit];
+}
+
+static void MakeReadme(NSString *folder, NSString *page, NSURL *recording) {
+    NSImage *image = [[NSImage alloc] initWithContentsOfFile:page];
+    image.size = NSMakeSize(1180, 640);
+    EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(120, 180, 1180, 640) image:image];
+    [editor orderFrontRegardless];
+    CanvasView *canvas = editor.canvasView;
+    canvas.currentColor = [NSColor colorWithSRGBRed:0.96 green:0.23 blue:0.27 alpha:1.0];
+    canvas.currentLineWidth = 5.0;
+    [editor selectToolForTesting:ToolTypePixelate];
+    Drag(canvas, NSMakePoint(830, 401), NSMakePoint(984, 425), 0);
+    [editor selectToolForTesting:ToolTypeArrow];
+    Drag(canvas, NSMakePoint(652, 520), NSMakePoint(536, 456), 0);
+    [editor selectToolForTesting:ToolTypeEllipse];
+    canvas.currentLineWidth = 4.0;
+    Drag(canvas, NSMakePoint(822, 298), NSMakePoint(948, 326), 0);
+    [editor selectToolForTesting:ToolTypeText];
+    canvas.textFontSize = 24.0;
+    [canvas beginTextEntryForTestingAtPoint:NSMakePoint(600, 556)];
+    [canvas setTextEditorStringForTesting:@"Best Friday so far"];
+    [canvas commitTextEditorForTesting];
+    [editor selectToolForTesting:ToolTypeSelect];
+    [canvas clearSelection];
+    SnapWithShadow(editor, [folder stringByAppendingPathComponent:@"editor.png"]);
+    [editor close];
+
+    VideoPreviewWindow *window = [[VideoPreviewWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 900, 500) videoURL:recording];
+    [window setContentSize:NSMakeSize(900, 660)];
+    [window orderFrontRegardless];
+    Spin(1.2);
+    VideoTimelineView *timeline = window.timeline;
+    NSPoint (^at)(NSTimeInterval) = ^(NSTimeInterval t) {
+        return NSMakePoint(10.0 + (NSWidth(timeline.bounds) - 20.0) * t / window.duration, 28.0);
+    };
+    void (^clickTimeline)(NSTimeInterval) = ^(NSTimeInterval t) {
+        MovePointer(window, [timeline convertPoint:at(t) toView:nil]);
+        [timeline mouseDown:Mouse(NSEventTypeLeftMouseDown, timeline, at(t), 0)];
+        [timeline mouseUp:Mouse(NSEventTypeLeftMouseUp, timeline, at(t), 0)];
+        Spin(0.15);
+        Shoot(window, 4);
+    };
+    void (^click)(NSString *) = ^(NSString *title) {
+        CSButton *button = FindButton(window.contentView, title);
+        MovePointer(window, CentreOf(button));
+        [button highlight:YES];
+        Shoot(window, 2);
+        [button highlight:NO];
+        [NSApp sendAction:button.action to:button.target from:button];
+        Spin(0.1);
+        Shoot(window, 6);
+    };
+    gFrames = [NSMutableArray array];
+    gPointer = NSMakePoint(470, 330);
+    Shoot(window, 6);
+    clickTimeline(2.9);
+    click(@"Split");
+    clickTimeline(5.6);
+    click(@"Split");
+    clickTimeline(4.3);
+    click(@"Remove");
+    MovePointer(window, NSMakePoint(560, 330));
+    Shoot(window, 18);
+    NSURL *gif = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"cut.gif"]];
+    CGImageDestinationRef file = CGImageDestinationCreateWithURL((__bridge CFURLRef)gif, (__bridge CFStringRef)@"com.compuserve.gif", gFrames.count, NULL);
+    CGImageDestinationSetProperties(file, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{(id)kCGImagePropertyGIFLoopCount: @0}});
+    for (NSArray *pair in gFrames) {
+        NSNumber *delay = @([pair[1] doubleValue] * 0.07);
+        CGImageDestinationAddImage(file, (__bridge CGImageRef)pair[0], (__bridge CFDictionaryRef)@{
+            (id)kCGImagePropertyGIFDictionary: @{(id)kCGImagePropertyGIFUnclampedDelayTime: delay, (id)kCGImagePropertyGIFDelayTime: delay}});
+    }
+    CGImageDestinationFinalize(file);
+    CFRelease(file);
+    SnapWithShadow(window, [folder stringByAppendingPathComponent:@"video.png"]);
+    [window close];
+
+    PreferencesWindow *settings = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
+    [settings center];
+    [settings showTab:1];
+    [settings orderFrontRegardless];
+    SnapWithShadow(settings, [folder stringByAppendingPathComponent:@"settings.png"]);
+    [settings close];
+}
+
+#pragma mark - Runner
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (argc > 2 && strcmp(argv[1], "--ocr-worker") == 0) {
+            return [TextRecognizer runOCRWorkerWithImagePath:@(argv[2])];
+        }
+        setenv("CS_TEST_MODE", "1", 1);
+        setvbuf(stdout, NULL, _IONBF, 0);
+        // Settings made by the tests go to their own place and are gone afterwards.
+        // Clipboard and settings are shared between processes, so only one group of tests may touch them.
+        BOOL (^wanted)(const char *) = ^BOOL(const char *name) {
+            for (int i = 1; i < argc; i++) {
+                if (strcmp(argv[i], name) == 0) { return YES; }
+            }
+            return argc == 1;
+        };
+        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy");
+        if (touchesShared) {
+            [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+        }
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [CSTheme applyAppearancePreference];
+        if (argc > 2 && strcmp(argv[1], "--pictures") == 0) {
+            RunPictures(@(argv[2]));
+            return 0;
+        }
+        if (argc > 4 && strcmp(argv[1], "--readme") == 0) {
+            MakeReadme(@(argv[2]), @(argv[3]), [NSURL fileURLWithPath:@(argv[4])]);
+            return 0;
+        }
+
+        struct { const char *name; int (*run)(void); } tests[] = {
+            {"draw", RunDrawTest}, {"textedit", RunTextEditTest}, {"copy", RunCopyTest}, {"save", RunSaveTest},
+            {"cuts", RunCutTest}, {"export", RunExportTest}, {"videoeditor", RunVideoEditorTest}, {"recorder", RunRecorderTest},
+            {"overlay", RunOverlayTest}, {"captureflow", RunCaptureFlowTest}, {"settings", RunSettingsTest},
+            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest},
+        };
+        if (argc > 1 && strcmp(argv[1], "live") == 0) {
+            int code = RunLiveTest();
+            printf(code == 0 && gFailures == 0 ? "passed\n" : "FAILED\n");
+            return gFailures;
+        }
+        // These two run their own event loop and exit, so they only run by name.
+        if (argc > 1 && strcmp(argv[1], "ocrflow") == 0) { return RunOCRFlowTest(); }
+        if (argc > 1 && strcmp(argv[1], "popups") == 0) { return RunTinyPopupTest(); }
+        if (argc > 1 && strcmp(argv[1], "selftest") == 0) { return RunSelfTest(); }
+
+        // Leave the clipboard the way it was found.
+        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSMutableArray<NSPasteboardItem *> *saved = [NSMutableArray array];
+        for (NSPasteboardItem *item in pasteboard.pasteboardItems) {
+            NSPasteboardItem *copy = [[NSPasteboardItem alloc] init];
+            for (NSPasteboardType type in item.types) {
+                NSData *data = [item dataForType:type];
+                if (data != nil) { [copy setData:data forType:type]; }
+            }
+            [saved addObject:copy];
+        }
+        int failedTests = 0;
+        for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+            if (!wanted(tests[i].name)) { continue; }
+            printf("%s\n", tests[i].name);
+            gFailures = 0;
+            int code = 0;
+            @autoreleasepool { code = tests[i].run(); }
+            if (code != 0 || gFailures > 0) {
+                failedTests++;
+                printf("  -> FAILED\n");
+            }
+        }
+        if (touchesShared) {
+            [pasteboard clearContents];
+            if (saved.count > 0) { [pasteboard writeObjects:saved]; }
+            [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+        }
+        for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:NSTemporaryDirectory() error:nil]) {
+            if ([name hasPrefix:[NSString stringWithFormat:@"cs-test-%d-", getpid()]]) {
+                [[NSFileManager defaultManager] removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name] error:nil];
+            }
+        }
+        printf(failedTests == 0 ? "passed\n" : "%d test(s) failed\n", failedTests);
+        return failedTests == 0 ? 0 : 1;
+    }
+}

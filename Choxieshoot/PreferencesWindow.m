@@ -1,573 +1,341 @@
 #import "PreferencesWindow.h"
-#import "ShortcutRecorderView.h"
+#import "CSControls.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
-#import <Carbon/Carbon.h>
-#import <malloc/malloc.h>
+#import "ScreenPermission.h"
+#import "ShortcutRecorderView.h"
+#import <ServiceManagement/ServiceManagement.h>
 
-NSString *const CSShowLauncherKey = @"CSShowLauncher";
-NSString *const CSShowMenuBarIconKey = @"CSShowMenuBarIcon";
-NSString *const CSPlaySoundKey = @"CSPlaySound";
-NSString *const CSDelaySecondsKey = @"CSDelaySeconds";
-NSString *const CSRecordMicrophoneKey = @"CSRecordMicrophone";
-NSString *const CSVideoFPSKey = @"CSVideoFPS";
-NSString *const CSVideoMotionBlurKey = @"CSVideoMotionBlur";
-NSString *const CSVideoRecordCursorKey = @"CSVideoRecordCursor";
-NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
+static const CGFloat kWidth = 480.0;
+static const CGFloat kTop = 92.0;
+static const CGFloat kPad = 24.0;
+static const CGFloat kRow = 40.0;
 
-@interface PreferencesWindow () <NSWindowDelegate>
+static NSInteger gLastTab = 0;
 
-@property (nonatomic, weak) id<PreferencesWindowDelegate> preferencesDelegate;
-@property (nonatomic, strong) NSSegmentedControl *tabSegment;
-@property (nonatomic, strong) NSArray<NSView *> *tabPages;
-
-@property (nonatomic, strong) NSButton *showLauncherCheckbox;
-@property (nonatomic, strong) NSButton *showMenuBarCheckbox;
-@property (nonatomic, strong) NSButton *playSoundCheckbox;
-@property (nonatomic, strong) NSPopUpButton *delayPopup;
-
-@property (nonatomic, strong) NSPopUpButton *videoFPSPopup;
-@property (nonatomic, strong) NSPopUpButton *videoMotionBlurPopup;
-@property (nonatomic, strong) NSButton *videoRecordCursorCheckbox;
-@property (nonatomic, strong) NSButton *videoCursorBlurCheckbox;
-@property (nonatomic, strong) NSButton *videoMicDefaultCheckbox;
-
-@property (nonatomic, strong) ShortcutRecorderView *recorder;
-@property (nonatomic, strong) NSTextField *shortcutErrorLabel;
-
-@property (nonatomic, strong) NSView *permissionDot;
-@property (nonatomic, strong) NSTextField *permissionStatusLabel;
-@property (nonatomic, strong) NSTextField *permissionDetailLabel;
-
+/// One line in the settings: a label, an optional explanation, and a control on the right.
+@interface CSSettingRow : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy, nullable) NSString *detail;
+@property (nonatomic, strong) NSView *control;
+@property (nonatomic) BOOL startsGroup;
 @end
 
-@implementation PreferencesWindow
+@implementation CSSettingRow
+@end
+
+@implementation PreferencesWindow {
+    __weak id<PreferencesWindowDelegate> _owner;
+    CSSegments *_tabs;
+    NSView *_page;
+    NSTextField *_shortcutMessage;
+    NSMutableDictionary<NSValue *, dispatch_block_t> *_toggleActions;
+}
 
 - (instancetype)initWithDelegate:(id<PreferencesWindowDelegate>)delegate {
-    NSRect contentRect = NSMakeRect(0, 0, 500, 412);
-    self = [super initWithContentRect:contentRect
-                            styleMask:(NSWindowStyleMaskTitled |
-                                       NSWindowStyleMaskClosable |
-                                       NSWindowStyleMaskMiniaturizable |
-                                       NSWindowStyleMaskFullSizeContentView |
-                                       NSWindowStyleMaskNonactivatingPanel)
-                              backing:NSBackingStoreBuffered
-                                defer:NO];
+    self = [super initWithContentRect:NSMakeRect(0, 0, kWidth, 400.0)
+                            styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView)
+                              backing:NSBackingStoreBuffered defer:NO];
     if (self == nil) {
         return nil;
     }
-    self.title = @"Preferences";
+    _owner = delegate;
+    _toggleActions = [NSMutableDictionary dictionary];
+    self.title = @"Settings";
     self.titlebarAppearsTransparent = YES;
     self.titleVisibility = NSWindowTitleHidden;
-    self.floatingPanel = NO;
-    self.becomesKeyOnlyIfNeeded = NO;
-    self.worksWhenModal = YES;
     self.hidesOnDeactivate = NO;
-    self.level = NSNormalWindowLevel;
+    self.floatingPanel = NO;
     self.releasedWhenClosed = NO;
-    self.opaque = YES;
     self.movableByWindowBackground = YES;
-    self.collectionBehavior = NSWindowCollectionBehaviorDefault;
-    self.preferencesDelegate = delegate;
-    self.delegate = self;
     self.backgroundColor = [CSTheme surface];
-    [self enableTrafficLightMinimizeButton];
+    self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace;
 
-    NSView *content = [[NSView alloc] initWithFrame:contentRect];
-    content.wantsLayer = YES;
-    content.layer.backgroundColor = [CSTheme surface].CGColor;
-    self.contentView = content;
-
-    // Header strip with clean segmented navigation (replaces retro bordered NSTabView)
-    NSView *header = [[NSView alloc] initWithFrame:NSMakeRect(0, contentRect.size.height - 52.0, contentRect.size.width, 52.0)];
-    header.wantsLayer = YES;
-    header.layer.backgroundColor = [CSTheme controlSurface].CGColor;
-    [content addSubview:header];
-
-    self.tabSegment = [NSSegmentedControl segmentedControlWithLabels:@[@"General", @"Video", @"Shortcuts", @"Permissions"]
-                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                              target:self
-                                                              action:@selector(tabSegmentChanged:)];
-    self.tabSegment.segmentStyle = NSSegmentStyleTexturedRounded;
-    self.tabSegment.controlSize = NSControlSizeRegular;
-    self.tabSegment.selectedSegment = 0;
-    self.tabSegment.frame = NSMakeRect(86.0, 12.0, 328.0, 28.0);
-    [header addSubview:self.tabSegment];
-
-    NSView *divider = [[NSView alloc] initWithFrame:NSMakeRect(0, contentRect.size.height - 53.0, contentRect.size.width, 1.0)];
-    divider.wantsLayer = YES;
-    divider.layer.backgroundColor = [CSTheme border].CGColor;
-    [content addSubview:divider];
-
-    self.tabPages = @[
-        [self buildGeneralView],
-        [self buildVideoView],
-        [self buildShortcutsView],
-        [self buildPermissionsView]
-    ];
-    for (NSUInteger i = 0; i < self.tabPages.count; i++) {
-        NSView *page = self.tabPages[i];
-        page.hidden = (i != 0);
-        [content addSubview:page];
-    }
-
-    [self refreshFromSettings];
+    _tabs = [[CSSegments alloc] initWithFrame:NSMakeRect(kPad, 400.0 - 74.0, kWidth - kPad * 2.0, 32.0)];
+    _tabs.autoresizingMask = NSViewMinYMargin;
+    _tabs.labels = @[@"General", @"Screenshots", @"Video", @"Shortcuts"];
+    __weak typeof(self) weakSelf = self;
+    _tabs.onSelect = ^(NSInteger index) { [weakSelf showTab:index]; };
+    [self.contentView addSubview:_tabs];
+    [self showTab:gLastTab];
     return self;
 }
 
-- (void)tabSegmentChanged:(NSSegmentedControl *)sender {
-    NSInteger idx = sender.selectedSegment;
-    for (NSInteger i = 0; i < (NSInteger)self.tabPages.count; i++) {
-        self.tabPages[(NSUInteger)i].hidden = (i != idx);
-    }
+- (BOOL)canBecomeKeyWindow { return YES; }
+
+#pragma mark Row builders
+
+- (CSSettingRow *)row:(NSString *)title detail:(nullable NSString *)detail control:(NSView *)control {
+    CSSettingRow *row = [[CSSettingRow alloc] init];
+    row.title = title;
+    row.detail = detail;
+    row.control = control;
+    return row;
 }
 
-- (BOOL)boolForKey:(NSString *)key defaultValue:(BOOL)defaultValue {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if ([defaults objectForKey:key] == nil) {
-        return defaultValue;
-    }
-    return [defaults boolForKey:key];
-}
-
-- (NSTextField *)labelWithString:(NSString *)string
-                            font:(NSFont *)font
-                           color:(NSColor *)color
-                           frame:(NSRect)frame {
-    NSTextField *label = [NSTextField labelWithString:string];
-    label.font = font;
-    label.textColor = color;
-    label.frame = frame;
-    label.lineBreakMode = NSLineBreakByWordWrapping;
-    label.maximumNumberOfLines = 3;
-    return label;
-}
-
-- (NSButton *)checkboxWithTitle:(NSString *)title frame:(NSRect)frame action:(SEL)action {
-    NSButton *checkbox = [NSButton checkboxWithTitle:title target:self action:action];
-    checkbox.font = [NSFont systemFontOfSize:12 weight:NSFontWeightRegular];
-    checkbox.frame = frame;
-    return checkbox;
-}
-
-- (NSView *)buildGeneralView {
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 356)];
-    NSTextField *title = [self labelWithString:@"General"
-                                          font:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]
-                                         color:[CSTheme text]
-                                         frame:NSMakeRect(24, 308, 300, 22)];
-    [view addSubview:title];
-
-    self.showLauncherCheckbox = [self checkboxWithTitle:@"Show launcher window at launch"
-                                                  frame:NSMakeRect(24, 264, 420, 22)
-                                                 action:@selector(generalCheckboxChanged:)];
-    [view addSubview:self.showLauncherCheckbox];
-
-    self.showMenuBarCheckbox = [self checkboxWithTitle:@"Show menu bar icon"
-                                                 frame:NSMakeRect(24, 232, 420, 22)
-                                                action:@selector(generalCheckboxChanged:)];
-    [view addSubview:self.showMenuBarCheckbox];
-
-    self.playSoundCheckbox = [self checkboxWithTitle:@"Play capture sound"
-                                               frame:NSMakeRect(24, 200, 420, 22)
-                                              action:@selector(generalCheckboxChanged:)];
-    [view addSubview:self.playSoundCheckbox];
-
-    NSTextField *delayLabel = [self labelWithString:@"Delayed capture"
-                                               font:[NSFont systemFontOfSize:12 weight:NSFontWeightRegular]
-                                              color:[CSTheme text]
-                                              frame:NSMakeRect(24, 152, 140, 20)];
-    [view addSubview:delayLabel];
-
-    self.delayPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(172, 146, 136, 28) pullsDown:NO];
-    [self.delayPopup addItemsWithTitles:@[@"3 seconds", @"5 seconds", @"10 seconds"]];
-    self.delayPopup.target = self;
-    self.delayPopup.action = @selector(delayChanged:);
-    [view addSubview:self.delayPopup];
-
-    NSTextField *hint = [self labelWithString:@"You can hide both the launcher and menu bar icon and run from the Dock."
-                                         font:[NSFont systemFontOfSize:11 weight:NSFontWeightRegular]
-                                        color:[CSTheme mutedText]
-                                        frame:NSMakeRect(24, 88, 452, 34)];
-    [view addSubview:hint];
-    return view;
-}
-
-- (NSView *)buildVideoView {
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 356)];
-    NSTextField *title = [self labelWithString:@"Video recording"
-                                          font:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]
-                                         color:[CSTheme text]
-                                         frame:NSMakeRect(24, 308, 300, 22)];
-    [view addSubview:title];
-
-    NSTextField *fpsLabel = [self labelWithString:@"Frame rate"
-                                             font:[NSFont systemFontOfSize:12 weight:NSFontWeightRegular]
-                                            color:[CSTheme text]
-                                            frame:NSMakeRect(24, 264, 130, 20)];
-    [view addSubview:fpsLabel];
-
-    self.videoFPSPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(164, 258, 220, 28) pullsDown:NO];
-    [self.videoFPSPopup addItemsWithTitles:@[@"60 fps", @"30 fps"]];
-    self.videoFPSPopup.target = self;
-    self.videoFPSPopup.action = @selector(videoSettingsChanged:);
-    [view addSubview:self.videoFPSPopup];
-
-    NSTextField *blurLabel = [self labelWithString:@"Motion blur"
-                                              font:[NSFont systemFontOfSize:12 weight:NSFontWeightRegular]
-                                             color:[CSTheme text]
-                                             frame:NSMakeRect(24, 224, 130, 20)];
-    [view addSubview:blurLabel];
-
-    self.videoMotionBlurPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(164, 218, 220, 28) pullsDown:NO];
-    [self.videoMotionBlurPopup addItemsWithTitles:@[
-        @"Off (Default)",
-        @"Subtle",
-        @"Medium",
-        @"Strong"
-    ]];
-    self.videoMotionBlurPopup.target = self;
-    self.videoMotionBlurPopup.action = @selector(videoSettingsChanged:);
-    [view addSubview:self.videoMotionBlurPopup];
-
-    self.videoRecordCursorCheckbox = [self checkboxWithTitle:@"Record mouse cursor in videos"
-                                                       frame:NSMakeRect(24, 176, 400, 22)
-                                                      action:@selector(videoSettingsChanged:)];
-    [view addSubview:self.videoRecordCursorCheckbox];
-
-    self.videoCursorBlurCheckbox = [self checkboxWithTitle:@"Apply smooth motion blur to cursor"
-                                                     frame:NSMakeRect(44, 146, 380, 22)
-                                                    action:@selector(videoSettingsChanged:)];
-    [view addSubview:self.videoCursorBlurCheckbox];
-
-    self.videoMicDefaultCheckbox = [self checkboxWithTitle:@"Enable microphone audio by default"
-                                                     frame:NSMakeRect(24, 112, 400, 22)
-                                                    action:@selector(videoSettingsChanged:)];
-    [view addSubview:self.videoMicDefaultCheckbox];
-
-    NSTextField *hint = [self labelWithString:@"Motion blur smooths fast pointer movement while keeping scrolled pages readable."
-                                         font:[NSFont systemFontOfSize:11 weight:NSFontWeightRegular]
-                                        color:[CSTheme mutedText]
-                                        frame:NSMakeRect(24, 56, 452, 34)];
-    [view addSubview:hint];
-    return view;
-}
-
-- (NSView *)buildShortcutsView {
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 356)];
-    NSTextField *title = [self labelWithString:@"Global shortcut"
-                                          font:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]
-                                         color:[CSTheme text]
-                                         frame:NSMakeRect(24, 308, 300, 22)];
-    [view addSubview:title];
-
-    NSTextField *subtitle = [self labelWithString:@"Click the field, then press the key combination you want."
-                                             font:[NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular]
-                                            color:[CSTheme mutedText]
-                                            frame:NSMakeRect(24, 282, 440, 18)];
-    [view addSubview:subtitle];
-
-    self.recorder = [[ShortcutRecorderView alloc] initWithFrame:NSMakeRect(24, 232, 236, 36)];
-    __weak typeof(self) weakSelf = self;
-    self.recorder.onShortcutChange = ^(CSShortcut *shortcut) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf applyShortcut:shortcut];
+- (CSSettingRow *)row:(NSString *)title detail:(nullable NSString *)detail toggle:(NSString *)key then:(nullable dispatch_block_t)then {
+    CSToggle *toggle = [CSToggle toggleWithTarget:self action:@selector(toggled:)];
+    toggle.on = [CSPrefs boolForKey:key];
+    [toggle setAccessibilityLabel:title];
+    __weak CSToggle *weakToggle = toggle;
+    _toggleActions[[NSValue valueWithNonretainedObject:toggle]] = ^{
+        [CSPrefs setBool:weakToggle.on forKey:key];
+        if (then != nil) {
+            then();
+        }
     };
-    [view addSubview:self.recorder];
-
-    NSButton *resetButton = [NSButton buttonWithTitle:@"Reset default" target:self action:@selector(resetShortcut:)];
-    resetButton.bezelStyle = NSBezelStyleRounded;
-    resetButton.frame = NSMakeRect(272, 236, 152, 28);
-    [view addSubview:resetButton];
-
-    NSTextField *recommended = [self labelWithString:@"Presets"
-                                                font:[NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold]
-                                               color:[CSTheme mutedText]
-                                               frame:NSMakeRect(24, 196, 200, 18)];
-    [view addSubview:recommended];
-
-    NSArray<NSArray *> *presets = @[
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_2 modifiers:(cmdKey | shiftKey)], @"Default"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_S modifiers:(controlKey | optionKey)], @"Quiet"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_X modifiers:(optionKey | cmdKey)], @"Option-Cmd-X"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_2 modifiers:(controlKey | cmdKey)], @"Control-Cmd-2"]
-    ];
-    CGFloat x = 24;
-    for (NSArray *preset in presets) {
-        CSShortcut *shortcut = preset[0];
-        NSButton *button = [NSButton buttonWithTitle:[shortcut displayString] target:self action:@selector(presetClicked:)];
-        button.bezelStyle = NSBezelStyleRounded;
-        button.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium];
-        button.frame = NSMakeRect(x, 160, 106, 28);
-        button.tag = [presets indexOfObject:preset];
-        [view addSubview:button];
-        x += 114;
-    }
-
-    self.shortcutErrorLabel = [self labelWithString:@""
-                                               font:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium]
-                                              color:[CSTheme danger]
-                                              frame:NSMakeRect(24, 124, 452, 18)];
-    [view addSubview:self.shortcutErrorLabel];
-
-    NSTextField *note = [self labelWithString:@"Avoid ⌘⇧3, ⌘⇧4, and ⌘⇧5 used by macOS screenshots. Use at least one modifier key (⌘, ⌥, or ⌃) or a function key."
-                                          font:[NSFont systemFontOfSize:11 weight:NSFontWeightRegular]
-                                         color:[CSTheme mutedText]
-                                         frame:NSMakeRect(24, 68, 452, 40)];
-    [view addSubview:note];
-    return view;
+    return [self row:title detail:detail control:toggle];
 }
 
-- (NSView *)buildPermissionsView {
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 356)];
-    NSTextField *title = [self labelWithString:@"Screen Recording"
-                                          font:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]
-                                         color:[CSTheme text]
-                                         frame:NSMakeRect(24, 308, 300, 22)];
-    [view addSubview:title];
-
-    self.permissionDot = [[NSView alloc] initWithFrame:NSMakeRect(24, 271, 8, 8)];
-    self.permissionDot.wantsLayer = YES;
-    self.permissionDot.layer.cornerRadius = 4.0;
-    [view addSubview:self.permissionDot];
-
-    self.permissionStatusLabel = [self labelWithString:@"Checking"
-                                                  font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
-                                                 color:[CSTheme text]
-                                                 frame:NSMakeRect(40, 265, 380, 20)];
-    [view addSubview:self.permissionStatusLabel];
-
-    self.permissionDetailLabel = [self labelWithString:@""
-                                                  font:[NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular]
-                                                 color:[CSTheme mutedText]
-                                                 frame:NSMakeRect(24, 208, 452, 48)];
-    [view addSubview:self.permissionDetailLabel];
-
-    NSArray *titles = @[@"Open settings", @"Check again", @"Restart app", @"Reset access"];
-    NSArray *selectors = @[NSStringFromSelector(@selector(grantClicked:)),
-                           NSStringFromSelector(@selector(checkClicked:)),
-                           NSStringFromSelector(@selector(restartClicked:)),
-                           NSStringFromSelector(@selector(resetClicked:))];
-    CGFloat y = 152;
-    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
-        NSButton *button = [NSButton buttonWithTitle:titles[(NSUInteger)i] target:self action:NSSelectorFromString(selectors[(NSUInteger)i])];
-        button.bezelStyle = NSBezelStyleRounded;
-        button.frame = NSMakeRect(24 + (i % 2) * 204, y - (i / 2) * 38, 188, 28);
-        [view addSubview:button];
-    }
-
-    NSTextField *note = [self labelWithString:@"macOS applies Screen Recording access after a relaunch. If captures show only the desktop while the toggle is on, reset access and grant again."
-                                          font:[NSFont systemFontOfSize:11 weight:NSFontWeightRegular]
-                                         color:[CSTheme mutedText]
-                                         frame:NSMakeRect(24, 48, 452, 48)];
-    [view addSubview:note];
-    return view;
-}
-
-- (void)refreshFromSettings {
-    self.showLauncherCheckbox.state = [self boolForKey:CSShowLauncherKey defaultValue:YES] ? NSControlStateValueOn : NSControlStateValueOff;
-    self.showMenuBarCheckbox.state = [self boolForKey:CSShowMenuBarIconKey defaultValue:YES] ? NSControlStateValueOn : NSControlStateValueOff;
-    self.playSoundCheckbox.state = [self boolForKey:CSPlaySoundKey defaultValue:NO] ? NSControlStateValueOn : NSControlStateValueOff;
-
-    NSInteger delay = [[NSUserDefaults standardUserDefaults] integerForKey:CSDelaySecondsKey];
-    if (delay <= 0) {
-        delay = 3;
-    }
-    NSInteger index = delay == 5 ? 1 : (delay == 10 ? 2 : 0);
-    [self.delayPopup selectItemAtIndex:index];
-
-    // Video settings
-    NSInteger fps = [[NSUserDefaults standardUserDefaults] integerForKey:CSVideoFPSKey];
-    [self.videoFPSPopup selectItemAtIndex:(fps == 30 ? 1 : 0)];
-
-    NSInteger blur = [[NSUserDefaults standardUserDefaults] objectForKey:CSVideoMotionBlurKey]
-        ? [[NSUserDefaults standardUserDefaults] integerForKey:CSVideoMotionBlurKey]
-        : 0; // Default to Off (0)
-    if (blur < 0 || blur > 3) {
-        blur = 0;
-    }
-    [self.videoMotionBlurPopup selectItemAtIndex:blur];
-
-    BOOL recCursor = [self boolForKey:CSVideoRecordCursorKey defaultValue:YES];
-    self.videoRecordCursorCheckbox.state = recCursor ? NSControlStateValueOn : NSControlStateValueOff;
-
-    BOOL cursorBlur = [self boolForKey:CSVideoCursorMotionBlurKey defaultValue:YES];
-    self.videoCursorBlurCheckbox.state = cursorBlur ? NSControlStateValueOn : NSControlStateValueOff;
-    self.videoCursorBlurCheckbox.enabled = recCursor;
-
-    BOOL micDef = [self boolForKey:CSRecordMicrophoneKey defaultValue:NO];
-    self.videoMicDefaultCheckbox.state = micDef ? NSControlStateValueOn : NSControlStateValueOff;
-
-    self.recorder.shortcut = [self.preferencesDelegate preferencesCurrentShortcut];
-    [self refreshPermissions];
-}
-
-- (void)refreshPermissions {
-    BOOL granted = [self.preferencesDelegate preferencesScreenRecordingGranted];
-    self.permissionDot.layer.backgroundColor = (granted ? [CSTheme success] : [CSTheme danger]).CGColor;
-    self.permissionStatusLabel.stringValue = granted ? @"Screen Recording granted" : @"Screen Recording required";
-    self.permissionDetailLabel.stringValue = granted
-        ? @"Captures include other apps. You can revoke this at any time in System Settings."
-        : @"Enable Choxieshoot in System Settings → Privacy & Security → Screen Recording. If it is already on for an older build, use Reset access.";
-}
-
-- (void)enableTrafficLightMinimizeButton {
-    NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
-    if (miniBtn != nil) {
-        miniBtn.enabled = YES;
-        miniBtn.target = self;
-        miniBtn.action = @selector(minimizePreferencesClicked:);
+- (void)toggled:(CSToggle *)sender {
+    sender.needsDisplay = YES;
+    dispatch_block_t action = _toggleActions[[NSValue valueWithNonretainedObject:sender]];
+    if (action != nil) {
+        action();
     }
 }
 
-- (void)makeKeyAndOrderFront:(id)sender {
-    [super makeKeyAndOrderFront:sender];
-    [self enableTrafficLightMinimizeButton];
+- (CSSettingRow *)row:(NSString *)title detail:(nullable NSString *)detail choices:(NSArray<NSString *> *)choices width:(CGFloat)width
+             selected:(NSInteger)selected onSelect:(void (^)(NSInteger index))onSelect {
+    CSPopUp *popUp = [[CSPopUp alloc] initWithFrame:NSMakeRect(0, 0, width, 28.0)];
+    popUp.items = choices;
+    popUp.selectedIndex = selected;
+    popUp.onSelect = onSelect;
+    [popUp setAccessibilityLabel:title];
+    return [self row:title detail:detail control:popUp];
 }
 
-- (void)orderFrontRegardless {
-    [super orderFrontRegardless];
-    [self enableTrafficLightMinimizeButton];
+- (CSSettingRow *)grouped:(CSSettingRow *)row {
+    row.startsGroup = YES;
+    return row;
 }
 
-- (BOOL)canBecomeKeyWindow {
-    return YES;
-}
+#pragma mark Pages
 
-- (BOOL)canBecomeMainWindow {
-    return NO;
-}
+- (NSArray<CSSettingRow *> *)generalRows {
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t changed = ^{ [weakSelf tellOwnerSettingsChanged]; };
+    NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
+    if (@available(macOS 13.0, *)) {
+        CSToggle *login = [CSToggle toggleWithTarget:self action:@selector(loginToggled:)];
+        login.on = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+        [login setAccessibilityLabel:@"Open at login"];
+        [rows addObject:[self row:@"Open at login" detail:@"Starts quietly in the menu bar" control:login]];
+    }
+    [rows addObject:[self row:@"Show in the menu bar" detail:nil toggle:CSShowMenuBarIconKey then:changed]];
+    [rows addObject:[self row:@"Show in the Dock" detail:nil toggle:CSShowDockIconKey then:changed]];
+    [rows addObject:[self row:@"Show the start window when opened" detail:nil toggle:CSShowLauncherKey then:nil]];
+    [rows addObject:[self grouped:[self row:@"Appearance" detail:nil choices:@[@"Dark", @"Match macOS", @"Light"] width:150.0
+                                   selected:[CSPrefs integerForKey:CSAppearanceKey] onSelect:^(NSInteger index) {
+        [CSPrefs setInteger:index forKey:CSAppearanceKey];
+        [weakSelf tellOwnerAppearanceChanged];
+    }]]];
 
-- (void)minimizePreferencesClicked:(id)sender {
-    self.collectionBehavior = NSWindowCollectionBehaviorDefault;
-    [super miniaturize:sender];
-}
-
-- (void)performMiniaturize:(id)sender {
-    [self minimizePreferencesClicked:sender];
-}
-
-- (void)windowDidBecomeKey:(NSNotification *)notification {
-    [self enableTrafficLightMinimizeButton];
-    [self refreshFromSettings];
-}
-
-#pragma mark - General
-
-- (void)generalCheckboxChanged:(id)sender {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setBool:self.showLauncherCheckbox.state == NSControlStateValueOn forKey:CSShowLauncherKey];
-    [defaults setBool:self.showMenuBarCheckbox.state == NSControlStateValueOn forKey:CSShowMenuBarIconKey];
-    [defaults setBool:self.playSoundCheckbox.state == NSControlStateValueOn forKey:CSPlaySoundKey];
-    [self.preferencesDelegate preferencesGeneralSettingsChanged];
-}
-
-- (void)delayChanged:(NSPopUpButton *)sender {
-    NSArray *values = @[@3, @5, @10];
-    NSInteger seconds = [values[sender.indexOfSelectedItem] integerValue];
-    [[NSUserDefaults standardUserDefaults] setInteger:seconds forKey:CSDelaySecondsKey];
-    [self.preferencesDelegate preferencesGeneralSettingsChanged];
-}
-
-#pragma mark - Video
-
-- (void)videoSettingsChanged:(id)sender {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSInteger fps = (self.videoFPSPopup.indexOfSelectedItem == 1) ? 30 : 60;
-    [defaults setInteger:fps forKey:CSVideoFPSKey];
-
-    NSInteger blurMode = self.videoMotionBlurPopup.indexOfSelectedItem;
-    [defaults setInteger:blurMode forKey:CSVideoMotionBlurKey];
-
-    BOOL recCursor = (self.videoRecordCursorCheckbox.state == NSControlStateValueOn);
-    [defaults setBool:recCursor forKey:CSVideoRecordCursorKey];
-    self.videoCursorBlurCheckbox.enabled = recCursor;
-
-    BOOL cursorBlur = (self.videoCursorBlurCheckbox.state == NSControlStateValueOn);
-    [defaults setBool:cursorBlur forKey:CSVideoCursorMotionBlurKey];
-
-    BOOL micDef = (self.videoMicDefaultCheckbox.state == NSControlStateValueOn);
-    [defaults setBool:micDef forKey:CSRecordMicrophoneKey];
-}
-
-#pragma mark - Shortcuts
-
-- (void)applyShortcut:(CSShortcut *)shortcut {
-    NSString *error = nil;
-    BOOL applied = [self.preferencesDelegate preferencesApplyShortcut:shortcut errorMessage:&error];
-    if (applied) {
-        self.shortcutErrorLabel.stringValue = @"";
+    BOOL granted = [ScreenPermission isGranted];
+    NSView *permission;
+    if (granted) {
+        NSTextField *on = [CSControls labelWithString:@"Allowed" size:12.5 weight:NSFontWeightMedium color:[CSTheme success]];
+        on.alignment = NSTextAlignmentRight;
+        on.frame = NSMakeRect(0, 0, 100.0, 17.0);
+        permission = on;
     } else {
-        self.shortcutErrorLabel.stringValue = error ?: @"That shortcut could not be registered.";
-        self.recorder.shortcut = [self.preferencesDelegate preferencesCurrentShortcut];
+        permission = [CSButton buttonWithTitle:@"Allow…" symbol:nil kind:CSButtonKindPrimary target:_owner action:@selector(grantPermission:)];
+        permission.frame = NSMakeRect(0, 0, 84.0, 28.0);
     }
+    [rows addObject:[self grouped:[self row:@"Screen Recording access" detail:nil control:permission]]];
+    if (!granted) {
+        CSButton *reset = [CSButton buttonWithTitle:@"Reset…" symbol:nil kind:CSButtonKindPlain target:_owner action:@selector(resetPermission:)];
+        reset.frame = NSMakeRect(0, 0, 84.0, 28.0);
+        [rows addObject:[self row:@"Switched on but still not working?" detail:nil control:reset]];
+    }
+    return rows;
 }
 
-- (void)resetShortcut:(id)sender {
-    CSShortcut *defaultShortcut = [CSShortcut defaultShortcut];
-    self.recorder.shortcut = defaultShortcut;
-    [self applyShortcut:defaultShortcut];
-}
-
-- (void)presetClicked:(NSButton *)sender {
-    NSArray<NSArray *> *presets = @[
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_2 modifiers:(cmdKey | shiftKey)], @"Default"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_S modifiers:(controlKey | optionKey)], @"Quiet"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_X modifiers:(optionKey | cmdKey)], @"Option-Cmd-X"],
-        @[[CSShortcut shortcutWithKeyCode:kVK_ANSI_2 modifiers:(controlKey | cmdKey)], @"Control-Cmd-2"]
+- (NSArray<CSSettingRow *> *)screenshotRows {
+    __weak typeof(self) weakSelf = self;
+    CSButton *folder = [CSButton buttonWithTitle:[CSPrefs saveFolder].lastPathComponent symbol:@"folder" kind:CSButtonKindPlain
+                                          target:self action:@selector(chooseFolder:)];
+    folder.frame = NSMakeRect(0, 0, MIN(200.0, [folder fittingWidth]), 28.0);
+    NSArray<NSNumber *> *delays = @[@3, @5, @10];
+    NSUInteger delay = [delays indexOfObject:@([CSPrefs integerForKey:CSDelaySecondsKey])];
+    return @[
+        [self row:@"After a capture" detail:nil
+          choices:@[@"Open the editor", @"Open the editor and copy", @"Copy, no window", @"Save, no window", @"Copy and save, no window"]
+            width:216.0 selected:[CSPrefs integerForKey:CSAfterCaptureKey] onSelect:^(NSInteger index) {
+                [CSPrefs setInteger:index forKey:CSAfterCaptureKey];
+            }],
+        [self row:@"⌘C also closes the editor" detail:@"⌘V and ↩ always copy and close" toggle:CSCloseAfterCopyKey then:nil],
+        [self row:@"Keep the editor above other windows" detail:nil toggle:CSKeepOnTopKey then:nil],
+        [self row:@"Show a thumbnail after copying" detail:@"Click it to edit, or drag it into another app" toggle:CSShowThumbnailKey then:nil],
+        [self grouped:[self row:@"Save to" detail:nil control:folder]],
+        [self row:@"Ask where to save" detail:nil toggle:CSAskWhereToSaveKey then:nil],
+        [self row:@"File type" detail:nil choices:@[@"PNG", @"JPEG"] width:100.0
+         selected:[CSPrefs integerForKey:CSImageFormatKey] onSelect:^(NSInteger index) {
+             [CSPrefs setInteger:index forKey:CSImageFormatKey];
+         }],
+        [self grouped:[self row:@"Delayed capture waits" detail:nil choices:@[@"3 seconds", @"5 seconds", @"10 seconds"] width:120.0
+                       selected:delay == NSNotFound ? 0 : (NSInteger)delay onSelect:^(NSInteger index) {
+                           [CSPrefs setInteger:delays[(NSUInteger)index].integerValue forKey:CSDelaySecondsKey];
+                           (void)weakSelf;
+                       }]],
+        [self row:@"Play a sound" detail:nil toggle:CSPlaySoundKey then:nil]
     ];
-    if (sender.tag < 0 || sender.tag >= (NSInteger)presets.count) {
-        return;
+}
+
+- (NSArray<CSSettingRow *> *)videoRows {
+    NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
+    [rows addObject:[self row:@"Record the microphone" detail:nil toggle:CSRecordMicrophoneKey then:nil]];
+    if (@available(macOS 13.0, *)) {
+        [rows addObject:[self row:@"Record this Mac's sound" detail:nil toggle:CSRecordSystemAudioKey then:nil]];
     }
-    CSShortcut *shortcut = presets[sender.tag][0];
-    self.recorder.shortcut = shortcut;
-    [self applyShortcut:shortcut];
+    [rows addObject:[self row:@"Show the pointer" detail:nil toggle:CSVideoRecordCursorKey then:nil]];
+    NSArray<NSNumber *> *countdowns = @[@0, @3, @5];
+    NSUInteger countdown = [countdowns indexOfObject:@([CSPrefs integerForKey:CSVideoCountdownKey])];
+    [rows addObject:[self row:@"Countdown" detail:nil choices:@[@"None", @"3 seconds", @"5 seconds"] width:120.0
+                     selected:countdown == NSNotFound ? 0 : (NSInteger)countdown onSelect:^(NSInteger index) {
+        [CSPrefs setInteger:countdowns[(NSUInteger)index].integerValue forKey:CSVideoCountdownKey];
+    }]];
+    [rows addObject:[self grouped:[self row:@"Frame rate" detail:nil choices:@[@"60 fps", @"30 fps"] width:100.0
+                                   selected:[CSPrefs integerForKey:CSVideoFPSKey] == 30 ? 1 : 0 onSelect:^(NSInteger index) {
+        [CSPrefs setInteger:index == 1 ? 30 : 60 forKey:CSVideoFPSKey];
+    }]]];
+    [rows addObject:[self row:@"Smaller files" detail:@"Records in HEVC. Some older devices cannot play it" toggle:CSVideoHEVCKey then:nil]];
+    [rows addObject:[self row:@"Motion blur" detail:@"Uses more processor time" choices:@[@"Off", @"Light", @"Medium", @"Strong"] width:100.0
+                     selected:[CSPrefs integerForKey:CSVideoMotionBlurKey] onSelect:^(NSInteger index) {
+        [CSPrefs setInteger:index forKey:CSVideoMotionBlurKey];
+    }]];
+    return rows;
 }
 
-#pragma mark - Permissions
-
-- (void)grantClicked:(id)sender {
-    [self.preferencesDelegate preferencesGrantScreenRecording];
-    [self refreshPermissions];
+- (NSArray<CSSettingRow *> *)shortcutRows {
+    NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
+    for (NSInteger i = 0; i < CSHotKeyActionCount; i++) {
+        CSHotKeyAction action = (CSHotKeyAction)i;
+        ShortcutRecorderView *recorder = [[ShortcutRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 150.0, 28.0)];
+        recorder.shortcut = [CSShortcut shortcutForAction:action];
+        __weak typeof(self) weakSelf = self;
+        __weak ShortcutRecorderView *weakRecorder = recorder;
+        recorder.onShortcutChange = ^(CSShortcut *shortcut) {
+            weakRecorder.shortcut = [weakSelf applyShortcut:shortcut toAction:action];
+        };
+        [rows addObject:[self row:[CSShortcut titleForAction:action] detail:nil control:recorder]];
+    }
+    return rows;
 }
 
-- (void)checkClicked:(id)sender {
-    [self.preferencesDelegate preferencesCheckScreenRecording];
-    [self refreshPermissions];
+- (nullable CSShortcut *)applyShortcut:(nullable CSShortcut *)shortcut toAction:(CSHotKeyAction)action {
+    NSString *message = @"";
+    BOOL ok = [_owner preferencesSetShortcut:shortcut forAction:action error:&message];
+    _shortcutMessage.stringValue = ok ? [self shortcutHelp] : message;
+    _shortcutMessage.textColor = ok ? [CSTheme mutedText] : [CSTheme danger];
+    return [CSShortcut shortcutForAction:action];
 }
 
-- (void)restartClicked:(id)sender {
-    [self.preferencesDelegate preferencesRestartApplication];
+- (NSString *)shortcutHelp { return @"Click a field and press the keys. Press ⌫ to clear it. Any of these also stops a recording."; }
+
+#pragma mark Layout
+
+- (void)showTab:(NSInteger)index {
+    gLastTab = index;
+    _tabs.selectedIndex = index;
+    [_toggleActions removeAllObjects];
+    NSArray<CSSettingRow *> *rows = index == 0 ? [self generalRows] : (index == 1 ? [self screenshotRows] : (index == 2 ? [self videoRows] : [self shortcutRows]));
+
+    CGFloat body = 0.0;
+    for (CSSettingRow *row in rows) {
+        body += (row.detail != nil ? kRow + 12.0 : kRow) + (row.startsGroup ? 17.0 : 0.0);
+    }
+    CGFloat footer = index == 3 ? 52.0 : 16.0;
+    CGFloat height = kTop + body + footer;
+
+    NSRect frame = self.frame;
+    CGFloat top = NSMaxY(frame);
+    [_page removeFromSuperview];
+    [self setFrame:NSMakeRect(NSMinX(frame), top - height, kWidth, height) display:NO];
+    _tabs.frame = NSMakeRect(kPad, height - 74.0, kWidth - kPad * 2.0, 32.0);
+
+    _page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kWidth, height - kTop)];
+    [self.contentView addSubview:_page];
+    CGFloat y = height - kTop;
+    for (CSSettingRow *row in rows) {
+        if (row.startsGroup) {
+            [_page addSubview:[CSControls fillViewWithFrame:NSMakeRect(kPad, y - 9.0, kWidth - kPad * 2.0, 1.0) color:[CSTheme subtleBorder]]];
+            y -= 17.0;
+        }
+        CGFloat rowHeight = row.detail != nil ? kRow + 12.0 : kRow;
+        y -= rowHeight;
+        CGFloat controlWidth = NSWidth(row.control.frame), controlHeight = NSHeight(row.control.frame);
+        row.control.frame = NSMakeRect(kWidth - kPad - controlWidth, y + floor((rowHeight - controlHeight) / 2.0), controlWidth, controlHeight);
+        [_page addSubview:row.control];
+        CGFloat labelWidth = kWidth - kPad * 2.0 - controlWidth - 12.0;
+        NSTextField *title = [CSControls labelWithString:row.title size:13.0 weight:NSFontWeightRegular color:[CSTheme text]];
+        title.frame = NSMakeRect(kPad, row.detail != nil ? y + 26.0 : y + 11.0, labelWidth, 18.0);
+        [_page addSubview:title];
+        if (row.detail != nil) {
+            NSTextField *detail = [CSControls labelWithString:row.detail size:11.5 weight:NSFontWeightRegular color:[CSTheme mutedText]];
+            detail.frame = NSMakeRect(kPad, y + 9.0, labelWidth, 16.0);
+            [_page addSubview:detail];
+        }
+    }
+    _shortcutMessage = nil;
+    if (index == 3) {
+        _shortcutMessage = [NSTextField wrappingLabelWithString:[self shortcutHelp]];
+        _shortcutMessage.font = [NSFont systemFontOfSize:11.5];
+        _shortcutMessage.textColor = [CSTheme mutedText];
+        _shortcutMessage.selectable = NO;
+        _shortcutMessage.frame = NSMakeRect(kPad, 12.0, kWidth - kPad * 2.0, 32.0);
+        [_page addSubview:_shortcutMessage];
+    }
 }
 
-- (void)resetClicked:(id)sender {
-    [self.preferencesDelegate preferencesResetScreenRecording];
+#pragma mark Actions
+
+- (void)tellOwnerSettingsChanged { [_owner preferencesChanged]; }
+- (void)tellOwnerAppearanceChanged { [_owner preferencesAppearanceChanged]; }
+
+- (void)loginToggled:(CSToggle *)sender {
+    sender.needsDisplay = YES;
+    if (@available(macOS 13.0, *)) {
+        NSError *error = nil;
+        SMAppService *service = SMAppService.mainAppService;
+        BOOL ok = sender.on ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+        if (!ok || service.status == SMAppServiceStatusRequiresApproval) {
+            sender.on = service.status == SMAppServiceStatusEnabled;
+            [SMAppService openSystemSettingsLoginItems];
+        }
+    }
 }
 
-- (void)cancelOperation:(id)sender {
-    [self close];
+- (void)chooseFolder:(CSButton *)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    panel.directoryURL = [CSPrefs saveFolder];
+    panel.prompt = @"Choose";
+    [panel beginSheetModalForWindow:self completionHandler:^(NSModalResponse response) {
+        if (response == NSModalResponseOK && panel.URL != nil) {
+            [CSPrefs setSaveFolder:panel.URL];
+            [self showTab:1];
+        }
+    }];
 }
+
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];
+    // Coming back from System Settings: the access row may have changed.
+    if (gLastTab == 0) {
+        [ScreenPermission invalidate];
+        [self showTab:0];
+    }
+}
+
+- (void)cancelOperation:(id)sender { [self close]; }
 
 - (void)close {
-    [self orderOut:nil];
-    self.recorder.onShortcutChange = nil;
-    NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
-    miniBtn.target = nil;
-    self.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
-    void (^closeBlock)(void) = self.onClose;
-    self.onClose = nil;
     [super close];
-    if (closeBlock != nil) {
-        closeBlock();
-    }
-    malloc_zone_pressure_relief(NULL, 0);
-}
-
-- (void)windowWillClose:(NSNotification *)notification {
-    void (^closeBlock)(void) = self.onClose;
-    self.onClose = nil;
-    if (closeBlock != nil) {
-        closeBlock();
+    if (self.onClose != nil) {
+        self.onClose();
     }
 }
 

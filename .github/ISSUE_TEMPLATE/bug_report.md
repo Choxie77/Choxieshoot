@@ -1,28 +1,17 @@
 ---
-name: Bug Report
-about: Create a report to help us improve Choxieshoot
-title: '[BUG] '
+name: Something is broken
+about: A capture, recording or export did not do what it should
 labels: bug
-assignees: ''
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What happened, and what did you expect?**
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Open Choxieshoot
-2. Press shortcut or click '...'
-3. Perform action '...'
-4. See error
+**Steps to make it happen again**
+1.
+2.
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
-
-**Environment:**
-- macOS Version: [e.g. macOS 14 Sonoma, macOS 15 Sequoia]
-- Architecture: [e.g. Apple Silicon M1/M2/M3, Intel]
-- Choxieshoot Version: [e.g. 1.8]
-
-**Screenshots / Logs**
-If applicable, attach screenshots or terminal logs (`build/Choxieshoot.app/Contents/MacOS/Choxieshoot --capturetest`).
+**Your setup**
+- macOS version:
+- Choxieshoot version (menu bar icon → About Choxieshoot):
+- Mac: Apple silicon or Intel
+- More than one display? yes / no

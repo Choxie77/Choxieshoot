@@ -5,16 +5,16 @@
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <malloc/malloc.h>
 
-static CGRect CGRectForScreenRect(NSRect nsRect) {
-    NSScreen *primary = [NSScreen screens].firstObject;
-    if (primary == nil) {
-        return NSRectToCGRect(nsRect);
-    }
-    CGFloat primaryHeight = primary.frame.size.height;
-    CGFloat cgY = primaryHeight - NSMaxY(nsRect);
-    return CGRectMake(NSMinX(nsRect), cgY, NSWidth(nsRect), NSHeight(nsRect));
+/// AppKit rectangle (bottom-left origin) to global display coordinates (top-left origin).
+static CGRect CGRectForScreenRect(NSRect rect) {
+    CGFloat primaryHeight = NSHeight([NSScreen screens].firstObject.frame);
+    return CGRectMake(NSMinX(rect), primaryHeight - NSMaxY(rect), NSWidth(rect), NSHeight(rect));
+}
+
+static NSError *RecorderError(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:@"com.choxieshoot.videorecorder" code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
 static CGPathRef CreateMacCursorPath(CGFloat size) {
@@ -175,57 +175,57 @@ static void ApplyMotionBlurToPixelBuffer(
     });
 }
 
-@interface VideoRecorder () <AVCaptureAudioDataOutputSampleBufferDelegate, SCStreamOutput, SCStreamDelegate>
+@implementation CSRecordingOptions
 
-@property (nonatomic, readwrite) NSRect screenRect;
-@property (nonatomic, readwrite) BOOL recordMicrophone;
-@property (nonatomic, readwrite) BOOL isRecording;
-@property (nonatomic, readwrite) BOOL isPaused;
-@property (nonatomic, readwrite, nullable) NSURL *outputURL;
-
-@property (nonatomic, readwrite) NSInteger fps;
-@property (nonatomic, readwrite) CSVideoMotionBlurMode motionBlurMode;
-@property (nonatomic, readwrite) BOOL recordCursor;
-@property (nonatomic, readwrite) BOOL cursorMotionBlur;
-
-@property (nonatomic, strong, nullable) AVAssetWriter *assetWriter;
-@property (nonatomic, strong, nullable) AVAssetWriterInput *videoInput;
-@property (nonatomic, strong, nullable) AVAssetWriterInputPixelBufferAdaptor *pixelBufferAdaptor;
-@property (nonatomic, strong, nullable) AVAssetWriterInput *audioInput;
-@property (nonatomic, strong, nullable) AVCaptureSession *audioSession;
-@property (nonatomic, strong, nullable) AVCaptureAudioDataOutput *audioOutput;
-
-@property (nonatomic, strong, nullable) id scStream;
-@property (nonatomic) CMTime firstVideoPTS;
-@property (nonatomic) BOOL hasFirstVideoPTS;
-@property (nonatomic) CMTime lastAppendedPTS;
-@property (nonatomic) BOOL hasLastAppendedPTS;
-
-@property (nonatomic, strong) dispatch_queue_t writerQueue;
-@property (nonatomic, strong, nullable) dispatch_source_t frameTimer;
-
-@property (nonatomic) CGRect captureCGRect;
-@property (nonatomic) NSInteger outputWidth;
-@property (nonatomic) NSInteger outputHeight;
-@property (nonatomic) CFTimeInterval startTime;
-@property (nonatomic) CFTimeInterval pauseStartTime;
-@property (nonatomic) CFTimeInterval totalPausedDuration;
-@property (nonatomic) int64_t lastFrameTick;
-@property (nonatomic) NSInteger framesWritten;
-@property (nonatomic) CMTime firstAudioSourcePTS;
-@property (nonatomic) BOOL hasFirstAudioPTS;
-@property (nonatomic) CFTimeInterval firstAudioWallOffset;
-
-@property (nonatomic) uint8_t *motionPrevRawBuffer;
-@property (nonatomic) BOOL hasMotionHistory;
-@property (nonatomic) OSType capturePixelFormat;
-
-@property (nonatomic) CGPoint lastCursorPoint;
-@property (nonatomic) BOOL hasLastCursorPoint;
++ (instancetype)optionsFromPreferences {
+    CSRecordingOptions *options = [[self alloc] init];
+    options.microphone = [CSPrefs boolForKey:CSRecordMicrophoneKey];
+    options.systemAudio = [CSPrefs boolForKey:CSRecordSystemAudioKey];
+    options.framesPerSecond = [CSPrefs integerForKey:CSVideoFPSKey] == 30 ? 30 : 60;
+    options.showsCursor = [CSPrefs boolForKey:CSVideoRecordCursorKey];
+    options.usesHEVC = [CSPrefs boolForKey:CSVideoHEVCKey];
+    options.motionBlur = (CSVideoMotionBlurMode)MIN(3, MAX(0, [CSPrefs integerForKey:CSVideoMotionBlurKey]));
+    return options;
+}
 
 @end
 
-@implementation VideoRecorder
+@interface VideoRecorder () <AVCaptureAudioDataOutputSampleBufferDelegate, SCStreamOutput, SCStreamDelegate>
+@property (atomic, readwrite) BOOL isRecording;
+@property (atomic, readwrite) BOOL isPaused;
+@end
+
+// Everything below is only touched on `_queue`, except where noted.
+//
+// Timing: ScreenCaptureKit, the microphone and CACurrentMediaTime all run on the host clock. The first video
+// frame is time zero for the file, and every other timestamp, picture or sound, is placed relative to it.
+// That is what keeps the voice in step with the picture.
+@implementation VideoRecorder {
+    dispatch_queue_t _queue;
+    CGRect _captureRect;
+    NSInteger _width, _height;
+
+    AVAssetWriter *_writer;
+    AVAssetWriterInput *_videoInput;
+    AVAssetWriterInputPixelBufferAdaptor *_adaptor;
+    AVAssetWriterInput *_micInput;
+    AVAssetWriterInput *_systemInput;
+    AVCaptureSession *_micSession;
+    id _stream;
+    dispatch_source_t _frameTimer;
+
+    CMTime _zero;               // host time of the first frame
+    BOOL _hasZero;
+    CMTime _pausedTotal;
+    CMTime _pauseStarted;
+    CMTime _lastVideoTime;
+    CMTime _lastMicTime, _lastSystemTime;
+    CVPixelBufferRef _lastFrame;
+
+    OSType _pixelFormat;
+    uint8_t *_blurHistory;
+    BOOL _hasBlurHistory;
+}
 
 + (void)requestMicrophoneAccessIfNeeded:(void (^)(BOOL granted))completion {
     if (getenv("CS_TEST_MODE") != NULL) {
@@ -260,879 +260,542 @@ static void ApplyMotionBlurToPixelBuffer(
     }
 }
 
-- (instancetype)initWithScreenRect:(NSRect)screenRect
-                  recordMicrophone:(BOOL)recordMicrophone
-              excludeAboveWindowID:(CGWindowID)excludeAboveWindowID {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSInteger fps = [defaults integerForKey:CSVideoFPSKey];
-    if (fps <= 0) {
-        fps = 60;
-    }
-    NSInteger blurMode = [defaults objectForKey:CSVideoMotionBlurKey]
-        ? [defaults integerForKey:CSVideoMotionBlurKey]
-        : CSVideoMotionBlurModeOff;
-    if (blurMode < 0 || blurMode > 3) {
-        blurMode = CSVideoMotionBlurModeOff;
-    }
-    BOOL recordCursor = [defaults objectForKey:CSVideoRecordCursorKey]
-        ? [defaults boolForKey:CSVideoRecordCursorKey]
-        : YES;
-    BOOL cursorBlur = [defaults objectForKey:CSVideoCursorMotionBlurKey]
-        ? [defaults boolForKey:CSVideoCursorMotionBlurKey]
-        : YES;
-    if (blurMode == CSVideoMotionBlurModeOff) {
-        cursorBlur = NO;
-    }
-
-    return [self initWithScreenRect:screenRect
-                   recordMicrophone:recordMicrophone
-               excludeAboveWindowID:excludeAboveWindowID
-                                fps:fps
-                     motionBlurMode:(CSVideoMotionBlurMode)blurMode
-                       recordCursor:recordCursor
-                   cursorMotionBlur:cursorBlur];
-}
-
-- (instancetype)initWithScreenRect:(NSRect)screenRect
-                  recordMicrophone:(BOOL)recordMicrophone
-              excludeAboveWindowID:(CGWindowID)excludeAboveWindowID
-                               fps:(NSInteger)fps
-                    motionBlurMode:(CSVideoMotionBlurMode)motionBlurMode
-                      recordCursor:(BOOL)recordCursor
-                  cursorMotionBlur:(BOOL)cursorMotionBlur {
-    self = [super init];
-    if (self) {
+- (instancetype)initWithScreenRect:(NSRect)screenRect options:(CSRecordingOptions *)options {
+    if ((self = [super init])) {
         _screenRect = screenRect;
-        _recordMicrophone = recordMicrophone;
-        _excludeAboveWindowID = excludeAboveWindowID;
-        _fps = (fps >= 60) ? 60 : 30;
-        _motionBlurMode = motionBlurMode;
-        _recordCursor = recordCursor;
-        _cursorMotionBlur = (motionBlurMode != CSVideoMotionBlurModeOff) && cursorMotionBlur;
-        _captureCGRect = CGRectForScreenRect(screenRect);
-        _writerQueue = dispatch_queue_create("com.choxieshoot.videorecorder.queue", DISPATCH_QUEUE_SERIAL);
-        _lastFrameTick = -1;
+        _options = options;
+        _captureRect = CGRectForScreenRect(screenRect);
+        _queue = dispatch_queue_create("com.choxieshoot.recorder", DISPATCH_QUEUE_SERIAL);
+        _lastVideoTime = _lastMicTime = _lastSystemTime = kCMTimeInvalid;
+        _pausedTotal = kCMTimeZero;
     }
     return self;
 }
 
 - (void)dealloc {
-    [self cleanupMotionBuffers];
+    if (_lastFrame != NULL) {
+        CVPixelBufferRelease(_lastFrame);
+    }
+    free(_blurHistory);
 }
 
-- (NSTimeInterval)elapsedSeconds {
-    if (!self.isRecording || self.startTime <= 0) {
-        return 0.0;
+static CMTime HostNow(void) {
+    return CMClockGetTime(CMClockGetHostTimeClock());
+}
+
+/// Host time to time in the file, or invalid if it falls before the first frame.
+- (CMTime)fileTimeForHostTime:(CMTime)host {
+    if (!_hasZero) {
+        return kCMTimeInvalid;
     }
-    CFTimeInterval now = self.isPaused ? self.pauseStartTime : CACurrentMediaTime();
-    CFTimeInterval elapsed = (now - self.startTime) - self.totalPausedDuration;
-    return MAX(0.0, elapsed);
+    CMTime time = CMTimeSubtract(CMTimeSubtract(host, _zero), _pausedTotal);
+    return CMTimeCompare(time, kCMTimeZero) >= 0 ? CMTimeConvertScale(time, 60000, kCMTimeRoundingMethod_Default) : kCMTimeInvalid;
+}
+
+#pragma mark - Start
+
+- (NSScreen *)targetScreen {
+    NSPoint centre = NSMakePoint(NSMidX(self.screenRect), NSMidY(self.screenRect));
+    for (NSScreen *screen in [NSScreen screens]) {
+        if (NSPointInRect(centre, screen.frame)) {
+            return screen;
+        }
+    }
+    return [NSScreen mainScreen];
 }
 
 - (BOOL)startRecordingWithError:(NSError * _Nullable * _Nullable)error {
     if (self.isRecording) {
         return YES;
     }
+    BOOL testMode = getenv("CS_TEST_MODE") != NULL;
+    CGFloat scale = MAX(1.0, [self targetScreen].backingScaleFactor);
+    CGFloat width = NSWidth(self.screenRect) * scale, height = NSHeight(self.screenRect) * scale;
+    CGFloat shrink = MIN(1.0, 3840.0 / MAX(width, height));
+    _width = MAX(64, (NSInteger)round(width * shrink / 2.0) * 2);
+    _height = MAX(64, (NSInteger)round(height * shrink / 2.0) * 2);
 
-    // Determine backing scale for the target screen
-    CGFloat scale = 2.0;
-    for (NSScreen *screen in [NSScreen screens]) {
-        if (NSIntersectsRect(screen.frame, self.screenRect)) {
-            scale = MAX(1.0, screen.backingScaleFactor);
-            break;
-        }
-    }
-
-    NSInteger rawW = (NSInteger)llround(NSWidth(self.screenRect) * scale);
-    NSInteger rawH = (NSInteger)llround(NSHeight(self.screenRect) * scale);
-    // Cap maximum dimension to 3840 for smooth real-time H.264 encoding
-    if (rawW > 3840 || rawH > 3840) {
-        CGFloat downscale = 3840.0 / (CGFloat)MAX(rawW, rawH);
-        rawW = (NSInteger)llround(rawW * downscale);
-        rawH = (NSInteger)llround(rawH * downscale);
-    }
-    // H.264 requires even dimensions >= 64
-    rawW = MAX(64, (rawW / 2) * 2);
-    rawH = MAX(64, (rawH / 2) * 2);
-    self.outputWidth = rawW;
-    self.outputHeight = rawH;
-
-    NSString *uuid = [[NSUUID UUID] UUIDString];
-    NSString *filename = [NSString stringWithFormat:@"Choxieshoot-Recording-%@.mp4", [uuid substringToIndex:8]];
-    NSURL *tempURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:filename];
-    [[NSFileManager defaultManager] removeItemAtURL:tempURL error:nil];
-    self.outputURL = tempURL;
-
-    NSError *writerError = nil;
-    AVAssetWriter *writer = [[AVAssetWriter alloc] initWithURL:tempURL fileType:AVFileTypeMPEG4 error:&writerError];
+    NSString *name = [NSString stringWithFormat:@"Choxieshoot-Recording-%@.mp4", [NSUUID.UUID.UUIDString substringToIndex:8]];
+    _outputURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:name];
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:_outputURL fileType:AVFileTypeMPEG4 error:error];
     if (writer == nil) {
-        if (error) {
-            *error = writerError;
-        }
         return NO;
     }
 
-    NSInteger fps = (self.fps >= 60) ? 60 : 30;
-    self.fps = fps;
-
-    NSInteger bitRate = MAX(2000000, rawW * rawH * (fps >= 60 ? 6 : 4));
-    NSDictionary *compressionProps = @{
-        AVVideoAverageBitRateKey: @(bitRate),
-        AVVideoMaxKeyFrameIntervalKey: @(fps),
-        AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+    NSInteger fps = self.options.framesPerSecond;
+    BOOL hevc = self.options.usesHEVC;
+    double bitsPerPixel = (fps >= 60 ? 6.0 : 4.0) * (hevc ? 0.55 : 1.0);
+    NSMutableDictionary *compression = [@{
+        AVVideoAverageBitRateKey: @(MAX(2000000.0, (double)_width * (double)_height * bitsPerPixel)),
+        AVVideoMaxKeyFrameIntervalDurationKey: @1.0,
         AVVideoExpectedSourceFrameRateKey: @(fps)
-    };
-    NSDictionary *videoSettings = @{
-        AVVideoCodecKey: AVVideoCodecTypeH264,
-        AVVideoWidthKey: @(rawW),
-        AVVideoHeightKey: @(rawH),
-        AVVideoCompressionPropertiesKey: compressionProps
-    };
-
-    AVAssetWriterInput *videoInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
-                                                                        outputSettings:videoSettings];
-    videoInput.expectsMediaDataInRealTime = YES;
-    if (![writer canAddInput:videoInput]) {
-        if (error) {
-            *error = [NSError errorWithDomain:@"com.choxieshoot.videorecorder"
-                                         code:101
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Cannot add H.264 video input to asset writer."}];
+    } mutableCopy];
+    if (!hevc) {
+        compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+    }
+    _videoInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+        AVVideoWidthKey: @(_width),
+        AVVideoHeightKey: @(_height),
+        AVVideoColorPropertiesKey: @{
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+        },
+        AVVideoCompressionPropertiesKey: compression
+    }];
+    _videoInput.expectsMediaDataInRealTime = YES;
+    if (![writer canAddInput:_videoInput]) {
+        if (error != NULL) {
+            *error = RecorderError(101, @"This Mac cannot encode video at this size.");
         }
         return NO;
     }
-    [writer addInput:videoInput];
+    [writer addInput:_videoInput];
 
-    BOOL isTestMode = (getenv("CS_TEST_MODE") != NULL);
-    BOOL useNV12 = NO;
-    if (!isTestMode && self.motionBlurMode == CSVideoMotionBlurModeOff) {
-        if (@available(macOS 12.3, *)) {
-            useNV12 = YES;
+    // The camera-style format the encoder wants saves a conversion per frame. Motion blur needs RGB.
+    BOOL direct = !testMode && self.options.motionBlur == CSVideoMotionBlurModeOff;
+    if (@available(macOS 12.3, *)) {} else { direct = NO; }
+    _pixelFormat = direct ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
+    _adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:_videoInput
+        sourcePixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(_pixelFormat),
+            (id)kCVPixelBufferWidthKey: @(_width),
+            (id)kCVPixelBufferHeightKey: @(_height)
+        }];
+
+    if (!testMode) {
+        if (self.options.microphone) {
+            [self addMicrophoneToWriter:writer];
+        }
+        if (@available(macOS 13.0, *)) {
+            if (self.options.systemAudio) {
+                _systemInput = [self addAudioInputToWriter:writer channels:2];
+            }
         }
     }
-    OSType pixFmt = useNV12 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
-    self.capturePixelFormat = pixFmt;
-
-    NSDictionary *pixelBufferAttrs = useNV12
-        ? @{
-            (id)kCVPixelBufferPixelFormatTypeKey: @(pixFmt),
-            (id)kCVPixelBufferWidthKey: @(rawW),
-            (id)kCVPixelBufferHeightKey: @(rawH)
-          }
-        : @{
-            (id)kCVPixelBufferPixelFormatTypeKey: @(pixFmt),
-            (id)kCVPixelBufferWidthKey: @(rawW),
-            (id)kCVPixelBufferHeightKey: @(rawH),
-            (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
-            (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES
-          };
-    AVAssetWriterInputPixelBufferAdaptor *adaptor =
-        [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:videoInput
-                                                                         sourcePixelBufferAttributes:pixelBufferAttrs];
-
-    // Optional microphone setup
-    if (self.recordMicrophone && getenv("CS_TEST_MODE") == NULL) {
-        [self setupMicrophoneInputForWriter:writer];
-    }
-
     if (![writer startWriting]) {
-        if (error) {
-            *error = writer.error ?: [NSError errorWithDomain:@"com.choxieshoot.videorecorder"
-                                                         code:102
-                                                     userInfo:@{NSLocalizedDescriptionKey: @"Failed to start writing MP4 file."}];
+        if (error != NULL) {
+            *error = writer.error ?: RecorderError(102, @"The video file could not be created.");
         }
         return NO;
     }
     [writer startSessionAtSourceTime:kCMTimeZero];
-
-    self.assetWriter = writer;
-    self.videoInput = videoInput;
-    self.pixelBufferAdaptor = adaptor;
-    self.startTime = CACurrentMediaTime();
-    self.totalPausedDuration = 0.0;
-    self.pauseStartTime = 0.0;
-    self.lastFrameTick = -1;
-    self.framesWritten = 0;
-    self.hasFirstAudioPTS = NO;
-    self.hasFirstVideoPTS = NO;
-    self.firstVideoPTS = kCMTimeZero;
-    self.hasLastAppendedPTS = NO;
-    self.lastAppendedPTS = kCMTimeZero;
+    _writer = writer;
+    if (self.options.motionBlur != CSVideoMotionBlurModeOff) {
+        _blurHistory = malloc((size_t)_width * (size_t)_height * 4);
+    }
     self.isPaused = NO;
     self.isRecording = YES;
 
-    // Allocate single motion blur buffer if enabled
-    if (self.motionBlurMode != CSVideoMotionBlurModeOff) {
-        size_t bufSize = (size_t)rawW * (size_t)rawH * 4;
-        self.motionPrevRawBuffer = malloc(bufSize);
-        self.hasMotionHistory = NO;
+    if (_micSession != nil) {
+        AVCaptureSession *session = _micSession;
+        dispatch_async(_queue, ^{ [session startRunning]; });
     }
-    self.hasLastCursorPoint = NO;
+    if (!testMode) {
+        if (@available(macOS 12.3, *)) {
+            [self startStream];
+            return YES;
+        }
+    }
+    [self startFrameTimer];
+    return YES;
+}
 
-    if (self.audioSession != nil) {
-        AVCaptureSession *sess = self.audioSession;
-        dispatch_async(self.writerQueue, ^{
-            if (!sess.isRunning) {
-                [sess startRunning];
+- (nullable AVAssetWriterInput *)addAudioInputToWriter:(AVAssetWriter *)writer channels:(NSInteger)channels {
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
+        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: @48000.0,
+        AVNumberOfChannelsKey: @(channels),
+        AVEncoderBitRateKey: @(channels == 1 ? 96000 : 160000)
+    }];
+    input.expectsMediaDataInRealTime = YES;
+    if (![writer canAddInput:input]) {
+        return nil;
+    }
+    [writer addInput:input];
+    return input;
+}
+
+- (void)addMicrophoneToWriter:(AVAssetWriter *)writer {
+    if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+        return;
+    }
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+    AVCaptureDeviceInput *source = device != nil ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
+    AVCaptureSession *session = [[AVCaptureSession alloc] init];
+    AVCaptureAudioDataOutput *output = [[AVCaptureAudioDataOutput alloc] init];
+    [output setSampleBufferDelegate:self queue:_queue];
+    if (source == nil || ![session canAddInput:source] || ![session canAddOutput:output]) {
+        return;
+    }
+    [session addInput:source];
+    [session addOutput:output];
+    _micInput = [self addAudioInputToWriter:writer channels:1];
+    _micSession = _micInput != nil ? session : nil;
+}
+
+- (void)startStream API_AVAILABLE(macos(12.3)) {
+    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
+        dispatch_async(self->_queue, ^{
+            // Stop may have been pressed while macOS was still answering.
+            if (!self.isRecording) {
+                return;
+            }
+            if (content.displays.count == 0) {
+                [self startFrameTimer];
+                return;
+            }
+            [self startStreamWithContent:content];
+        });
+    }];
+}
+
+- (void)startStreamWithContent:(SCShareableContent *)content API_AVAILABLE(macos(12.3)) {
+    CGPoint centre = CGPointMake(CGRectGetMidX(_captureRect), CGRectGetMidY(_captureRect));
+    SCDisplay *display = content.displays.firstObject;
+    for (SCDisplay *candidate in content.displays) {
+        if (CGRectContainsPoint(candidate.frame, centre)) {
+            display = candidate;
+            break;
+        }
+    }
+    // Leave the whole app out, so windows it opens later never end up in the video.
+    NSMutableArray<SCRunningApplication *> *own = [NSMutableArray array];
+    for (SCRunningApplication *app in content.applications) {
+        if (app.processID == getpid()) {
+            [own addObject:app];
+        }
+    }
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:own exceptingWindows:@[]];
+
+    SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
+    // `sourceRect` is measured from the corner of the display being recorded, not of the main one.
+    config.sourceRect = CGRectOffset(_captureRect, -display.frame.origin.x, -display.frame.origin.y);
+    config.width = (size_t)_width;
+    config.height = (size_t)_height;
+    config.minimumFrameInterval = CMTimeMake(1, (int32_t)self.options.framesPerSecond);
+    config.queueDepth = 5;
+    config.pixelFormat = _pixelFormat;
+    config.showsCursor = self.options.showsCursor;
+    // Without these the wide-gamut colours of the display are stored unlabelled and look washed out elsewhere.
+    config.colorSpaceName = kCGColorSpaceSRGB;
+    config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
+    if (@available(macOS 13.0, *)) {
+        config.capturesAudio = _systemInput != nil;
+        config.excludesCurrentProcessAudio = YES;
+        config.sampleRate = 48000;
+        config.channelCount = 2;
+    }
+
+    SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+    NSError *error = nil;
+    BOOL ready = [stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_queue error:&error];
+    if (@available(macOS 13.0, *)) {
+        if (ready && _systemInput != nil) {
+            [stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:_queue error:nil];
+        }
+    }
+    if (!ready) {
+        [self startFrameTimer];
+        return;
+    }
+    _stream = stream;
+    [stream startCaptureWithCompletionHandler:^(NSError *startError) {
+        if (startError == nil) {
+            return;
+        }
+        dispatch_async(self->_queue, ^{
+            self->_stream = nil;
+            if (self.isRecording) {
+                [self startFrameTimer];
             }
         });
-    }
-
-    BOOL startedSCK = NO;
-    if (!isTestMode) {
-        if (@available(macOS 12.3, *)) {
-            startedSCK = [self startScreenCaptureKitCapture];
-        }
-    }
-    if (!startedSCK) {
-        [self startTimerCapture];
-    }
-
-    return YES;
-}
-
-- (void)startTimerCapture {
-    if (self.frameTimer != nil) {
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.writerQueue);
-    uint64_t interval = NSEC_PER_SEC / (uint64_t)self.fps;
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(timer, ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            return;
-        }
-        [strongSelf captureNextFrameOnQueue];
-    });
-    self.frameTimer = timer;
-    dispatch_resume(timer);
-}
-
-- (BOOL)startScreenCaptureKitCapture API_AVAILABLE(macos(12.3)) {
-    __weak typeof(self) weakSelf = self;
-    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf == nil) return;
-        if (error != nil || content == nil || content.displays.count == 0) {
-            dispatch_async(strongSelf.writerQueue, ^{
-                if (strongSelf.isRecording && strongSelf.scStream == nil && strongSelf.frameTimer == nil) {
-                    [strongSelf startTimerCapture];
-                }
-            });
-            return;
-        }
-
-        CGDirectDisplayID targetDisplayID = 0;
-        for (NSScreen *s in [NSScreen screens]) {
-            if (NSIntersectsRect(s.frame, strongSelf.screenRect)) {
-                NSNumber *screenNum = s.deviceDescription[@"NSScreenNumber"];
-                if (screenNum != nil) {
-                    targetDisplayID = (CGDirectDisplayID)[screenNum unsignedIntValue];
-                    break;
-                }
-            }
-        }
-        SCDisplay *targetDisplay = nil;
-        for (SCDisplay *d in content.displays) {
-            if (targetDisplayID != 0 && d.displayID == targetDisplayID) {
-                targetDisplay = d;
-                break;
-            }
-        }
-        if (targetDisplay == nil) {
-            targetDisplay = content.displays.firstObject;
-        }
-
-        pid_t myPid = [[NSProcessInfo processInfo] processIdentifier];
-        NSMutableArray<SCWindow *> *excludedWindows = [NSMutableArray array];
-        for (SCWindow *w in content.windows) {
-            if (w.owningApplication.processID == myPid ||
-                (strongSelf.excludeAboveWindowID != kCGNullWindowID && w.windowID == strongSelf.excludeAboveWindowID)) {
-                [excludedWindows addObject:w];
-            }
-        }
-
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:targetDisplay excludingWindows:excludedWindows];
-        SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-        config.sourceRect = strongSelf.captureCGRect;
-        config.width = strongSelf.outputWidth;
-        config.height = strongSelf.outputHeight;
-        config.minimumFrameInterval = CMTimeMake(1, (int32_t)strongSelf.fps);
-        config.queueDepth = 3;
-        config.pixelFormat = strongSelf.capturePixelFormat;
-        config.showsCursor = strongSelf.recordCursor;
-
-        NSError *streamErr = nil;
-        SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:strongSelf];
-        [stream addStreamOutput:strongSelf type:SCStreamOutputTypeScreen sampleHandlerQueue:strongSelf.writerQueue error:&streamErr];
-        if (stream == nil || streamErr != nil) {
-            dispatch_async(strongSelf.writerQueue, ^{
-                if (strongSelf.isRecording && strongSelf.scStream == nil && strongSelf.frameTimer == nil) {
-                    [strongSelf startTimerCapture];
-                }
-            });
-            return;
-        }
-
-        [stream startCaptureWithCompletionHandler:^(NSError *startErr) {
-            dispatch_async(strongSelf.writerQueue, ^{
-                if (startErr != nil) {
-                    strongSelf.scStream = nil;
-                    if (strongSelf.isRecording && strongSelf.frameTimer == nil) {
-                        [strongSelf startTimerCapture];
-                    }
-                }
-            });
-        }];
-        strongSelf.scStream = stream;
     }];
-    return YES;
 }
 
-- (void)setupMicrophoneInputForWriter:(AVAssetWriter *)writer {
-    AVAuthorizationStatus authStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-    if (authStatus != AVAuthorizationStatusAuthorized) {
-        return;
+#pragma mark - Pictures
+
+/// Appends a frame at a host time. Frames that arrive faster than the file can take are dropped.
+- (BOOL)appendFrame:(CVPixelBufferRef)frame hostTime:(CMTime)host {
+    if (!_hasZero) {
+        _zero = host;
+        _hasZero = YES;
     }
-    AVCaptureDevice *micDevice = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
-    if (micDevice == nil) {
-        return;
-    }
-    NSError *inputErr = nil;
-    AVCaptureDeviceInput *deviceInput = [AVCaptureDeviceInput deviceInputWithDevice:micDevice error:&inputErr];
-    if (deviceInput == nil || inputErr != nil) {
-        return;
-    }
-
-    AVCaptureSession *session = [[AVCaptureSession alloc] init];
-    if (![session canAddInput:deviceInput]) {
-        return;
-    }
-    [session addInput:deviceInput];
-
-    AVCaptureAudioDataOutput *audioOutput = [[AVCaptureAudioDataOutput alloc] init];
-    [audioOutput setSampleBufferDelegate:self queue:self.writerQueue];
-    if (![session canAddOutput:audioOutput]) {
-        return;
-    }
-    [session addOutput:audioOutput];
-
-    NSDictionary *audioSettings = @{
-        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
-        AVSampleRateKey: @(44100.0),
-        AVNumberOfChannelsKey: @(1),
-        AVEncoderBitRateKey: @(128000)
-    };
-    AVAssetWriterInput *audioWriterInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
-                                                                              outputSettings:audioSettings];
-    audioWriterInput.expectsMediaDataInRealTime = YES;
-    if ([writer canAddInput:audioWriterInput]) {
-        [writer addInput:audioWriterInput];
-        self.audioInput = audioWriterInput;
-        self.audioSession = session;
-        self.audioOutput = audioOutput;
-    }
-}
-
-- (void)captureNextFrameOnQueue {
-    @autoreleasepool {
-        if (!self.isRecording || self.isPaused) {
-            return;
-        }
-        if (self.assetWriter.status != AVAssetWriterStatusWriting) {
-            return;
-        }
-
-        CFTimeInterval now = CACurrentMediaTime();
-        CFTimeInterval elapsed = MAX(0.0, (now - self.startTime) - self.totalPausedDuration);
-        int64_t tick = (int64_t)llround(elapsed * (double)self.fps);
-        if (tick <= self.lastFrameTick) {
-            tick = self.lastFrameTick + 1;
-        }
-
-        if (self.videoInput.isReadyForMoreMediaData) {
-            CMTime presentationTime = CMTimeMake(tick, (int32_t)self.fps);
-            if ([self appendFrameAtTime:presentationTime frameIndex:self.framesWritten]) {
-                self.lastFrameTick = tick;
-                self.framesWritten++;
-            }
-        }
-
-        NSInteger updateInterval = MAX(3, self.fps / 5);
-        if (self.onDurationUpdate != nil && (self.framesWritten == 1 || (self.framesWritten % updateInterval == 0))) {
-            void (^cb)(NSTimeInterval) = self.onDurationUpdate;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                cb(elapsed);
-            });
-        }
-    }
-}
-
-- (void)drawCursorInContext:(CGContextRef)ctx {
-    if (!self.recordCursor) {
-        return;
-    }
-
-    NSPoint mouseLoc = [NSEvent mouseLocation];
-    NSRect expandedArea = NSInsetRect(self.screenRect, -40, -40);
-    if (!NSPointInRect(mouseLoc, expandedArea)) {
-        self.hasLastCursorPoint = NO;
-        return;
-    }
-
-    CGFloat scaleX = (CGFloat)self.outputWidth / NSWidth(self.screenRect);
-    CGFloat scaleY = (CGFloat)self.outputHeight / NSHeight(self.screenRect);
-    CGPoint currPt = CGPointMake((mouseLoc.x - NSMinX(self.screenRect)) * scaleX,
-                                 (mouseLoc.y - NSMinY(self.screenRect)) * scaleY);
-
-    CGFloat cursorScale = (scaleX + scaleY) / 2.0;
-    CGFloat cursorSize = 22.0 * cursorScale;
-
-    // Subtle click halo when primary mouse button is pressed
-    NSUInteger buttons = [NSEvent pressedMouseButtons];
-    BOOL isPressed = (buttons & 1) != 0;
-    if (isPressed) {
-        CGContextSaveGState(ctx);
-        CGContextSetRGBFillColor(ctx, 0.18, 0.65, 0.98, 0.32);
-        CGContextSetRGBStrokeColor(ctx, 0.18, 0.65, 0.98, 0.85);
-        CGContextSetLineWidth(ctx, 1.5 * cursorScale);
-        CGFloat ringR = 14.0 * cursorScale;
-        CGRect clickRing = CGRectMake(currPt.x - ringR, currPt.y - ringR, ringR * 2.0, ringR * 2.0);
-        CGContextFillEllipseInRect(ctx, clickRing);
-        CGContextStrokeEllipseInRect(ctx, clickRing);
-        CGContextRestoreGState(ctx);
-    }
-
-    if (self.cursorMotionBlur && self.hasLastCursorPoint) {
-        CGFloat dx = currPt.x - self.lastCursorPoint.x;
-        CGFloat dy = currPt.y - self.lastCursorPoint.y;
-        CGFloat dist = hypot(dx, dy);
-
-        if (dist > 3.5) {
-            int steps = (int)MIN(7, MAX(2, dist / 22.0));
-            for (int i = 0; i < steps; i++) {
-                CGFloat t = (CGFloat)i / (CGFloat)steps;
-                CGPoint pt = CGPointMake(self.lastCursorPoint.x + dx * t, self.lastCursorPoint.y + dy * t);
-                CGFloat alpha = 0.12 + 0.48 * t;
-                DrawCursorAtContextPoint(ctx, pt, cursorSize, alpha);
-            }
-        }
-    }
-
-    DrawCursorAtContextPoint(ctx, currPt, cursorSize, 1.0);
-
-    self.lastCursorPoint = currPt;
-    self.hasLastCursorPoint = YES;
-}
-
-- (void)cleanupMotionBuffers {
-    if (self.motionPrevRawBuffer != NULL) {
-        free(self.motionPrevRawBuffer);
-        self.motionPrevRawBuffer = NULL;
-    }
-    self.hasMotionHistory = NO;
-    self.hasLastCursorPoint = NO;
-}
-
-- (BOOL)appendFrameAtTime:(CMTime)presentationTime frameIndex:(NSInteger)frameIndex {
-    CVPixelBufferPoolRef pool = self.pixelBufferAdaptor.pixelBufferPool;
-    CVPixelBufferRef pixelBuffer = NULL;
-    CVReturn status = kCVReturnError;
-    if (pool != NULL) {
-        status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer);
-    } else {
-        NSDictionary *attrs = @{
-            (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
-            (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES
-        };
-        status = CVPixelBufferCreate(kCFAllocatorDefault,
-                                     self.outputWidth,
-                                     self.outputHeight,
-                                     kCVPixelFormatType_32BGRA,
-                                     (__bridge CFDictionaryRef)attrs,
-                                     &pixelBuffer);
-    }
-    if (status != kCVReturnSuccess || pixelBuffer == NULL) {
+    CMTime time = [self fileTimeForHostTime:host];
+    if (CMTIME_IS_INVALID(time) || !_videoInput.isReadyForMoreMediaData ||
+        (CMTIME_IS_VALID(_lastVideoTime) && CMTimeCompare(time, _lastVideoTime) <= 0)) {
         return NO;
     }
-
-    CGWindowID belowID = self.excludeAboveWindowID;
-    CGWindowListOption listOption = (belowID != kCGNullWindowID)
-        ? kCGWindowListOptionOnScreenBelowWindow
-        : kCGWindowListOptionOnScreenOnly;
-    CGImageRef cgImage = CGWindowListCreateImage(
-        self.captureCGRect,
-        listOption,
-        belowID,
-        kCGWindowImageBestResolution | kCGWindowImageBoundsIgnoreFraming
-    );
-    if (cgImage == NULL && belowID != kCGNullWindowID) {
-        cgImage = CGWindowListCreateImage(
-            self.captureCGRect,
-            kCGWindowListOptionOnScreenOnly,
-            kCGNullWindowID,
-            kCGWindowImageBestResolution | kCGWindowImageBoundsIgnoreFraming
-        );
+    if (![_adaptor appendPixelBuffer:frame withPresentationTime:time]) {
+        return NO;
     }
-
-    CVPixelBufferLockBaseAddress(pixelBuffer, 0);
-    void *baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
-    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(
-        baseAddress,
-        self.outputWidth,
-        self.outputHeight,
-        8,
-        bytesPerRow,
-        colorSpace,
-        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst
-    );
-
-    if (ctx != NULL) {
-        if (cgImage != NULL) {
-            CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-            CGContextDrawImage(ctx, CGRectMake(0, 0, self.outputWidth, self.outputHeight), cgImage);
-        } else {
-            // Synthetic animated fallback (used when headless or in automated --videotest without TCC)
-            CGFloat t = (CGFloat)(frameIndex % 60) / 60.0;
-            CGContextSetRGBFillColor(ctx, 0.08, 0.11, 0.16, 1.0);
-            CGContextFillRect(ctx, CGRectMake(0, 0, self.outputWidth, self.outputHeight));
-            CGContextSetRGBFillColor(ctx, 0.14, 0.72, 0.82, 1.0);
-            CGFloat barW = MAX(24.0, (CGFloat)self.outputWidth * 0.25);
-            CGFloat barX = t * ((CGFloat)self.outputWidth - barW);
-            CGContextFillRect(ctx, CGRectMake(barX, self.outputHeight * 0.35, barW, self.outputHeight * 0.3));
+    _lastVideoTime = time;
+    if (_lastFrame != frame) {
+        CVPixelBufferRetain(frame);
+        if (_lastFrame != NULL) {
+            CVPixelBufferRelease(_lastFrame);
         }
-
-        // Apply motion-adaptive shutter blur across baseAddress
-        if (self.motionBlurMode != CSVideoMotionBlurModeOff &&
-            self.motionPrevRawBuffer != NULL) {
-            BOOL hasHist = self.hasMotionHistory;
-            ApplyMotionBlurToPixelBuffer((uint8_t *)baseAddress,
-                                         self.outputWidth,
-                                         self.outputHeight,
-                                         bytesPerRow,
-                                         self.motionPrevRawBuffer,
-                                         &hasHist,
-                                         self.motionBlurMode);
-            self.hasMotionHistory = hasHist;
-        }
-
-        // Draw mouse cursor with optional cursor motion blur
-        [self drawCursorInContext:ctx];
-
-        CGContextRelease(ctx);
+        _lastFrame = frame;
     }
-    CGColorSpaceRelease(colorSpace);
-    CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
-
-    if (cgImage != NULL) {
-        CGImageRelease(cgImage);
-    }
-
-    BOOL appended = [self.pixelBufferAdaptor appendPixelBuffer:pixelBuffer withPresentationTime:presentationTime];
-    CVPixelBufferRelease(pixelBuffer);
-    return appended;
+    return YES;
 }
 
-#pragma mark - Audio sample buffer delegate
-
-- (void)captureOutput:(AVCaptureOutput *)output
-didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
-       fromConnection:(AVCaptureConnection *)connection {
-    if (!self.isRecording || self.isPaused) {
+- (void)blurFrame:(CVPixelBufferRef)frame {
+    if (_blurHistory == NULL || CVPixelBufferGetPixelFormatType(frame) != kCVPixelFormatType_32BGRA) {
         return;
     }
-    if (self.assetWriter.status != AVAssetWriterStatusWriting) {
-        return;
-    }
-    if (self.audioInput == nil || !self.audioInput.isReadyForMoreMediaData) {
-        return;
-    }
-    if (!CMSampleBufferDataIsReady(sampleBuffer)) {
-        return;
-    }
-
-    CMTime sourcePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
-    if (!self.hasFirstAudioPTS) {
-        self.firstAudioSourcePTS = sourcePTS;
-        self.firstAudioWallOffset = MAX(0.0, CACurrentMediaTime() - self.startTime);
-        self.hasFirstAudioPTS = YES;
-    }
-
-    CMTime relativePTS = CMTimeSubtract(sourcePTS, self.firstAudioSourcePTS);
-    CMTime pausedCM = CMTimeMakeWithSeconds(self.totalPausedDuration, sourcePTS.timescale > 0 ? sourcePTS.timescale : 44100);
-    CMTime offsetCM = CMTimeMakeWithSeconds(self.firstAudioWallOffset, sourcePTS.timescale > 0 ? sourcePTS.timescale : 44100);
-    CMTime adjustedPTS = CMTimeAdd(CMTimeSubtract(relativePTS, pausedCM), offsetCM);
-    if (CMTimeCompare(adjustedPTS, kCMTimeZero) < 0) {
-        adjustedPTS = kCMTimeZero;
-    }
-
-    CMSampleTimingInfo timingInfo;
-    timingInfo.duration = CMSampleBufferGetDuration(sampleBuffer);
-    timingInfo.presentationTimeStamp = adjustedPTS;
-    timingInfo.decodeTimeStamp = kCMTimeInvalid;
-
-    CMSampleBufferRef adjustedBuffer = NULL;
-    OSStatus status = CMSampleBufferCreateCopyWithNewTiming(
-        kCFAllocatorDefault,
-        sampleBuffer,
-        1,
-        &timingInfo,
-        &adjustedBuffer
-    );
-    if (status == noErr && adjustedBuffer != NULL) {
-        [self.audioInput appendSampleBuffer:adjustedBuffer];
-        CFRelease(adjustedBuffer);
-    }
+    CVPixelBufferLockBaseAddress(frame, 0);
+    ApplyMotionBlurToPixelBuffer(CVPixelBufferGetBaseAddress(frame), (size_t)_width, (size_t)_height,
+                                 CVPixelBufferGetBytesPerRow(frame), _blurHistory, &_hasBlurHistory, self.options.motionBlur);
+    CVPixelBufferUnlockBaseAddress(frame, 0);
 }
 
-#pragma mark - ScreenCaptureKit stream delegate & output
-
-- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer ofType:(SCStreamOutputType)type API_AVAILABLE(macos(12.3)) {
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type API_AVAILABLE(macos(12.3)) {
+    if (!self.isRecording || self.isPaused || _writer.status != AVAssetWriterStatusWriting || !CMSampleBufferDataIsReady(sample)) {
+        return;
+    }
     if (type != SCStreamOutputTypeScreen) {
+        [self appendAudio:sample hostTime:CMSampleBufferGetPresentationTimeStamp(sample) to:_systemInput last:&_lastSystemTime];
         return;
     }
-    @autoreleasepool {
-        if (!self.isRecording || self.isPaused) {
-            return;
-        }
-        if (self.assetWriter.status != AVAssetWriterStatusWriting) {
-            return;
-        }
-        if (!CMSampleBufferDataIsReady(sampleBuffer)) {
-            return;
-        }
-
-        CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
-        if (pixelBuffer == NULL) {
-            return;
-        }
-
-        CMTime sourcePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
-        if (!self.hasFirstVideoPTS) {
-            self.firstVideoPTS = sourcePTS;
-            self.hasFirstVideoPTS = YES;
-        }
-
-        CMTime relPTS = CMTimeSubtract(sourcePTS, self.firstVideoPTS);
-        if (self.totalPausedDuration > 0.0) {
-            CMTime pausedCM = CMTimeMakeWithSeconds(self.totalPausedDuration, sourcePTS.timescale > 0 ? sourcePTS.timescale : 60000);
-            relPTS = CMTimeSubtract(relPTS, pausedCM);
-        }
-        if (CMTimeCompare(relPTS, kCMTimeZero) < 0) {
-            relPTS = kCMTimeZero;
-        }
-        if (self.hasLastAppendedPTS && CMTimeCompare(relPTS, self.lastAppendedPTS) <= 0) {
-            relPTS = CMTimeAdd(self.lastAppendedPTS, CMTimeMake(1, (int32_t)(self.fps > 0 ? self.fps : 60)));
-        }
-
-        if (self.videoInput.isReadyForMoreMediaData) {
-            if (self.motionBlurMode != CSVideoMotionBlurModeOff &&
-                self.motionPrevRawBuffer != NULL) {
-                CVPixelBufferLockBaseAddress(pixelBuffer, 0);
-                void *baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
-                size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
-                BOOL hasHist = self.hasMotionHistory;
-                ApplyMotionBlurToPixelBuffer((uint8_t *)baseAddress,
-                                             self.outputWidth,
-                                             self.outputHeight,
-                                             bytesPerRow,
-                                             self.motionPrevRawBuffer,
-                                             &hasHist,
-                                             self.motionBlurMode);
-                self.hasMotionHistory = hasHist;
-                CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
-            }
-
-            if ([self.pixelBufferAdaptor appendPixelBuffer:pixelBuffer withPresentationTime:relPTS]) {
-                self.lastAppendedPTS = relPTS;
-                self.hasLastAppendedPTS = YES;
-                self.framesWritten++;
-            }
-        }
-
-        NSInteger updateInterval = MAX(3, self.fps / 5);
-        if (self.onDurationUpdate != nil && (self.framesWritten == 1 || (self.framesWritten % updateInterval == 0))) {
-            CFTimeInterval now = CACurrentMediaTime();
-            CFTimeInterval elapsed = MAX(0.0, (now - self.startTime) - self.totalPausedDuration);
-            void (^cb)(NSTimeInterval) = self.onDurationUpdate;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                cb(elapsed);
-            });
-        }
+    // Nil when nothing on screen changed. The gap is fine: the previous frame simply lasts longer.
+    CVPixelBufferRef frame = CMSampleBufferGetImageBuffer(sample);
+    if (frame != NULL) {
+        [self blurFrame:frame];
+        [self appendFrame:frame hostTime:CMSampleBufferGetPresentationTimeStamp(sample)];
     }
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error API_AVAILABLE(macos(12.3)) {
-    if (error != nil) {
-        dispatch_async(self.writerQueue, ^{
-            if (self.isRecording && self.frameTimer == nil) {
-                [self startTimerCapture];
+    dispatch_async(_queue, ^{
+        if (self->_stream != stream || !self.isRecording) {
+            return;
+        }
+        // The user ended it from the macOS menu bar, or the display went away. Keep what we have.
+        self->_stream = nil;
+        void (^block)(void) = self.onInterrupted;
+        if (block != nil) {
+            dispatch_async(dispatch_get_main_queue(), block);
+        }
+    });
+}
+
+/// Older systems, and automated tests, take plain screenshots on a timer.
+- (void)startFrameTimer {
+    if (_frameTimer != nil) {
+        return;
+    }
+    // This path draws into RGB buffers only.
+    if (_pixelFormat != kCVPixelFormatType_32BGRA) {
+        _pixelFormat = kCVPixelFormatType_32BGRA;
+    }
+    _frameTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    dispatch_source_set_timer(_frameTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / (uint64_t)self.options.framesPerSecond, NSEC_PER_MSEC);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(_frameTimer, ^{ [weakSelf captureFrameOnTimer]; });
+    dispatch_resume(_frameTimer);
+}
+
+- (void)captureFrameOnTimer {
+    if (!self.isRecording || self.isPaused || _writer.status != AVAssetWriterStatusWriting) {
+        return;
+    }
+    @autoreleasepool {
+        CMTime now = HostNow();
+        CVPixelBufferRef frame = NULL;
+        NSDictionary *attributes = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES};
+        if (CVPixelBufferCreate(NULL, (size_t)_width, (size_t)_height, kCVPixelFormatType_32BGRA,
+                                (__bridge CFDictionaryRef)attributes, &frame) != kCVReturnSuccess) {
+            return;
+        }
+        CGImageRef image = CGWindowListCreateImage(_captureRect, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
+                                                   kCGWindowImageBestResolution);
+        CVPixelBufferLockBaseAddress(frame, 0);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(frame), (size_t)_width, (size_t)_height, 8,
+                                                     CVPixelBufferGetBytesPerRow(frame), space,
+                                                     kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst);
+        CGColorSpaceRelease(space);
+        if (context != NULL) {
+            if (image != NULL) {
+                CGContextDrawImage(context, CGRectMake(0, 0, _width, _height), image);
+            } else {
+                // No permission (CI): a moving bar, so tests still have something to encode.
+                CGFloat x = fmod(CMTimeGetSeconds(now), 1.0) * _width * 0.75;
+                CGContextSetRGBFillColor(context, 0.06, 0.08, 0.08, 1.0);
+                CGContextFillRect(context, CGRectMake(0, 0, _width, _height));
+                CGContextSetRGBFillColor(context, 0.17, 0.77, 0.68, 1.0);
+                CGContextFillRect(context, CGRectMake(x, _height * 0.35, _width * 0.25, _height * 0.3));
             }
-        });
+            if (self.options.showsCursor) {
+                NSPoint mouse = [NSEvent mouseLocation];
+                CGFloat s = _width / NSWidth(self.screenRect);
+                DrawCursorAtContextPoint(context, CGPointMake((mouse.x - NSMinX(self.screenRect)) * s,
+                                                              (mouse.y - NSMinY(self.screenRect)) * s), 22.0 * s, 1.0);
+            }
+            CGContextRelease(context);
+        }
+        CVPixelBufferUnlockBaseAddress(frame, 0);
+        CGImageRelease(image);
+        [self blurFrame:frame];
+        [self appendFrame:frame hostTime:now];
+        CVPixelBufferRelease(frame);
     }
 }
 
-#pragma mark - Pause / Resume / Stop / Cancel
+#pragma mark - Sound
+
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
+    if (!self.isRecording || self.isPaused || _writer.status != AVAssetWriterStatusWriting || !CMSampleBufferDataIsReady(sample)) {
+        return;
+    }
+    CMTime time = CMSampleBufferGetPresentationTimeStamp(sample);
+    CMClockRef clock = _micSession.masterClock;
+    if (clock != NULL) {
+        time = CMSyncConvertTime(time, clock, CMClockGetHostTimeClock());
+    }
+    [self appendAudio:sample hostTime:time to:_micInput last:&_lastMicTime];
+}
+
+- (void)appendAudio:(CMSampleBufferRef)sample hostTime:(CMTime)host to:(AVAssetWriterInput *)input last:(CMTime *)last {
+    CMTime time = [self fileTimeForHostTime:host];
+    if (input == nil || CMTIME_IS_INVALID(time) || !input.isReadyForMoreMediaData ||
+        (CMTIME_IS_VALID(*last) && CMTimeCompare(time, *last) < 0)) {
+        return;
+    }
+    CMItemCount count = 0;
+    CMSampleBufferGetSampleTimingInfoArray(sample, 0, NULL, &count);
+    if (count < 1) {
+        return;
+    }
+    CMSampleTimingInfo *timing = calloc((size_t)count, sizeof(CMSampleTimingInfo));
+    CMSampleBufferGetSampleTimingInfoArray(sample, count, timing, &count);
+    CMTime shift = CMTimeSubtract(time, timing[0].presentationTimeStamp);
+    for (CMItemCount i = 0; i < count; i++) {
+        timing[i].presentationTimeStamp = CMTimeAdd(timing[i].presentationTimeStamp, shift);
+        timing[i].decodeTimeStamp = kCMTimeInvalid;
+    }
+    CMSampleBufferRef moved = NULL;
+    if (CMSampleBufferCreateCopyWithNewTiming(NULL, sample, count, timing, &moved) == noErr && moved != NULL) {
+        if ([input appendSampleBuffer:moved]) {
+            *last = CMTimeAdd(time, CMSampleBufferGetDuration(sample));
+        }
+        CFRelease(moved);
+    }
+    free(timing);
+}
+
+#pragma mark - Pause, stop, cancel
 
 - (void)pauseRecording {
-    dispatch_sync(self.writerQueue, ^{
-        if (!self.isRecording || self.isPaused) {
-            return;
+    dispatch_sync(_queue, ^{
+        if (self.isRecording && !self.isPaused) {
+            self->_pauseStarted = HostNow();
+            self.isPaused = YES;
         }
-        self.isPaused = YES;
-        self.pauseStartTime = CACurrentMediaTime();
     });
 }
 
 - (void)resumeRecording {
-    dispatch_sync(self.writerQueue, ^{
-        if (!self.isRecording || !self.isPaused) {
-            return;
+    dispatch_sync(_queue, ^{
+        if (self.isRecording && self.isPaused) {
+            // Before the first frame there is nothing to take the pause out of.
+            if (self->_hasZero) {
+                self->_pausedTotal = CMTimeAdd(self->_pausedTotal, CMTimeSubtract(HostNow(), self->_pauseStarted));
+            }
+            self.isPaused = NO;
         }
-        CFTimeInterval pausedDelta = MAX(0.0, CACurrentMediaTime() - self.pauseStartTime);
-        self.totalPausedDuration += pausedDelta;
-        self.pauseStartTime = 0.0;
-        self.isPaused = NO;
     });
 }
 
-- (void)stopRecordingWithCompletion:(VideoRecorderCompletionBlock)completion {
-    dispatch_async(self.writerQueue, ^{
-        if (!self.isRecording) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) {
-                    completion(nil, [NSError errorWithDomain:@"com.choxieshoot.videorecorder"
-                                                        code:103
-                                                    userInfo:@{NSLocalizedDescriptionKey: @"Recorder is not active."}]);
-                }
-            });
+/// Stops every source, then calls `block` on the queue once nothing more can arrive.
+- (void)shutDownSourcesThen:(dispatch_block_t)block {
+    if (_frameTimer != nil) {
+        dispatch_source_cancel(_frameTimer);
+        _frameTimer = nil;
+    }
+    [_micSession stopRunning];
+    _micSession = nil;
+    if (_stream != nil) {
+        if (@available(macOS 12.3, *)) {
+            SCStream *stream = _stream;
+            _stream = nil;
+            [stream stopCaptureWithCompletionHandler:^(NSError *error) { dispatch_async(self->_queue, block); }];
             return;
         }
+    }
+    block();
+}
 
-        if (self.isPaused) {
-            CFTimeInterval pausedDelta = MAX(0.0, CACurrentMediaTime() - self.pauseStartTime);
-            self.totalPausedDuration += pausedDelta;
-            self.isPaused = NO;
+- (void)releaseWriter {
+    _writer = nil;
+    _videoInput = _micInput = _systemInput = nil;
+    _adaptor = nil;
+    if (_lastFrame != NULL) {
+        CVPixelBufferRelease(_lastFrame);
+        _lastFrame = NULL;
+    }
+    free(_blurHistory);
+    _blurHistory = NULL;
+}
+
+- (void)stopRecordingWithCompletion:(VideoRecorderCompletionBlock)completion {
+    dispatch_async(_queue, ^{
+        void (^finish)(NSURL *, NSError *) = ^(NSURL *url, NSError *error) {
+            [self releaseWriter];
+            if (url == nil && self.outputURL != nil) {
+                [[NSFileManager defaultManager] removeItemAtURL:self.outputURL error:nil];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(url, error); });
+        };
+        if (!self.isRecording) {
+            finish(nil, RecorderError(103, @"Nothing is being recorded."));
+            return;
         }
+        CMTime end = self.isPaused ? self->_pauseStarted : HostNow();
         self.isRecording = NO;
-
-        if (self.frameTimer != nil) {
-            dispatch_source_cancel(self.frameTimer);
-            self.frameTimer = nil;
-        }
-
-        if (self.audioSession != nil && self.audioSession.isRunning) {
-            [self.audioSession stopRunning];
-        }
-        self.audioSession = nil;
-        self.audioOutput = nil;
-
-        void (^finalizeAssetWriter)(void) = ^{
-            // Ensure at least 2 frames are present so even very short clips play cleanly
-            while (self.framesWritten < 2 && self.assetWriter.status == AVAssetWriterStatusWriting && self.videoInput.isReadyForMoreMediaData) {
-                int64_t tick = self.lastFrameTick + 1;
-                if ([self appendFrameAtTime:CMTimeMake(tick, (int32_t)self.fps) frameIndex:self.framesWritten]) {
-                    self.lastFrameTick = tick;
-                    self.framesWritten++;
-                } else {
-                    break;
-                }
-            }
-
-            if (self.videoInput != nil) {
-                [self.videoInput markAsFinished];
-            }
-            if (self.audioInput != nil) {
-                [self.audioInput markAsFinished];
-            }
-
-            AVAssetWriter *writer = self.assetWriter;
-            NSURL *outURL = self.outputURL;
-            if (writer == nil || writer.status != AVAssetWriterStatusWriting) {
-                NSError *err = writer.error ?: [NSError errorWithDomain:@"com.choxieshoot.videorecorder"
-                                                                   code:104
-                                                               userInfo:@{NSLocalizedDescriptionKey: @"Writer was not in writing state."}];
-                [self cleanupMotionBuffers];
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) {
-                        completion(nil, err);
-                    }
-                });
+        self.isPaused = NO;
+        [self shutDownSourcesThen:^{
+            if (!self->_hasZero || self->_lastFrame == NULL || self->_writer.status != AVAssetWriterStatusWriting) {
+                finish(nil, self->_writer.error ?: RecorderError(104, @"The recording was too short to contain any picture."));
                 return;
             }
-
+            // If the screen was still at the end, no frame marks it. Repeat the last one so the length is right.
+            for (int i = 0; i < 50 && !self->_videoInput.isReadyForMoreMediaData; i++) {
+                usleep(2000);
+            }
+            [self appendFrame:self->_lastFrame hostTime:end];
+            [self->_videoInput markAsFinished];
+            [self->_micInput markAsFinished];
+            [self->_systemInput markAsFinished];
+            CMTime endTime = [self fileTimeForHostTime:end];
+            CMTime minimum = CMTimeAdd(self->_lastVideoTime, CMTimeMake(1, 60));
+            [self->_writer endSessionAtSourceTime:CMTIME_IS_VALID(endTime) ? CMTimeMaximum(endTime, minimum) : minimum];
+            AVAssetWriter *writer = self->_writer;
             [writer finishWritingWithCompletionHandler:^{
-                NSError *finishErr = writer.error;
-                BOOL ok = (writer.status == AVAssetWriterStatusCompleted && finishErr == nil);
-                self.pixelBufferAdaptor = nil;
-                self.videoInput = nil;
-                self.audioInput = nil;
-                self.assetWriter = nil;
-                self.onDurationUpdate = nil;
-                [self cleanupMotionBuffers];
-                malloc_zone_pressure_relief(NULL, 0);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) {
-                        completion(ok ? outURL : nil, finishErr);
-                    }
+                dispatch_async(self->_queue, ^{
+                    BOOL ok = writer.status == AVAssetWriterStatusCompleted;
+                    finish(ok ? self.outputURL : nil, ok ? nil : writer.error);
                 });
             }];
-        };
-
-        if (self.scStream != nil) {
-            id streamObj = self.scStream;
-            self.scStream = nil;
-            if (@available(macOS 12.3, *)) {
-                SCStream *stream = (SCStream *)streamObj;
-                [stream stopCaptureWithCompletionHandler:^(NSError * _Nullable stopErr) {
-                    dispatch_async(self.writerQueue, ^{
-                        finalizeAssetWriter();
-                    });
-                }];
-                return;
-            }
-        }
-        finalizeAssetWriter();
+        }];
     });
 }
 
 - (void)cancelRecording {
-    dispatch_async(self.writerQueue, ^{
+    dispatch_async(_queue, ^{
         self.isRecording = NO;
         self.isPaused = NO;
-        if (self.scStream != nil) {
-            id streamObj = self.scStream;
-            self.scStream = nil;
-            if (@available(macOS 12.3, *)) {
-                SCStream *stream = (SCStream *)streamObj;
-                [stream stopCaptureWithCompletionHandler:nil];
+        [self shutDownSourcesThen:^{
+            if (self->_writer.status == AVAssetWriterStatusWriting) {
+                [self->_writer cancelWriting];
             }
-        }
-        if (self.frameTimer != nil) {
-            dispatch_source_cancel(self.frameTimer);
-            self.frameTimer = nil;
-        }
-        if (self.audioSession != nil && self.audioSession.isRunning) {
-            [self.audioSession stopRunning];
-        }
-        self.audioSession = nil;
-        self.audioOutput = nil;
-        if (self.assetWriter != nil && self.assetWriter.status == AVAssetWriterStatusWriting) {
-            [self.assetWriter cancelWriting];
-        }
-        self.pixelBufferAdaptor = nil;
-        self.videoInput = nil;
-        self.audioInput = nil;
-        self.assetWriter = nil;
-        self.onDurationUpdate = nil;
-        [self cleanupMotionBuffers];
-        if (self.outputURL != nil) {
-            [[NSFileManager defaultManager] removeItemAtURL:self.outputURL error:nil];
-        }
-        malloc_zone_pressure_relief(NULL, 0);
+            [self releaseWriter];
+            if (self.outputURL != nil) {
+                [[NSFileManager defaultManager] removeItemAtURL:self.outputURL error:nil];
+            }
+        }];
     });
 }
 

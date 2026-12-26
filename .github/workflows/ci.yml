@@ -2,28 +2,28 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+
+permissions:
+  contents: read
 
 jobs:
-  build-and-test:
+  test:
     runs-on: macos-latest
-
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build Choxieshoot (.app and .dmg)
+      - uses: actions/checkout@v5
+      - name: Test
+        run: ./build.sh --test
+      - name: Build
+        run: ./build.sh --release
+      - name: Keep the app small
         run: |
-          chmod +x ./build.sh
-          ./build.sh
-
-      - name: Run Self-Tests
-        run: |
-          B="build/Choxieshoot.app/Contents/MacOS/Choxieshoot"
-          "$B" --selftest
-          "$B" --drawtest
-          "$B" --copytest
-          "$B" --savetest
-          "$B" --videotest
+          size=$(stat -f %z build/Choxieshoot.dmg)
+          echo "DMG is $size bytes"
+          test "$size" -lt 1048576
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Choxieshoot
+          path: build/Choxieshoot.dmg

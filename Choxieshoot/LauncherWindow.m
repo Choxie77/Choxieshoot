@@ -1,495 +1,180 @@
 #import "LauncherWindow.h"
+#import "AppDelegate.h"
+#import "CSControls.h"
+#import "CSShortcut.h"
 #import "CSTheme.h"
-#import "CSHoverTooltip.h"
-#import <malloc/malloc.h>
 
-@interface LauncherWindow () <NSWindowDelegate>
+static const CGFloat kWidth = 380.0;
+static const CGFloat kPad = 20.0;
 
-@property (nonatomic, copy) LauncherActionBlock newCaptureBlock;
-@property (nonatomic, copy) LauncherActionBlock delayedBlock;
-@property (nonatomic, copy) LauncherActionBlock fullScreenBlock;
-@property (nonatomic, copy) LauncherActionBlock grantBlock;
-@property (nonatomic, copy) LauncherActionBlock checkBlock;
-@property (nonatomic, copy) LauncherActionBlock restartBlock;
-@property (nonatomic, copy) LauncherActionBlock resetBlock;
+@implementation LauncherWindow {
+    __weak id _target;
+    NSInteger _delay;
+    NSInteger _granted;  // -1 until known
+    NSView *_permissionCard;
+}
 
-@property (nonatomic, strong) NSView *permissionSection;
-@property (nonatomic, strong) NSView *statusDot;
-@property (nonatomic, strong) NSTextField *statusLabel;
-@property (nonatomic, strong) NSTextField *detailLabel;
-@property (nonatomic, strong) NSButton *grantButton;
-@property (nonatomic, strong) NSButton *checkButton;
-@property (nonatomic, strong) NSButton *delayedButton;
-@property (nonatomic) BOOL granted;
-
-@end
-
-@implementation LauncherWindow
-
-- (instancetype)initWithNewCapture:(LauncherActionBlock)newCapture
-                     delayedCapture:(LauncherActionBlock)delayed
-                        fullScreen:(LauncherActionBlock)fullScreen
-                   grantPermission:(LauncherActionBlock)grant
-                     checkPermission:(LauncherActionBlock)check
-                        restartBlock:(LauncherActionBlock)restart
-                          resetBlock:(LauncherActionBlock)reset {
-    NSRect contentRect = NSMakeRect(0, 0, 480, 368);
-    self = [super initWithContentRect:contentRect
-                            styleMask:(NSWindowStyleMaskTitled |
-                                       NSWindowStyleMaskClosable |
-                                       NSWindowStyleMaskMiniaturizable |
-                                       NSWindowStyleMaskFullSizeContentView |
-                                       NSWindowStyleMaskNonactivatingPanel)
-                              backing:NSBackingStoreBuffered
-                                defer:NO];
+- (instancetype)initWithTarget:(id)target delaySeconds:(NSInteger)delaySeconds {
+    self = [super initWithContentRect:NSMakeRect(0, 0, kWidth, 300.0)
+                            styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView)
+                              backing:NSBackingStoreBuffered defer:NO];
     if (self == nil) {
         return nil;
     }
-
+    _target = target;
+    _delay = delaySeconds;
+    _granted = -1;
     self.title = @"Choxieshoot";
     self.titlebarAppearsTransparent = YES;
     self.titleVisibility = NSWindowTitleHidden;
-    self.floatingPanel = NO;
-    self.becomesKeyOnlyIfNeeded = NO;
-    self.worksWhenModal = YES;
     self.hidesOnDeactivate = NO;
-    self.level = NSNormalWindowLevel;
-    self.movableByWindowBackground = YES;
+    self.floatingPanel = NO;
     self.releasedWhenClosed = NO;
-    self.opaque = YES;
+    self.movableByWindowBackground = YES;
     self.backgroundColor = [CSTheme surface];
-    self.acceptsMouseMovedEvents = YES;
-    self.collectionBehavior = NSWindowCollectionBehaviorDefault;
-    self.delegate = self;
-    [self enableTrafficLightMinimizeButton];
-
-    _newCaptureBlock = [newCapture copy];
-    _delayedBlock = [delayed copy];
-    _fullScreenBlock = [fullScreen copy];
-    _grantBlock = [grant copy];
-    _checkBlock = [check copy];
-    _restartBlock = [restart copy];
-    _resetBlock = [reset copy];
-
-    NSView *root = [[NSView alloc] initWithFrame:contentRect];
-    root.wantsLayer = YES;
-    root.layer.backgroundColor = [CSTheme surface].CGColor;
-    self.contentView = root;
-
-    [self buildContentInView:root];
-    [self updateScreenRecordingGranted:NO];
+    self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace;
     return self;
 }
 
-- (NSTextField *)labelWithString:(NSString *)string
-                            font:(NSFont *)font
-                           color:(NSColor *)color
-                           frame:(NSRect)frame {
-    NSTextField *label = [NSTextField labelWithString:string];
-    label.font = font;
-    label.textColor = color;
-    label.frame = frame;
-    label.lineBreakMode = NSLineBreakByTruncatingTail;
-    return label;
-}
+- (BOOL)canBecomeKeyWindow { return YES; }
 
-- (NSButton *)actionButtonWithTitle:(NSString *)title symbol:(nullable NSString *)symbolName frame:(NSRect)frame action:(SEL)action {
-    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
-    button.bezelStyle = NSBezelStyleRounded;
-    button.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    if (symbolName != nil) {
-        NSImage *img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:title];
-        if (img != nil) {
-            button.image = img;
-            button.imagePosition = NSImageLeading;
-        }
-    }
+- (NSString *)hintFor:(CSHotKeyAction)action { return [[CSShortcut shortcutForAction:action] displayString] ?: @""; }
+
+- (CSButton *)row:(NSString *)title symbol:(NSString *)symbol hint:(NSString *)hint action:(SEL)action frame:(NSRect)frame {
+    CSButton *button = [CSButton buttonWithTitle:title symbol:symbol kind:CSButtonKindGhost target:_target action:action];
+    button.alignsLeft = YES;
+    button.hint = hint;
+    button.symbolSize = 13.0;
+    button.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
     button.frame = frame;
     return button;
 }
 
-- (NSView *)makeHairlineAtY:(CGFloat)y width:(CGFloat)width color:(NSColor *)color {
-    NSView *line = [[NSView alloc] initWithFrame:NSMakeRect(24.0, y, width, 1.0)];
-    line.wantsLayer = YES;
-    line.layer.backgroundColor = color.CGColor;
-    return line;
-}
-
-- (void)addShortcutRowWithKey:(NSString *)keycap
-                        label:(NSString *)text
-                       origin:(NSPoint)origin
-                       inView:(NSView *)parent {
-    NSTextField *keyLbl = [NSTextField labelWithString:keycap];
-    keyLbl.font = [NSFont monospacedSystemFontOfSize:10.5 weight:NSFontWeightMedium];
-    keyLbl.textColor = [CSTheme text];
-    keyLbl.alignment = NSTextAlignmentCenter;
-    keyLbl.wantsLayer = YES;
-    keyLbl.layer.backgroundColor = [CSTheme pillSurface].CGColor;
-    keyLbl.layer.cornerRadius = CSRadiusSmall;
-    keyLbl.layer.borderWidth = 1.0;
-    keyLbl.layer.borderColor = [CSTheme subtleBorder].CGColor;
-    keyLbl.frame = NSMakeRect(origin.x, origin.y, 48.0, 18.0);
-    [parent addSubview:keyLbl];
-
-    NSTextField *desc = [self labelWithString:text
-                                         font:[NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular]
-                                        color:[CSTheme mutedText]
-                                        frame:NSMakeRect(origin.x + 56.0, origin.y + 1.0, 152.0, 16.0)];
-    [parent addSubview:desc];
-}
-
-- (void)buildContentInView:(NSView *)content {
-    // Header block (below traffic lights, crisp 4pt/8pt grid)
-    NSView *heroBadge = [[NSView alloc] initWithFrame:NSMakeRect(24, 286, 38, 38)];
-    heroBadge.wantsLayer = YES;
-    heroBadge.layer.backgroundColor = [CSTheme pillSurface].CGColor;
-    heroBadge.layer.cornerRadius = CSRadiusMedium;
-    heroBadge.layer.borderWidth = 1.0;
-    heroBadge.layer.borderColor = [CSTheme border].CGColor;
-
-    NSImageView *heroIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(8, 8, 22, 22)];
-    NSImage *camImg = [NSImage imageWithSystemSymbolName:@"camera.viewfinder" accessibilityDescription:@"Choxieshoot"];
-    if (camImg != nil) {
-        heroIcon.image = camImg;
-        heroIcon.contentTintColor = [CSTheme accent];
+- (void)setPermissionGranted:(BOOL)granted {
+    if (_granted == (NSInteger)granted) {
+        return;
     }
-    [heroBadge addSubview:heroIcon];
-    [content addSubview:heroBadge];
-
-    NSTextField *heading = [self labelWithString:@""
-                                            font:[NSFont systemFontOfSize:19 weight:NSFontWeightBold]
-                                           color:[CSTheme text]
-                                           frame:NSMakeRect(74, 304, 382, 24)];
-    heading.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Choxieshoot" attributes:@{
-        NSFontAttributeName: [NSFont systemFontOfSize:19 weight:NSFontWeightBold],
-        NSForegroundColorAttributeName: [CSTheme text],
-        NSKernAttributeName: @(-0.35)
-    }];
-    [content addSubview:heading];
-
-    NSTextField *subtitle = [self labelWithString:@"Local screenshots and screen recordings for macOS."
-                                             font:[NSFont systemFontOfSize:12 weight:NSFontWeightRegular]
-                                            color:[CSTheme mutedText]
-                                            frame:NSMakeRect(74, 285, 382, 17)];
-    [content addSubview:subtitle];
-
-    // Primary capture row (only Screenshot carries accent fill)
-    NSButton *newButton = [self actionButtonWithTitle:@"Screenshot"
-                                               symbol:@"viewfinder"
-                                                frame:NSMakeRect(24, 232, 152, 34)
-                                               action:@selector(newCaptureClicked:)];
-    newButton.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
-    newButton.bezelColor = [CSTheme accent];
-    newButton.keyEquivalent = @"\r";
-    [content addSubview:newButton];
-
-    NSButton *videoButton = [self actionButtonWithTitle:@"Record video"
-                                                 symbol:@"video.fill"
-                                                  frame:NSMakeRect(184, 232, 136, 34)
-                                                 action:@selector(recordVideoClicked:)];
-    [content addSubview:videoButton];
-
-    NSButton *editVideoButton = [self actionButtonWithTitle:@"Edit video…"
-                                                     symbol:@"film"
-                                                      frame:NSMakeRect(328, 232, 128, 34)
-                                                     action:@selector(openVideoClicked:)];
-    [content addSubview:editVideoButton];
-
-    // Secondary capture row
-    self.delayedButton = [self actionButtonWithTitle:@"3s delay"
-                                              symbol:@"timer"
-                                               frame:NSMakeRect(24, 196, 212, 28)
-                                              action:@selector(delayedClicked:)];
-    [content addSubview:self.delayedButton];
-
-    NSButton *fullButton = [self actionButtonWithTitle:@"Full screen"
-                                                symbol:@"macwindow"
-                                                 frame:NSMakeRect(244, 196, 212, 28)
-                                                action:@selector(fullScreenClicked:)];
-    [content addSubview:fullButton];
-
-    [content addSubview:[self makeHairlineAtY:178 width:432 color:[CSTheme border]]];
-
-    // Screen Recording permission status (flat layout grouped by space + hairline)
-    self.permissionSection = [[NSView alloc] initWithFrame:NSMakeRect(20, 82, 440, 88)];
-    self.permissionSection.wantsLayer = YES;
-    self.permissionSection.layer.cornerRadius = CSRadiusMedium;
-    [content addSubview:self.permissionSection];
-
-    self.statusDot = [[NSView alloc] initWithFrame:NSMakeRect(4, 65, 8, 8)];
-    self.statusDot.wantsLayer = YES;
-    self.statusDot.layer.cornerRadius = 4.0;
-    [self.permissionSection addSubview:self.statusDot];
-
-    self.statusLabel = [self labelWithString:@"Checking Screen Recording access"
-                                        font:[NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold]
-                                       color:[CSTheme text]
-                                       frame:NSMakeRect(18, 60, 290, 18)];
-    [self.permissionSection addSubview:self.statusLabel];
-
-    self.detailLabel = [self labelWithString:@""
-                                        font:[NSFont systemFontOfSize:11 weight:NSFontWeightRegular]
-                                       color:[CSTheme mutedText]
-                                       frame:NSMakeRect(4, 14, 304, 40)];
-    self.detailLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    self.detailLabel.maximumNumberOfLines = 2;
-    [self.permissionSection addSubview:self.detailLabel];
-
-    self.grantButton = [self actionButtonWithTitle:@"Grant Access"
-                                            symbol:nil
-                                             frame:NSMakeRect(316, 56, 120, 26)
-                                            action:@selector(grantClicked:)];
-    self.grantButton.controlSize = NSControlSizeSmall;
-    self.grantButton.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
-    [self.permissionSection addSubview:self.grantButton];
-
-    self.checkButton = [self actionButtonWithTitle:@"Check again"
-                                            symbol:nil
-                                             frame:NSMakeRect(316, 28, 120, 22)
-                                            action:@selector(checkClicked:)];
-    self.checkButton.controlSize = NSControlSizeSmall;
-    self.checkButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
-    [self.permissionSection addSubview:self.checkButton];
-
-    NSButton *restartButton = [self actionButtonWithTitle:@"Restart"
-                                                   symbol:nil
-                                                    frame:NSMakeRect(316, 2, 58, 22)
-                                                   action:@selector(restartClicked:)];
-    restartButton.controlSize = NSControlSizeSmall;
-    restartButton.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
-    [self.permissionSection addSubview:restartButton];
-
-    NSButton *resetButton = [self actionButtonWithTitle:@"Reset"
-                                                 symbol:nil
-                                                  frame:NSMakeRect(378, 2, 58, 22)
-                                                 action:@selector(resetClicked:)];
-    resetButton.controlSize = NSControlSizeSmall;
-    resetButton.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
-    [self.permissionSection addSubview:resetButton];
-
-    [content addSubview:[self makeHairlineAtY:72 width:432 color:[CSTheme subtleBorder]]];
-
-    // Compact 2x2 shortcut reference footer (no middle dots)
-    [self addShortcutRowWithKey:@"⌘⇧2" label:@"Capture or stop video" origin:NSMakePoint(24, 42) inView:content];
-    [self addShortcutRowWithKey:@"Tab" label:@"Switch Photo / Video" origin:NSMakePoint(24, 18) inView:content];
-    [self addShortcutRowWithKey:@"⇧⌘C" label:@"Copy text & QR (OCR)" origin:NSMakePoint(248, 42) inView:content];
-    [self addShortcutRowWithKey:@"⌘O" label:@"Open video to edit" origin:NSMakePoint(248, 18) inView:content];
-
-    CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
-    [tips registerView:newButton
-                 title:@"Area Screenshot"
-              shortcut:@"⌘⇧2"
-           explanation:@"Freeze the screen (including open menus) and drag any region to annotate, copy, or OCR."];
-    [tips registerView:videoButton
-                 title:@"Record Screen Video"
-              shortcut:@"Tab"
-           explanation:@"Select an area to record crisp 60 fps MP4 video, then cut moments and crop in Video Studio."];
-    [tips registerView:editVideoButton
-                 title:@"Open Video Studio"
-              shortcut:@"⌘O"
-           explanation:@"Open an existing MP4 or MOV file from disk to trim, cut interior segments, crop, or export GIF."];
-    [tips registerView:self.delayedButton
-                 title:@"Delayed Capture"
-              shortcut:nil
-           explanation:@"Count down before freezing the screen so you have time to open menus or hover states."];
-    [tips registerView:fullButton
-                 title:@"Capture Full Screen"
-              shortcut:@"F"
-           explanation:@"Immediately capture the entire active display into the annotation editor."];
-    [tips registerView:self.grantButton
-                 title:@"Screen Recording Settings"
-              shortcut:nil
-           explanation:@"Open macOS Privacy & Security → Screen Recording to grant or review capture permission."];
-    [tips registerView:self.checkButton
-                 title:@"Check Permission"
-              shortcut:nil
-           explanation:@"Verify whether macOS has granted Screen Recording access to this running process."];
-    [tips registerView:restartButton
-                 title:@"Restart Choxieshoot"
-              shortcut:nil
-           explanation:@"Relaunch the app so macOS applies newly toggled Screen Recording permissions."];
-    [tips registerView:resetButton
-                 title:@"Reset TCC Entry"
-              shortcut:nil
-           explanation:@"Clear cached macOS Screen Recording entries from older builds and request fresh permission."];
+    _granted = granted;
+    [self build];
 }
 
-- (void)setDelaySeconds:(NSInteger)seconds {
-    self.delayedButton.title = [NSString stringWithFormat:@"%lds delay", (long)seconds];
-}
+- (void)build {
+    CGFloat permissionHeight = _granted ? 0.0 : 128.0;
+    CGFloat height = 338.0 + permissionHeight;
+    NSRect frame = self.frame;
+    CGFloat top = NSMaxY(frame);
+    [self setFrame:NSMakeRect(NSMinX(frame), top - height, kWidth, height) display:NO];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kWidth, height)];
+    CGFloat inner = kWidth - kPad * 2.0;
+    CGFloat y = height - 74.0;
 
-- (void)updateScreenRecordingGranted:(BOOL)granted {
-    self.granted = granted;
-    self.statusDot.layer.backgroundColor = (granted ? [CSTheme success] : [CSTheme danger]).CGColor;
-    self.statusLabel.stringValue = granted ? @"Screen Recording granted" : @"Screen Recording required";
-    self.detailLabel.stringValue = granted
-        ? @"Ready to capture screenshots and video. Everything stays local on your Mac."
-        : @"Enable Choxieshoot in System Settings → Privacy & Security → Screen Recording, then restart.";
-    self.grantButton.title = granted ? @"Open settings" : @"Grant access";
-}
+    NSTextField *name = [CSControls labelWithString:@"Choxieshoot" size:20.0 weight:NSFontWeightSemibold color:[CSTheme text]];
+    name.frame = NSMakeRect(kPad, y, inner, 26.0);
+    [content addSubview:name];
+    y -= 16.0;
 
-- (void)focusPermissions {
-    self.permissionSection.layer.borderWidth = 1.5;
-    self.permissionSection.layer.borderColor = [CSTheme accent].CGColor;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        self.permissionSection.layer.borderWidth = 0.0;
-        self.permissionSection.layer.borderColor = nil;
-    });
-}
-
-- (void)newCaptureClicked:(id)sender {
-    if (self.newCaptureBlock != nil) {
-        self.newCaptureBlock();
+    if (!_granted) {
+        y -= permissionHeight - 12.0;
+        [content addSubview:[self permissionCardWithFrame:NSMakeRect(kPad, y, inner, permissionHeight - 12.0)]];
+        y -= 14.0;
     }
-}
 
-- (void)recordVideoClicked:(id)sender {
-    if (self.recordVideoBlock != nil) {
-        self.recordVideoBlock();
+    // The two things people come here for
+    CGFloat half = floor((inner - 8.0) / 2.0);
+    y -= 44.0;
+    CSButton *shot = [CSButton buttonWithTitle:@"Screenshot" symbol:@"viewfinder" kind:CSButtonKindPrimary
+                                        target:_target action:@selector(takeScreenshot:)];
+    CSButton *video = [CSButton buttonWithTitle:@"Record video" symbol:@"record.circle" kind:CSButtonKindPrimary
+                                         target:_target action:@selector(recordVideo:)];
+    video.accentColor = [CSTheme videoAccent];
+    video.onAccentColor = [CSTheme onVideoAccent];
+    shot.frame = NSMakeRect(kPad, y, half, 44.0);
+    video.frame = NSMakeRect(kPad + half + 8.0, y, half, 44.0);
+    for (CSButton *button in @[shot, video]) {
+        button.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
+        button.symbolSize = 15.0;
+        button.enabled = _granted;
+        [content addSubview:button];
     }
-}
+    y -= 14.0;
 
-- (void)openVideoClicked:(id)sender {
-    if (self.openVideoBlock != nil) {
-        self.openVideoBlock();
+    NSArray<CSButton *> *rows = @[
+        [self row:@"Full screen" symbol:@"display" hint:[self hintFor:CSHotKeyActionFullScreen] action:@selector(captureFullScreen:) frame:NSZeroRect],
+        [self row:[NSString stringWithFormat:@"In %ld seconds", (long)_delay] symbol:@"timer" hint:@"" action:@selector(takeDelayedScreenshot:) frame:NSZeroRect],
+        [self row:@"Copy text from the screen" symbol:@"text.viewfinder" hint:[self hintFor:CSHotKeyActionText] action:@selector(captureText:) frame:NSZeroRect],
+        [self row:@"Edit a video" symbol:@"film" hint:@"" action:@selector(openVideo:) frame:NSZeroRect]
+    ];
+    for (CSButton *row in rows) {
+        y -= 32.0;
+        row.frame = NSMakeRect(kPad - 4.0, y, inner + 8.0, 32.0);
+        [content addSubview:row];
     }
+
+    NSView *line = [CSControls fillViewWithFrame:NSMakeRect(0, 48.0, kWidth, 1.0) color:[CSTheme subtleBorder]];
+    [content addSubview:line];
+    NSString *area = [self hintFor:CSHotKeyActionArea];
+    NSTextField *tip = [CSControls labelWithString:area.length > 0 ? [NSString stringWithFormat:@"Press %@ from any app", area] : @"Set a shortcut in Settings"
+                                              size:12.0 weight:NSFontWeightRegular color:[CSTheme mutedText]];
+    tip.frame = NSMakeRect(kPad, 16.0, 220.0, 16.0);
+    [content addSubview:tip];
+    CSButton *settings = [CSButton buttonWithTitle:@"Settings" symbol:@"gearshape" kind:CSButtonKindGhost
+                                            target:_target action:@selector(showPreferences:)];
+    CGFloat width = [settings fittingWidth];
+    settings.frame = NSMakeRect(kWidth - kPad + 8.0 - width, 10.0, width, 28.0);
+    [content addSubview:settings];
+
+    self.contentView = content;
 }
 
-- (void)delayedClicked:(id)sender {
-    if (self.delayedBlock != nil) {
-        self.delayedBlock();
+- (NSView *)permissionCardWithFrame:(NSRect)frame {
+    NSView *card = [CSControls fillViewWithFrame:frame color:[CSTheme elevatedSurface]];
+    card.layer.cornerRadius = CSRadiusLarge;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = [CSTheme border].CGColor;
+    CGFloat w = NSWidth(frame), h = NSHeight(frame);
+    NSTextField *title = [CSControls labelWithString:@"Allow Screen Recording to start" size:13.0 weight:NSFontWeightSemibold color:[CSTheme text]];
+    title.frame = NSMakeRect(14.0, h - 32.0, w - 28.0, 18.0);
+    [card addSubview:title];
+    NSTextField *detail = [NSTextField wrappingLabelWithString:@"macOS asks for this before any app can see the screen. Switch Choxieshoot on, then restart it."];
+    detail.font = [NSFont systemFontOfSize:12.0];
+    detail.textColor = [CSTheme mutedText];
+    detail.selectable = NO;
+    detail.frame = NSMakeRect(14.0, 48.0, w - 28.0, 34.0);
+    [card addSubview:detail];
+
+    CSButton *allow = [CSButton buttonWithTitle:@"Open settings" symbol:nil kind:CSButtonKindPrimary target:_target action:@selector(grantPermission:)];
+    CSButton *restart = [CSButton buttonWithTitle:@"Restart" symbol:nil kind:CSButtonKindPlain target:_target action:@selector(relaunch:)];
+    CSButton *reset = [CSButton buttonWithTitle:@"It is already on" symbol:nil kind:CSButtonKindGhost target:_target action:@selector(resetPermission:)];
+    CGFloat x = 14.0;
+    for (CSButton *button in @[allow, restart, reset]) {
+        button.frame = NSMakeRect(x, 11.0, [button fittingWidth], 28.0);
+        x = NSMaxX(button.frame) + 6.0;
+        [card addSubview:button];
     }
+    _permissionCard = card;
+    return card;
 }
 
-- (void)fullScreenClicked:(id)sender {
-    if (self.fullScreenBlock != nil) {
-        self.fullScreenBlock();
+- (void)highlightPermission {
+    _permissionCard.layer.borderColor = [CSTheme warning].CGColor;
+    _permissionCard.layer.borderWidth = 2.0;
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if (event.keyCode == 36 && _granted == 1) {
+        [NSApp sendAction:@selector(takeScreenshot:) to:_target from:self];
+        return;
     }
+    [super keyDown:event];
 }
 
-- (void)grantClicked:(id)sender {
-    if (self.grantBlock != nil) {
-        self.grantBlock();
-    }
-}
-
-- (void)checkClicked:(id)sender {
-    if (self.checkBlock != nil) {
-        self.checkBlock();
-    }
-}
-
-- (void)restartClicked:(id)sender {
-    if (self.restartBlock != nil) {
-        self.restartBlock();
-    }
-}
-
-- (void)resetClicked:(id)sender {
-    if (self.resetBlock != nil) {
-        self.resetBlock();
-    }
-}
-
-- (BOOL)canBecomeKeyWindow {
-    return YES;
-}
-
-- (BOOL)canBecomeMainWindow {
-    return NO;
-}
-
-- (void)enableTrafficLightMinimizeButton {
-    NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
-    if (miniBtn != nil) {
-        miniBtn.enabled = YES;
-        miniBtn.target = self;
-        miniBtn.action = @selector(minimizeLauncherClicked:);
-    }
-}
-
-- (void)makeKeyAndOrderFront:(id)sender {
-    [super makeKeyAndOrderFront:sender];
-    [self enableTrafficLightMinimizeButton];
-}
-
-- (void)orderFrontRegardless {
-    [super orderFrontRegardless];
-    [self enableTrafficLightMinimizeButton];
-}
-
-- (void)windowDidBecomeKey:(NSNotification *)notification {
-    [self enableTrafficLightMinimizeButton];
-}
-
-- (void)minimizeLauncherClicked:(id)sender {
-    self.collectionBehavior = NSWindowCollectionBehaviorDefault;
-    [super miniaturize:sender];
-}
-
-- (void)performMiniaturize:(id)sender {
-    [self minimizeLauncherClicked:sender];
-}
-
-- (void)closeLauncherClicked:(id)sender {
-    [self close];
-}
+- (void)cancelOperation:(id)sender { [self close]; }
 
 - (void)close {
-    [self orderOut:nil];
-    self.newCaptureBlock = nil;
-    self.delayedBlock = nil;
-    self.fullScreenBlock = nil;
-    self.grantBlock = nil;
-    self.checkBlock = nil;
-    self.restartBlock = nil;
-    self.resetBlock = nil;
-    self.recordVideoBlock = nil;
-    self.openVideoBlock = nil;
-    NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
-    miniBtn.target = nil;
-    self.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
-    LauncherActionBlock closeBlock = self.onClose;
-    self.onClose = nil;
     [super close];
-    if (closeBlock != nil) {
-        closeBlock();
+    if (self.onClose != nil) {
+        self.onClose();
     }
-    malloc_zone_pressure_relief(NULL, 0);
-}
-
-- (void)windowWillClose:(NSNotification *)notification {
-    LauncherActionBlock closeBlock = self.onClose;
-    self.onClose = nil;
-    if (closeBlock != nil) {
-        closeBlock();
-    }
-}
-
-- (void)cancelOperation:(id)sender {
-    [self closeLauncherClicked:sender];
-}
-
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if (event.type == NSEventTypeKeyDown) {
-        if (event.keyCode == 53) { // Escape
-            [self closeLauncherClicked:nil];
-            return YES;
-        }
-        if (event.modifierFlags & NSEventModifierFlagCommand) {
-            NSString *key = [[event.charactersIgnoringModifiers lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if ([key isEqualToString:@"w"]) {
-                [self closeLauncherClicked:nil];
-                return YES;
-            }
-            if ([key isEqualToString:@"m"]) {
-                [self minimizeLauncherClicked:nil];
-                return YES;
-            }
-        }
-    }
-    return [super performKeyEquivalent:event];
 }
 
 @end

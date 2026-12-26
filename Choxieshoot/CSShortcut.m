@@ -17,21 +17,60 @@ static NSString *const kModifiersDefaultsKey = @"CSShortcutModifiers";
     return shortcut;
 }
 
-+ (instancetype)savedShortcut {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if ([defaults objectForKey:kKeyCodeDefaultsKey] == nil) {
-        return [self defaultShortcut];
-    }
-    NSInteger keyCode = [defaults integerForKey:kKeyCodeDefaultsKey];
-    NSInteger modifiers = [defaults integerForKey:kModifiersDefaultsKey];
-    CSShortcut *shortcut = [self shortcutWithKeyCode:(unsigned short)keyCode modifiers:(UInt32)modifiers];
-    return [shortcut isValid] ? shortcut : [self defaultShortcut];
+/// Area capture keeps the setting names of earlier versions, so existing shortcuts survive an update.
++ (NSString *)keyCodeNameForAction:(CSHotKeyAction)action {
+    return action == CSHotKeyActionArea ? kKeyCodeDefaultsKey : [NSString stringWithFormat:@"%@%ld", kKeyCodeDefaultsKey, (long)action];
 }
 
-- (void)save {
++ (NSString *)modifiersNameForAction:(CSHotKeyAction)action {
+    return action == CSHotKeyActionArea ? kModifiersDefaultsKey : [NSString stringWithFormat:@"%@%ld", kModifiersDefaultsKey, (long)action];
+}
+
++ (nullable instancetype)shortcutForAction:(CSHotKeyAction)action {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setInteger:self.keyCode forKey:kKeyCodeDefaultsKey];
-    [defaults setInteger:self.carbonModifiers forKey:kModifiersDefaultsKey];
+    CSShortcut *fallback = action == CSHotKeyActionArea ? [self defaultShortcut] : nil;
+    if ([defaults objectForKey:[self keyCodeNameForAction:action]] == nil) {
+        return fallback;
+    }
+    NSInteger keyCode = [defaults integerForKey:[self keyCodeNameForAction:action]];
+    if (keyCode < 0) {
+        return nil;
+    }
+    CSShortcut *shortcut = [self shortcutWithKeyCode:(unsigned short)keyCode
+                                           modifiers:(UInt32)[defaults integerForKey:[self modifiersNameForAction:action]]];
+    return [shortcut isValid] ? shortcut : fallback;
+}
+
++ (void)setShortcut:(nullable CSShortcut *)shortcut forAction:(CSHotKeyAction)action {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setInteger:shortcut != nil ? shortcut.keyCode : -1 forKey:[self keyCodeNameForAction:action]];
+    [defaults setInteger:shortcut.carbonModifiers forKey:[self modifiersNameForAction:action]];
+}
+
++ (NSString *)titleForAction:(CSHotKeyAction)action {
+    switch (action) {
+        case CSHotKeyActionArea: return @"Capture an area";
+        case CSHotKeyActionFullScreen: return @"Capture the full screen";
+        case CSHotKeyActionVideo: return @"Record a video";
+        case CSHotKeyActionText: return @"Copy text from the screen";
+        case CSHotKeyActionLastArea: return @"Capture the last area again";
+        case CSHotKeyActionCount: break;
+    }
+    return @"";
+}
+
+- (NSString *)menuKeyEquivalent {
+    NSString *name = [CSShortcut keyNameForKeyCode:self.keyCode];
+    return name.length == 1 ? name.lowercaseString : @"";
+}
+
+- (NSEventModifierFlags)menuModifiers {
+    NSEventModifierFlags flags = 0;
+    if (self.carbonModifiers & cmdKey) flags |= NSEventModifierFlagCommand;
+    if (self.carbonModifiers & optionKey) flags |= NSEventModifierFlagOption;
+    if (self.carbonModifiers & controlKey) flags |= NSEventModifierFlagControl;
+    if (self.carbonModifiers & shiftKey) flags |= NSEventModifierFlagShift;
+    return flags;
 }
 
 - (BOOL)isValid {

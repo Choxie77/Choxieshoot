@@ -6,13 +6,15 @@
 #import "ColorInspectorView.h"
 #import "TextOptionsView.h"
 #import "TextRecognizerView.h"
-#import "ChoxieshootNotifications.h"
+#import "ChoxieshootPreferences.h"
+#import "CSControls.h"
+#import "CSImageOutput.h"
 #import "CSHoverTooltip.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <malloc/malloc.h>
 
 static const CGFloat kCanvasGap = 8.0;
-static const CGFloat kHeaderHeight = 36.0;
+static const CGFloat kHeaderHeight = 38.0;
 static const CGFloat kMinContentWidth = 640.0;
 
 @interface CSPopupPanel : NSPanel
@@ -36,8 +38,6 @@ static const CGFloat kMinContentWidth = 640.0;
 @property (nonatomic, strong) NSTextField *headerSizeLabel;
 @property (nonatomic, strong) NSView *headerBorder;
 @property (nonatomic, strong) NSButton *headerPinButton;
-@property (nonatomic, strong) NSButton *headerMinimizeButton;
-@property (nonatomic, strong) NSButton *headerCancelButton;
 @property (nonatomic, strong) CanvasView *canvasView;
 @property (nonatomic, strong) ToolbarView *toolbarView;
 @property (nonatomic, strong, nullable) CSPopupPanel *popupPanel;
@@ -48,7 +48,6 @@ static const CGFloat kMinContentWidth = 640.0;
 @property (nonatomic, strong, nullable) TextRecognizerView *textRecognizerView;
 @property (nonatomic, strong, nullable) CSTextRecognitionResult *ocrResult;
 @property (nonatomic, strong, nullable) NSImage *screenshot;
-@property (nonatomic, strong, nullable) NSTextField *toastField;
 @property (nonatomic) CGFloat toolbarHeight;
 @property (nonatomic) BOOL ocrInProgress;
 @property (nonatomic) BOOL hasAnimatedIn;
@@ -135,7 +134,7 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerBorder.layer.backgroundColor = [CSTheme border].CGColor;
     [self.headerBar addSubview:self.headerBorder];
 
-    self.headerTitleLabel = [NSTextField labelWithString:@"Choxieshoot"];
+    self.headerTitleLabel = [NSTextField labelWithString:@"Screenshot"];
     self.headerTitleLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold];
     self.headerTitleLabel.textColor = [CSTheme text];
     [self.headerBar addSubview:self.headerTitleLabel];
@@ -153,17 +152,6 @@ static const CGFloat kMinContentWidth = 640.0;
                                                 action:@selector(headerPinClicked:)];
     [self.headerBar addSubview:self.headerPinButton];
 
-    self.headerMinimizeButton = [self headerButtonWithTitle:@"Minimize"
-                                                     symbol:@"minus"
-                                                    tooltip:@"Minimize Window (⌘M)"
-                                                     action:@selector(minimizeWindow:)];
-    [self.headerBar addSubview:self.headerMinimizeButton];
-
-    self.headerCancelButton = [self headerButtonWithTitle:@"Close"
-                                                   symbol:@"xmark"
-                                                  tooltip:@"Close Window (Esc)"
-                                                   action:@selector(cancelOperation:)];
-    [self.headerBar addSubview:self.headerCancelButton];
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
@@ -171,15 +159,6 @@ static const CGFloat kMinContentWidth = 640.0;
                  title:@"Pin on Top"
               shortcut:nil
            explanation:@"Keep this screenshot floating above other windows so you can reference it while typing."];
-    [tips registerView:self.headerMinimizeButton
-                 title:@"Minimize Window"
-              shortcut:@"⌘M"
-           explanation:@"Tuck this screenshot into the Dock until you need it again."];
-    [tips registerView:self.headerCancelButton
-                 title:@"Cancel & Close"
-              shortcut:@"Esc"
-           explanation:@"Close this editor window and release its memory."];
-
     self.canvasView = [[CanvasView alloc] initWithFrame:NSMakeRect(imageInset,
                                                                    toolbarHeight + kCanvasGap,
                                                                    displaySize.width,
@@ -188,7 +167,7 @@ static const CGFloat kMinContentWidth = 640.0;
     self.canvasView.delegate = self;
     self.canvasView.wantsLayer = YES;
     self.canvasView.layer.borderWidth = 1.0;
-    self.canvasView.layer.borderColor = [[CSTheme border] colorWithAlphaComponent:0.7].CGColor;
+    self.canvasView.layer.borderColor = [CSTheme border].CGColor;
     [container addSubview:self.canvasView];
 
     self.toolbarView = [[ToolbarView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, toolbarHeight)];
@@ -196,6 +175,8 @@ static const CGFloat kMinContentWidth = 640.0;
     [container addSubview:self.toolbarView];
 
     [self makeFirstResponder:self.canvasView];
+    _pinnedOnTop = [CSPrefs boolForKey:CSKeepOnTopKey];
+    [self applyPin];
     return self;
 }
 
@@ -413,17 +394,13 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)layoutHeaderBarForWidth:(CGFloat)contentWidth displaySize:(NSSize)displaySize {
     self.headerBorder.frame = NSMakeRect(0.0, 0.0, contentWidth, 1.0);
-    self.headerTitleLabel.frame = NSMakeRect(78.0, 9.0, 82.0, 17.0);
-    self.headerSizeLabel.stringValue = [NSString stringWithFormat:@"%ld × %ld",
-                                        (long)lround(displaySize.width),
-                                        (long)lround(displaySize.height)];
-    self.headerSizeLabel.frame = NSMakeRect(164.0, 9.0, MAX(80.0, contentWidth - 268.0), 16.0);
+    self.headerTitleLabel.frame = NSMakeRect(80.0, 10.0, 76.0, 17.0);
+    CGImageRef pixels = [self.screenshot CGImageForProposedRect:NULL context:nil hints:nil];
+    self.headerSizeLabel.stringValue = pixels != NULL
+        ? [NSString stringWithFormat:@"%zu × %zu", CGImageGetWidth(pixels), CGImageGetHeight(pixels)] : @"";
+    self.headerSizeLabel.frame = NSMakeRect(156.0, 10.0, MAX(80.0, contentWidth - 220.0), 16.0);
     CGFloat rightX = contentWidth - 10.0;
-    self.headerCancelButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
-    rightX -= 28.0;
-    self.headerMinimizeButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
-    rightX -= 28.0;
-    self.headerPinButton.frame = NSMakeRect(rightX - 24.0, 6.0, 24.0, 24.0);
+    self.headerPinButton.frame = NSMakeRect(rightX - 24.0, 7.0, 24.0, 24.0);
 }
 
 - (void)headerPinClicked:(id)sender {
@@ -450,23 +427,20 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)setPinnedOnTop:(BOOL)pinnedOnTop {
     _pinnedOnTop = pinnedOnTop;
-    self.floatingPanel = pinnedOnTop;
-    self.level = pinnedOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    [self applyPin];
+    [self showToast:pinnedOnTop ? @"Stays above other windows" : @"Behaves like a normal window" duration:1.5];
+}
+
+- (void)applyPin {
+    self.floatingPanel = self.pinnedOnTop;
+    self.level = self.pinnedOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
     if (_popupPanel != nil) {
         _popupPanel.level = self.level;
     }
     [self enableTrafficLightMinimizeButton];
-    self.toolbarView.pinnedOnTop = pinnedOnTop;
-    NSString *sym = pinnedOnTop ? @"pin.fill" : @"pin";
-    NSImage *img = [NSImage imageWithSystemSymbolName:sym accessibilityDescription:@"Pin"];
-    if (img != nil) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.0
-                                                                                          weight:NSFontWeightMedium];
-        self.headerPinButton.image = [img imageWithSymbolConfiguration:cfg] ?: img;
-    }
-    self.headerPinButton.contentTintColor = pinnedOnTop ? [CSTheme accent] : [CSTheme mutedText];
-    self.headerPinButton.layer.backgroundColor = (pinnedOnTop ? [CSTheme selectedToolBackground] : [NSColor clearColor]).CGColor;
-    [self showToast:pinnedOnTop ? @"Pinned on top" : @"Unpinned window" duration:1.5];
+    self.headerPinButton.image = [CSTheme symbol:self.pinnedOnTop ? @"pin.fill" : @"pin" size:12.0 weight:NSFontWeightMedium];
+    self.headerPinButton.contentTintColor = self.pinnedOnTop ? [CSTheme accent] : [CSTheme mutedText];
+    self.headerPinButton.layer.backgroundColor = (self.pinnedOnTop ? [CSTheme selectedToolBackground] : [NSColor clearColor]).CGColor;
 }
 
 - (void)minimizeWindow:(nullable id)sender {
@@ -498,6 +472,7 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
     self.miniwindowImage = nil;
+    [self applyPin];
     if (self.activePopupView != nil && !NSEqualSizes(self.activePopupSize, NSZeroSize)) {
         [self showPopupView:self.activePopupView preferredSize:self.activePopupSize];
     }
@@ -564,19 +539,30 @@ static const CGFloat kMinContentWidth = 640.0;
     if ([self.firstResponder isKindOfClass:[NSTextView class]] && !self.canvasView.ocrMode) {
         return [super performKeyEquivalent:event];
     }
+    // ⌃V does the same as ⌘V, for hands that learned it on Windows.
+    if ((event.modifierFlags & NSEventModifierFlagControl) && event.keyCode == 9 && !self.canvasView.ocrMode) {
+        [self copyAndClose];
+        return YES;
+    }
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
         NSString *key = [[event.charactersIgnoringModifiers lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([key isEqualToString:@"s"] && !shift) {
-            [self saveImage];
+        if ([key isEqualToString:@"s"]) {
+            [self saveImageAskingWhere:shift || [CSPrefs boolForKey:CSAskWhereToSaveKey]];
             return YES;
         }
         if ([key isEqualToString:@"c"] && !shift) {
             if (self.canvasView.ocrMode) {
                 [self.textRecognizerView triggerCopySelection];
+            } else if ([CSPrefs boolForKey:CSCloseAfterCopyKey]) {
+                [self copyAndClose];
             } else {
                 [self copyImage];
             }
+            return YES;
+        }
+        if ([key isEqualToString:@"v"] && !shift && !self.canvasView.ocrMode) {
+            [self copyAndClose];
             return YES;
         }
         if ([key isEqualToString:@"c"] && shift) {
@@ -598,7 +584,7 @@ static const CGFloat kMinContentWidth = 640.0;
             return YES;
         }
         if ([key isEqualToString:@"n"]) {
-            [[NSNotificationCenter defaultCenter] postNotificationName:ChoxieshootNewCaptureNotification object:nil];
+            [self requestNewCapture];
             return YES;
         }
         if ([key isEqualToString:@"m"] && !shift) {
@@ -653,6 +639,11 @@ static const CGFloat kMinContentWidth = 640.0;
     if ((event.keyCode == 51 || event.keyCode == 117) && self.canvasView.selectedAnnotation != nil) {
         [self.canvasView deleteSelectedAnnotation];
         [self showToast:@"Deleted annotation" duration:1.3];
+        return;
+    }
+
+    if ((event.keyCode == 36 || event.keyCode == 76) && !self.canvasView.ocrMode) {
+        [self copyAndClose];
         return;
     }
 
@@ -739,94 +730,68 @@ static const CGFloat kMinContentWidth = 640.0;
     self.toolbarView.canRedo = [self.canvasView canRedo];
 }
 
-- (void)saveImage {
+- (void)requestNewCapture {
+    if (self.onNewCapture != nil) {
+        self.onNewCapture();
+    }
+}
+
+- (void)saveImageAskingWhere:(BOOL)ask {
     [self.canvasView commitTextEditorIfNeeded];
+    if (!ask) {
+        NSError *error = nil;
+        NSURL *url = [CSImageOutput saveToFolder:[self.canvasView renderCompositeImage] error:&error];
+        if (url != nil) {
+            [self showToast:[NSString stringWithFormat:@"Saved to %@", url.URLByDeletingLastPathComponent.lastPathComponent] duration:2.0];
+        } else {
+            [self showError:[NSString stringWithFormat:@"The picture could not be saved. %@", error.localizedDescription ?: @""]];
+        }
+        return;
+    }
     [NSApp activateIgnoringOtherApps:YES];
     [self makeKeyAndOrderFront:nil];
     NSSavePanel *panel = [NSSavePanel savePanel];
-    if (@available(macOS 11.0, *)) {
-        panel.allowedContentTypes = @[UTTypePNG];
-    } else {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        panel.allowedFileTypes = @[@"png"];
-#pragma clang diagnostic pop
-    }
-    panel.nameFieldStringValue = [NSString stringWithFormat:@"Choxieshoot %@.png", [self timestampString]];
     panel.canCreateDirectories = YES;
-
-    // Users often want the file and the clipboard copy in one action.
-    NSButton *copyCheckbox = [NSButton checkboxWithTitle:@"Also copy to clipboard"
-                                                  target:nil
-                                                  action:nil];
-    copyCheckbox.state = NSControlStateValueOff;
-    panel.accessoryView = copyCheckbox;
-
+    panel.directoryURL = [CSPrefs saveFolder];
+    panel.nameFieldStringValue = [CSPrefs newFileNameWithExtension:[CSPrefs imageExtension]];
+    panel.allowedContentTypes = [[CSPrefs imageExtension] isEqualToString:@"jpg"] ? @[UTTypeJPEG, UTTypePNG] : @[UTTypePNG, UTTypeJPEG];
     [panel beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
         if (result != NSModalResponseOK || panel.URL == nil) {
             return;
         }
         NSError *error = nil;
-        BOOL alsoCopy = copyCheckbox.state == NSControlStateValueOn;
-        if (![self saveCompositeToURL:panel.URL error:&error]) {
-            [self showError:[NSString stringWithFormat:@"Could not save the image: %@", error.localizedDescription]];
-            return;
-        }
-        if (alsoCopy) {
-            BOOL copied = [self copyImageToPasteboard];
-            [self showToast:copied
-                ? [NSString stringWithFormat:@"Saved & copied %@", panel.URL.lastPathComponent]
-                : [NSString stringWithFormat:@"Saved %@ (clipboard copy failed)", panel.URL.lastPathComponent]
-                duration:2.4];
+        if ([self saveCompositeToURL:panel.URL error:&error]) {
+            [self showToast:[NSString stringWithFormat:@"Saved %@", panel.URL.lastPathComponent] duration:2.0];
         } else {
-            [self showToast:[NSString stringWithFormat:@"Saved %@", panel.URL.lastPathComponent] duration:2.2];
+            [self showError:[NSString stringWithFormat:@"The picture could not be saved. %@", error.localizedDescription ?: @""]];
         }
     }];
 }
 
 - (BOOL)saveCompositeToURL:(NSURL *)url error:(NSError **)error {
-    __block BOOL ok = NO;
-    @autoreleasepool {
-        NSImage *image = [self.canvasView renderCompositeImage];
-        NSData *pngData = [self pngDataFromImage:image];
-        if (pngData == nil) {
-            if (error != NULL) {
-                *error = [NSError errorWithDomain:@"Choxieshoot"
-                                             code:1
-                                         userInfo:@{NSLocalizedDescriptionKey: @"The image could not be encoded as PNG."}];
-            }
-            return NO;
-        }
-        ok = [pngData writeToURL:url options:NSDataWritingAtomic error:error];
-    }
-    malloc_zone_pressure_relief(NULL, 0);
-    return ok;
-}
-
-- (BOOL)copyImageToPasteboard {
-    __block BOOL ok = NO;
-    @autoreleasepool {
-        NSImage *image = [self.canvasView renderCompositeImage];
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-        [pasteboard clearContents];
-        NSData *pngData = [self pngDataFromImage:image];
-        if (pngData != nil && pngData.length > 0) {
-            ok = [pasteboard setData:pngData forType:NSPasteboardTypePNG];
-        }
-        if (!ok && image != nil) {
-            ok = [pasteboard writeObjects:@[image]];
-        }
-    }
-    malloc_zone_pressure_relief(NULL, 0);
-    return ok;
+    return [CSImageOutput writeImage:[self.canvasView renderCompositeImage] toURL:url error:error];
 }
 
 - (void)copyImage {
     [self.canvasView commitTextEditorIfNeeded];
-    if ([self copyImageToPasteboard]) {
-        [self showToast:@"Image copied to clipboard" duration:1.8];
+    if ([CSImageOutput copyImage:[self.canvasView renderCompositeImage]]) {
+        [self showToast:@"Copied" duration:1.4];
     } else {
-        [self showError:@"Could not copy the image to the clipboard."];
+        [self showError:@"The picture could not be copied."];
+    }
+}
+
+- (void)copyAndClose {
+    [self.canvasView commitTextEditorIfNeeded];
+    NSImage *image = [self.canvasView renderCompositeImage];
+    if (![CSImageOutput copyImage:image]) {
+        [self showError:@"The picture could not be copied."];
+        return;
+    }
+    void (^block)(NSImage *) = self.onCopied;
+    [self close];
+    if (block != nil) {
+        block(image);
     }
 }
 
@@ -1007,32 +972,6 @@ static const CGFloat kMinContentWidth = 640.0;
                  preferredEdge:NSRectEdgeMinY];
 }
 
-- (NSData *)pngDataFromImage:(NSImage *)image {
-    if (image == nil) {
-        return nil;
-    }
-    __block NSData *pngData = nil;
-    @autoreleasepool {
-        NSBitmapImageRep *rep = nil;
-        for (NSImageRep *candidate in image.representations) {
-            if ([candidate isKindOfClass:[NSBitmapImageRep class]]) {
-                rep = (NSBitmapImageRep *)candidate;
-                break;
-            }
-        }
-        if (rep == nil) {
-            CGImageRef cg = [image CGImageForProposedRect:NULL context:NULL hints:NULL];
-            if (cg != NULL) {
-                rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
-            }
-        }
-        if (rep != nil) {
-            pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        }
-    }
-    return pngData;
-}
-
 - (void)showError:(NSString *)message {
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Choxieshoot";
@@ -1043,66 +982,9 @@ static const CGFloat kMinContentWidth = 640.0;
 }
 
 - (void)showToast:(NSString *)message duration:(NSTimeInterval)duration {
-    [self.toastField removeFromSuperview];
-
-    NSTextField *label = [NSTextField labelWithString:message];
-    label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    label.textColor = [CSTheme toastText];
-    label.alignment = NSTextAlignmentCenter;
-    label.wantsLayer = YES;
-    label.layer.backgroundColor = [CSTheme toastBackground].CGColor;
-    label.layer.cornerRadius = CSRadiusMedium;
-    label.layer.borderWidth = 1.0;
-    label.layer.borderColor = [CSTheme border].CGColor;
-    label.layer.masksToBounds = NO;
-    label.layer.shadowColor = [NSColor blackColor].CGColor;
-    label.layer.shadowOpacity = 0.24;
-    label.layer.shadowRadius = 8.0;
-    label.layer.shadowOffset = CGSizeMake(0, -2);
-
-    [label sizeToFit];
-    CGFloat width = label.frame.size.width + 26.0;
-    CGFloat height = label.frame.size.height + 12.0;
-    NSRect bounds = self.contentView.bounds;
-    CGFloat maxWidth = MAX(NSWidth(bounds) - 40.0, 160.0);
-    label.lineBreakMode = NSLineBreakByTruncatingTail;
-    label.maximumNumberOfLines = 1;
-    if (width > maxWidth) {
-        width = maxWidth;
-    }
-    CGFloat toastY = (NSHeight(self.canvasView.frame) < 140.0)
-        ? floor((self.toolbarHeight - height) * 0.5)
-        : (self.toolbarHeight + kCanvasGap + 16.0);
-    label.frame = NSMakeRect((NSWidth(bounds) - width) / 2.0,
-                             toastY,
-                             width, height);
-    label.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin;
-    [self.contentView addSubview:label];
-    self.toastField = label;
-
-    label.alphaValue = 0.0;
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = 0.16;
-        label.animator.alphaValue = 1.0;
-    } completionHandler:nil];
-
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf == nil || strongSelf.toastField != label) {
-            return;
-        }
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = 0.22;
-            label.animator.alphaValue = 0.0;
-        } completionHandler:^{
-            [label removeFromSuperview];
-            if (strongSelf.toastField == label) {
-                strongSelf.toastField = nil;
-            }
-        }];
-    });
+    CGFloat bottom = NSHeight(self.canvasView.frame) < 140.0 ? floor((self.toolbarHeight - 30.0) / 2.0)
+                                                             : self.toolbarHeight + kCanvasGap + 14.0;
+    [CSControls showToast:message inView:self.contentView bottom:bottom duration:duration];
 }
 
 - (void)showToastForTesting:(NSString *)message {
@@ -1174,12 +1056,6 @@ static const CGFloat kMinContentWidth = 640.0;
     annotation.path = [NSBezierPath bezierPathWithRect:NSMakeRect(40, 360 - 32.0 * lines.count,
                                                                   maxWidth, 32.0 * lines.count)];
     [self.canvasView addAnnotation:annotation];
-}
-
-- (NSString *)timestampString {
-    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-    formatter.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss";
-    return [formatter stringFromDate:[NSDate date]];
 }
 
 #pragma mark - CanvasViewDelegate
@@ -1376,32 +1252,19 @@ static const CGFloat kMinContentWidth = 640.0;
 }
 
 - (void)toolbarViewDidRequestNewCapture:(ToolbarView *)toolbar {
-    [[NSNotificationCenter defaultCenter] postNotificationName:ChoxieshootNewCaptureNotification object:nil];
+    [self requestNewCapture];
 }
 
 - (void)toolbarViewDidRequestSave:(ToolbarView *)toolbar {
-    [self saveImage];
+    [self saveImageAskingWhere:[CSPrefs boolForKey:CSAskWhereToSaveKey]];
 }
 
 - (void)toolbarViewDidRequestCopy:(ToolbarView *)toolbar {
-    [self copyImage];
+    [CSPrefs boolForKey:CSCloseAfterCopyKey] ? [self copyAndClose] : [self copyImage];
 }
 
 - (void)toolbarViewDidRequestShare:(ToolbarView *)toolbar {
     [self shareImage];
-}
-
-- (void)toolbarView:(ToolbarView *)toolbar didChangePinnedOnTop:(BOOL)pinned {
-    [self setPinnedOnTop:pinned];
-}
-
-- (void)toolbarViewDidRequestMinimize:(ToolbarView *)toolbar {
-    [self minimizeWindow:toolbar];
-}
-
-- (void)toolbarViewDidRequestClose:(ToolbarView *)toolbar {
-    [self.canvasView commitTextEditorIfNeeded];
-    [self close];
 }
 
 #pragma mark - NSWindowDelegate & Cleanup
@@ -1413,9 +1276,6 @@ static const CGFloat kMinContentWidth = 640.0;
     self.didCleanUp = YES;
     self.ocrInProgress = NO;
     [[CSHoverTooltipManager sharedManager] cancelHover];
-
-    [self.toastField removeFromSuperview];
-    self.toastField = nil;
 
     [self.canvasView tearDown];
     self.canvasView.delegate = nil;
@@ -1442,8 +1302,6 @@ static const CGFloat kMinContentWidth = 640.0;
     NSButton *miniBtn = [self standardWindowButton:NSWindowMiniaturizeButton];
     miniBtn.target = nil;
     self.headerPinButton.target = nil;
-    self.headerMinimizeButton.target = nil;
-    self.headerCancelButton.target = nil;
 
     self.screenshot = nil;
     self.ocrResult = nil;
@@ -1456,6 +1314,8 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerBar = nil;
     self.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
 
+    self.onNewCapture = nil;
+    self.onCopied = nil;
     EditorWindowCloseBlock closeBlock = self.onClose;
     self.onClose = nil;
     if (closeBlock != nil) {

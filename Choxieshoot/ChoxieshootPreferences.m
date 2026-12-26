@@ -1,0 +1,112 @@
+#import "ChoxieshootPreferences.h"
+
+NSString *const CSAppearanceKey = @"CSAppearance";
+NSString *const CSShowLauncherKey = @"CSShowLauncher";
+NSString *const CSShowMenuBarIconKey = @"CSShowMenuBarIcon";
+NSString *const CSShowDockIconKey = @"CSShowDockIcon";
+
+NSString *const CSAfterCaptureKey = @"CSAfterCapture";
+NSString *const CSCloseAfterCopyKey = @"CSCloseAfterCopy";
+NSString *const CSKeepOnTopKey = @"CSKeepOnTop";
+NSString *const CSShowThumbnailKey = @"CSShowThumbnail";
+NSString *const CSAskWhereToSaveKey = @"CSAskWhereToSave";
+NSString *const CSSaveFolderKey = @"CSSaveFolder";
+NSString *const CSImageFormatKey = @"CSImageFormat";
+NSString *const CSPlaySoundKey = @"CSPlaySound";
+NSString *const CSDelaySecondsKey = @"CSDelaySeconds";
+NSString *const CSLastAreaKey = @"CSLastArea";
+
+NSString *const CSRecordMicrophoneKey = @"CSRecordMicrophone";
+NSString *const CSRecordSystemAudioKey = @"CSRecordSystemAudio";
+NSString *const CSVideoCountdownKey = @"CSVideoCountdown";
+NSString *const CSVideoFPSKey = @"CSVideoFPS";
+NSString *const CSVideoHEVCKey = @"CSVideoHEVC";
+NSString *const CSVideoMotionBlurKey = @"CSVideoMotionBlur";
+NSString *const CSVideoRecordCursorKey = @"CSVideoRecordCursor";
+NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
+
+@implementation CSPrefs
+
++ (void)initialize {
+    if (self != [CSPrefs class]) {
+        return;
+    }
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{
+        CSAppearanceKey: @(CSAppearanceDark),
+        CSShowLauncherKey: @YES,
+        CSShowMenuBarIconKey: @YES,
+        CSShowDockIconKey: @NO,
+        CSAfterCaptureKey: @(CSAfterCaptureEdit),
+        CSCloseAfterCopyKey: @NO,
+        CSKeepOnTopKey: @YES,
+        CSShowThumbnailKey: @YES,
+        CSAskWhereToSaveKey: @YES,
+        CSImageFormatKey: @(CSImageFormatPNG),
+        CSPlaySoundKey: @NO,
+        CSDelaySecondsKey: @3,
+        CSRecordMicrophoneKey: @NO,
+        CSRecordSystemAudioKey: @NO,
+        CSVideoCountdownKey: @0,
+        CSVideoFPSKey: @60,
+        CSVideoHEVCKey: @NO,
+        CSVideoMotionBlurKey: @0,
+        CSVideoRecordCursorKey: @YES,
+        CSVideoCursorMotionBlurKey: @YES
+    }];
+}
+
++ (BOOL)boolForKey:(NSString *)key {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:key];
+}
+
++ (NSInteger)integerForKey:(NSString *)key {
+    return [[NSUserDefaults standardUserDefaults] integerForKey:key];
+}
+
++ (void)setBool:(BOOL)value forKey:(NSString *)key {
+    [[NSUserDefaults standardUserDefaults] setBool:value forKey:key];
+}
+
++ (void)setInteger:(NSInteger)value forKey:(NSString *)key {
+    [[NSUserDefaults standardUserDefaults] setInteger:value forKey:key];
+}
+
++ (NSURL *)saveFolder {
+    NSString *path = [[NSUserDefaults standardUserDefaults] stringForKey:CSSaveFolderKey];
+    BOOL isDirectory = NO;
+    if (path.length > 0 &&
+        [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory) {
+        return [NSURL fileURLWithPath:path isDirectory:YES];
+    }
+    NSURL *desktop = [[NSFileManager defaultManager] URLsForDirectory:NSDesktopDirectory
+                                                            inDomains:NSUserDomainMask].firstObject;
+    return desktop ?: [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+}
+
++ (void)setSaveFolder:(NSURL *)url {
+    [[NSUserDefaults standardUserDefaults] setObject:url.path forKey:CSSaveFolderKey];
+}
+
++ (NSString *)newFileNameWithExtension:(NSString *)extension {
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss";
+    return [NSString stringWithFormat:@"Choxieshoot %@.%@", [formatter stringFromDate:[NSDate date]], extension];
+}
+
++ (NSURL *)newFileURLWithExtension:(NSString *)extension {
+    NSURL *folder = [self saveFolder];
+    NSString *name = [self newFileNameWithExtension:extension];
+    NSURL *url = [folder URLByAppendingPathComponent:name];
+    for (NSInteger n = 2; [[NSFileManager defaultManager] fileExistsAtPath:url.path]; n++) {
+        NSString *numbered = [NSString stringWithFormat:@"%@ %ld.%@", name.stringByDeletingPathExtension, (long)n, extension];
+        url = [folder URLByAppendingPathComponent:numbered];
+    }
+    return url;
+}
+
++ (NSString *)imageExtension {
+    return [self integerForKey:CSImageFormatKey] == CSImageFormatJPEG ? @"jpg" : @"png";
+}
+
+@end

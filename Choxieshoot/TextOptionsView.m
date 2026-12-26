@@ -1,5 +1,6 @@
 #import "TextOptionsView.h"
 #import "CSTheme.h"
+#import "CSControls.h"
 
 @interface TextOptionsView ()
 
@@ -17,14 +18,14 @@
 
 // Spotlight controls
 @property (nonatomic, strong) NSView *spotlightGroup;
-@property (nonatomic, strong) NSSegmentedControl *spotlightShapeSegment;
+@property (nonatomic, strong) CSSegments *spotlightShapeSegment;
 @property (nonatomic, strong) NSSlider *spotlightDimSlider;
 @property (nonatomic, strong) NSTextField *spotlightDimValueLabel;
 @property (nonatomic, strong) NSButton *spotlightFeatherCheckbox;
 
 // Contextual segmented control (Redact / Arrow / Rect / Callout / Loupe)
 @property (nonatomic, strong) NSView *contextGroup;
-@property (nonatomic, strong) NSSegmentedControl *contextSegment;
+@property (nonatomic, strong) CSSegments *contextSegment;
 @property (nonatomic, strong) NSSlider *loupeSlider;
 @property (nonatomic, strong) NSTextField *loupeValueLabel;
 @property (nonatomic) ToolType activeContextTool;
@@ -152,7 +153,7 @@
 
     // Subviews inside spotlightGroup
     if (groupH >= 80.0) {
-        self.spotlightShapeSegment.frame = NSMakeRect(12.0, groupH - 26.0, w - 24.0, 22.0);
+        self.spotlightShapeSegment.frame = NSMakeRect(12.0, groupH - 28.0, w - 24.0, 26.0);
         self.spotlightDimSlider.frame = NSMakeRect(48.0, groupH - 54.0, w - 104.0, 20.0);
         self.spotlightDimValueLabel.frame = NSMakeRect(w - 54.0, groupH - 51.0, 42.0, 14.0);
         for (NSView *v in self.spotlightGroup.subviews) {
@@ -165,7 +166,7 @@
 
     // Subviews inside contextGroup (compact 1-row)
     CGFloat midY = floor((groupH - 24.0) * 0.5);
-    self.contextSegment.frame = NSMakeRect(12.0, midY, w - 24.0, 24.0);
+    self.contextSegment.frame = NSMakeRect(12.0, midY - 1.0, w - 24.0, 26.0);
     self.loupeSlider.frame = NSMakeRect(12.0, midY + 2.0, w - 70.0, 20.0);
     self.loupeValueLabel.frame = NSMakeRect(w - 56.0, midY + 5.0, 44.0, 15.0);
 }
@@ -180,6 +181,7 @@
     [self.textGroup addSubview:sizeLabel];
 
     self.sizeSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    self.sizeSlider.trackFillColor = [CSTheme accent];
     self.sizeSlider.minValue = 10;
     self.sizeSlider.maxValue = 72;
     self.sizeSlider.doubleValue = 18;
@@ -193,12 +195,12 @@
     self.sizeValueLabel.alignment = NSTextAlignmentRight;
     [self.textGroup addSubview:self.sizeValueLabel];
 
-    self.boldCheckbox = [NSButton checkboxWithTitle:@"Bold weight" target:self action:@selector(styleChanged:)];
+    self.boldCheckbox = [CSCheck checkWithTitle:@"Bold" target:self action:@selector(styleChanged:)];
     self.boldCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     self.boldCheckbox.state = NSControlStateValueOn;
     [self.textGroup addSubview:self.boldCheckbox];
 
-    self.backgroundCheckbox = [NSButton checkboxWithTitle:@"Pill backdrop" target:self action:@selector(styleChanged:)];
+    self.backgroundCheckbox = [CSCheck checkWithTitle:@"Background" target:self action:@selector(styleChanged:)];
     self.backgroundCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     self.backgroundCheckbox.state = NSControlStateValueOff;
     [self.textGroup addSubview:self.backgroundCheckbox];
@@ -209,12 +211,10 @@
     self.spotlightGroup.hidden = YES;
     [self addSubview:self.spotlightGroup];
 
-    self.spotlightShapeSegment = [NSSegmentedControl segmentedControlWithLabels:@[@"Rounded", @"Circle", @"Pill"]
-                                                                   trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                                         target:self
-                                                                         action:@selector(spotlightChanged:)];
-    self.spotlightShapeSegment.controlSize = NSControlSizeSmall;
-    self.spotlightShapeSegment.selectedSegment = 0;
+    self.spotlightShapeSegment = [[CSSegments alloc] initWithFrame:NSZeroRect];
+    self.spotlightShapeSegment.labels = @[@"Rounded", @"Circle", @"Pill"];
+    __weak typeof(self) weakSelf = self;
+    self.spotlightShapeSegment.onSelect = ^(NSInteger index) { [weakSelf spotlightChanged:nil]; };
     [self.spotlightGroup addSubview:self.spotlightShapeSegment];
 
     NSTextField *dimLabel = [NSTextField labelWithString:@"Dim"];
@@ -223,6 +223,7 @@
     [self.spotlightGroup addSubview:dimLabel];
 
     self.spotlightDimSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    self.spotlightDimSlider.trackFillColor = [CSTheme accent];
     self.spotlightDimSlider.minValue = 0.25;
     self.spotlightDimSlider.maxValue = 0.85;
     self.spotlightDimSlider.doubleValue = 0.58;
@@ -236,7 +237,7 @@
     self.spotlightDimValueLabel.alignment = NSTextAlignmentRight;
     [self.spotlightGroup addSubview:self.spotlightDimValueLabel];
 
-    self.spotlightFeatherCheckbox = [NSButton checkboxWithTitle:@"Soft feather & glow rim"
+    self.spotlightFeatherCheckbox = [CSCheck checkWithTitle:@"Soft edge"
                                                          target:self
                                                          action:@selector(spotlightChanged:)];
     self.spotlightFeatherCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
@@ -249,15 +250,13 @@
     self.contextGroup.hidden = YES;
     [self addSubview:self.contextGroup];
 
-    self.contextSegment = [NSSegmentedControl segmentedControlWithLabels:@[@"Option 1", @"Option 2"]
-                                                            trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                                  target:self
-                                                                  action:@selector(contextSegmentChanged:)];
-    self.contextSegment.controlSize = NSControlSizeSmall;
-    self.contextSegment.selectedSegment = 0;
+    self.contextSegment = [[CSSegments alloc] initWithFrame:NSZeroRect];
+    __weak typeof(self) weakSelf = self;
+    self.contextSegment.onSelect = ^(NSInteger index) { [weakSelf contextSegmentChanged:weakSelf.contextSegment]; };
     [self.contextGroup addSubview:self.contextSegment];
 
     self.loupeSlider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    self.loupeSlider.trackFillColor = [CSTheme accent];
     self.loupeSlider.minValue = 1.5;
     self.loupeSlider.maxValue = 4.0;
     self.loupeSlider.doubleValue = 2.2;
@@ -350,7 +349,7 @@
     self.textGroup.hidden = YES;
     self.spotlightGroup.hidden = NO;
     self.contextGroup.hidden = YES;
-    self.spotlightShapeSegment.selectedSegment = (NSInteger)shape;
+    self.spotlightShapeSegment.selectedIndex = (NSInteger)shape;
     self.spotlightDimSlider.doubleValue = dimOpacity;
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dimOpacity * 100.0)];
     self.spotlightFeatherCheckbox.state = feather ? NSControlStateValueOn : NSControlStateValueOff;
@@ -369,9 +368,8 @@
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Pixelate" forSegment:0];
-    [self.contextSegment setLabel:@"Blur" forSegment:1];
-    self.contextSegment.selectedSegment = (NSInteger)mode;
+    self.contextSegment.labels = @[@"Pixelate", @"Blur"];
+    self.contextSegment.selectedIndex = (NSInteger)mode;
     self.hintLabel.stringValue = @"Drag over text or faces. Width sets strength.";
     [self layoutControls];
     self.updating = NO;
@@ -387,9 +385,8 @@
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Straight" forSegment:0];
-    [self.contextSegment setLabel:@"Curved arc" forSegment:1];
-    self.contextSegment.selectedSegment = curved ? 1 : 0;
+    self.contextSegment.labels = @[@"Straight", @"Curved arc"];
+    self.contextSegment.selectedIndex = curved ? 1 : 0;
     self.hintLabel.stringValue = @"Hold Shift to snap. Select to curve handle.";
     [self layoutControls];
     self.updating = NO;
@@ -405,9 +402,8 @@
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Sharp" forSegment:0];
-    [self.contextSegment setLabel:@"Rounded" forSegment:1];
-    self.contextSegment.selectedSegment = rounded ? 1 : 0;
+    self.contextSegment.labels = @[@"Sharp", @"Rounded"];
+    self.contextSegment.selectedIndex = rounded ? 1 : 0;
     self.hintLabel.stringValue = @"Hold Option or press F to fill. Shift squares.";
     [self layoutControls];
     self.updating = NO;
@@ -423,9 +419,8 @@
     self.contextSegment.hidden = NO;
     self.loupeSlider.hidden = YES;
     self.loupeValueLabel.hidden = YES;
-    [self.contextSegment setLabel:@"Step badge" forSegment:0];
-    [self.contextSegment setLabel:@"Speech bubble" forSegment:1];
-    self.contextSegment.selectedSegment = speechBubble ? 1 : 0;
+    self.contextSegment.labels = @[@"Step badge", @"Speech bubble"];
+    self.contextSegment.selectedIndex = speechBubble ? 1 : 0;
     self.hintLabel.stringValue = @"Click to stamp or drag for a pointer tail.";
     [self layoutControls];
     self.updating = NO;
@@ -475,17 +470,17 @@
     CGFloat dim = (CGFloat)self.spotlightDimSlider.doubleValue;
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dim * 100.0)];
     if (self.onSpotlightChange != nil) {
-        self.onSpotlightChange((CSSpotlightShape)self.spotlightShapeSegment.selectedSegment,
+        self.onSpotlightChange((CSSpotlightShape)self.spotlightShapeSegment.selectedIndex,
                                dim,
                                self.spotlightFeatherCheckbox.state == NSControlStateValueOn);
     }
 }
 
-- (void)contextSegmentChanged:(NSSegmentedControl *)sender {
+- (void)contextSegmentChanged:(CSSegments *)sender {
     if (self.updating) {
         return;
     }
-    NSInteger idx = sender.selectedSegment;
+    NSInteger idx = sender.selectedIndex;
     switch (self.activeContextTool) {
         case ToolTypePixelate:
             if (self.onRedactChange != nil) {

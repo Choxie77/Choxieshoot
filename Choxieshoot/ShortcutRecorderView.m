@@ -1,148 +1,105 @@
 #import "ShortcutRecorderView.h"
 #import "CSTheme.h"
-#import <QuartzCore/QuartzCore.h>
+#import <Carbon/Carbon.h>
 
-@interface ShortcutRecorderView ()
-
-@property (nonatomic, strong) NSTextField *label;
-@property (nonatomic) BOOL recording;
-@property (nonatomic, strong) NSString *savedMessage;
-
-@end
-
-@implementation ShortcutRecorderView
+@implementation ShortcutRecorderView {
+    BOOL _recording;
+    NSString *_complaint;
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
-        [self build];
+        self.focusRingType = NSFocusRingTypeNone;
+        [self setAccessibilityRole:NSAccessibilityButtonRole];
     }
     return self;
 }
 
-- (void)build {
-    self.wantsLayer = YES;
-    self.layer.backgroundColor = [CSTheme controlSurface].CGColor;
-    self.layer.cornerRadius = CSRadiusMedium;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = [CSTheme border].CGColor;
-    self.focusRingType = NSFocusRingTypeExterior;
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (BOOL)acceptsFirstResponder { return YES; }
 
-    self.label = [NSTextField labelWithString:@"⌘⇧2"];
-    self.label.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightSemibold];
-    self.label.textColor = [CSTheme text];
-    self.label.alignment = NSTextAlignmentCenter;
-    self.label.frame = NSMakeRect(8, (NSHeight(self.bounds) - 18) / 2.0, NSWidth(self.bounds) - 16, 18);
-    self.label.autoresizingMask = NSViewWidthSizable;
-    [self addSubview:self.label];
-    [self setAccessibilityLabel:@"Global shortcut recorder"];
-    self.shortcut = [CSShortcut savedShortcut];
-}
-
-- (BOOL)acceptsFirstResponder {
-    return YES;
-}
-
-- (void)setShortcut:(CSShortcut *)shortcut {
+- (void)setShortcut:(nullable CSShortcut *)shortcut {
     _shortcut = shortcut;
-    [self updateDisplay];
+    [self setAccessibilityLabel:shortcut != nil ? [shortcut displayString] : @"No shortcut"];
+    self.needsDisplay = YES;
 }
 
-- (void)updateDisplay {
-    if (self.recording) {
-        return;
-    }
-    self.label.stringValue = self.shortcut != nil ? [self.shortcut displayString] : @"Click to record";
-    self.label.textColor = [CSTheme text];
+- (void)setRecording:(BOOL)recording {
+    _recording = recording;
+    _complaint = nil;
+    self.needsDisplay = YES;
 }
 
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeFirstResponder:self];
-    [self beginRecording];
-}
-
-- (void)beginRecording {
-    self.recording = YES;
-    self.savedMessage = self.label.stringValue;
-    self.label.stringValue = @"Press shortcut…";
-    self.label.textColor = [CSTheme mutedText];
-    self.layer.borderColor = [CSTheme accent].CGColor;
-    self.layer.borderWidth = 1.5;
-}
-
-- (void)endRecording {
-    self.recording = NO;
-    self.layer.borderWidth = 1.0;
-    self.layer.borderColor = [CSTheme border].CGColor;
-    [self updateDisplay];
-}
-
-- (void)shakeInvalid {
-    if ([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
-        return;
-    }
-    CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-    shake.values = @[@(0.0), @(-5.0), @(5.0), @(-4.0), @(4.0), @(0.0)];
-    shake.duration = 0.28;
-    shake.timingFunction = [CSTheme easeOutCurve];
-    [self.layer addAnimation:shake forKey:@"errorShake"];
-}
-
-- (void)cancelRecording {
-    self.recording = NO;
-    [self endRecording];
+    [self setRecording:YES];
 }
 
 - (BOOL)resignFirstResponder {
-    if (self.recording) {
-        [self endRecording];
-    }
+    [self setRecording:NO];
     return [super resignFirstResponder];
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if (self.recording && event.type == NSEventTypeKeyDown) {
-        [self handleKeyEvent:event];
-        return YES;
+    if (!_recording) {
+        return [super performKeyEquivalent:event];
     }
-    return [super performKeyEquivalent:event];
+    [self record:event];
+    return YES;
 }
 
 - (void)keyDown:(NSEvent *)event {
-    if (!self.recording) {
+    if (_recording) {
+        [self record:event];
+    } else if (event.keyCode == kVK_Space || event.keyCode == kVK_Return) {
+        [self setRecording:YES];
+    } else {
         [super keyDown:event];
-        return;
     }
-    [self handleKeyEvent:event];
 }
 
-- (void)handleKeyEvent:(NSEvent *)event {
-    unsigned short keyCode = event.keyCode;
-
-    if (keyCode == 53) { // Esc
-        [self cancelRecording];
-        return;
-    }
-    // Ignore bare modifier presses.
-    if (keyCode == 54 || keyCode == 55 || keyCode == 56 || keyCode == 57 ||
-        keyCode == 58 || keyCode == 59 || keyCode == 60 || keyCode == 61 || keyCode == 62) {
-        return;
-    }
-
+- (void)record:(NSEvent *)event {
     UInt32 modifiers = [CSShortcut carbonModifiersFromEventFlags:event.modifierFlags];
-    CSShortcut *shortcut = [CSShortcut shortcutWithKeyCode:keyCode modifiers:modifiers];
-    if (![shortcut isValid]) {
-        NSBeep();
-        self.label.stringValue = @"Add ⌘, ⌥ or ⌃";
-        self.label.textColor = [CSTheme danger];
-        [self shakeInvalid];
+    if (event.keyCode == kVK_Escape && modifiers == 0) {
+        [self setRecording:NO];
         return;
     }
-
+    CSShortcut *shortcut = nil;
+    if (!((event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) && modifiers == 0)) {
+        shortcut = [CSShortcut shortcutWithKeyCode:event.keyCode modifiers:modifiers];
+        if (![shortcut isValid]) {
+            _complaint = @"Add ⌘, ⌥ or ⌃";
+            self.needsDisplay = YES;
+            return;
+        }
+    }
+    [self setRecording:NO];
     self.shortcut = shortcut;
-    [self endRecording];
     if (self.onShortcutChange != nil) {
         self.onShortcutChange(shortcut);
     }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1.0, 1.0)
+                                                         xRadius:CSRadiusMedium yRadius:CSRadiusMedium];
+    [[CSTheme pillSurface] setFill];
+    [path fill];
+    if (_recording) {
+        path.lineWidth = 2.0;
+        [(_complaint != nil ? [CSTheme danger] : [CSTheme accent]) setStroke];
+        [path stroke];
+    }
+    BOOL plain = !_recording && self.shortcut != nil;
+    NSString *text = _recording ? (_complaint ?: @"Press keys…") : (self.shortcut != nil ? [self.shortcut displayString] : @"Not set");
+    NSDictionary *attributes = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:plain ? NSFontWeightMedium : NSFontWeightRegular],
+        NSForegroundColorAttributeName: _complaint != nil ? [CSTheme danger] : (plain ? [CSTheme text] : [CSTheme mutedText]),
+        NSKernAttributeName: @(plain ? 1.0 : 0.0)
+    };
+    NSSize size = [text sizeWithAttributes:attributes];
+    [text drawAtPoint:NSMakePoint(round((NSWidth(self.bounds) - size.width) / 2.0), round((NSHeight(self.bounds) - size.height) / 2.0))
+       withAttributes:attributes];
 }
 
 @end

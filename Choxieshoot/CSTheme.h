@@ -3,59 +3,54 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// 4pt / 8pt spacing scale
-FOUNDATION_EXPORT CGFloat const CSSpace4;
-FOUNDATION_EXPORT CGFloat const CSSpace8;
-FOUNDATION_EXPORT CGFloat const CSSpace12;
-FOUNDATION_EXPORT CGFloat const CSSpace16;
-FOUNDATION_EXPORT CGFloat const CSSpace24;
-
-// Architectural corner radius scale
 FOUNDATION_EXPORT CGFloat const CSRadiusSmall;
 FOUNDATION_EXPORT CGFloat const CSRadiusMedium;
 FOUNDATION_EXPORT CGFloat const CSRadiusLarge;
-FOUNDATION_EXPORT CGFloat const CSRadiusXL;
 
-/// Semantic colour roles, motion curves, and lightweight drawing helpers for Choxieshoot.
+/// Colour roles for the whole app. Screenshots are Choxie green, anything to do
+/// with video is coral, so you can always tell which mode you are in.
+///
+/// Every call returns a concrete colour for the current light/dark setting, so
+/// `.CGColor` is safe to hand to a layer.
 @interface CSTheme : NSObject
 
-+ (NSColor *)accent;          // Choxie Periwinkle (#7C8FE8 dark / #4458CF light)
-+ (NSColor *)accentGlow;      // Subtle accent wash
-+ (NSColor *)onAccent;        // High-contrast text/icon on accent (#000 dark / #FFF light)
-+ (NSColor *)danger;          // Destructive / recording (#E5484D dark / #D9383E light)
-+ (NSColor *)success;         // Granted / ready (#30A46C dark / #238756 light)
-+ (NSColor *)warning;         // Paused / caution (#E59F24 dark / #C67F12 light)
-+ (NSColor *)surface;         // Window body surface
-+ (NSColor *)elevatedSurface; // Floating card / HUD surface
-+ (NSColor *)controlSurface;  // Toolbar / header surface
-+ (NSColor *)pillSurface;     // Recessed container background
-+ (NSColor *)border;          // Hairline border (16%)
-+ (NSColor *)subtleBorder;    // Soft hairline divider (8-9%)
-+ (NSColor *)text;            // Primary text
-+ (NSColor *)mutedText;       // Secondary text (64%)
-+ (NSColor *)selectedToolBackground;
-+ (NSColor *)selectedToolBorder;
+/// Reads the Appearance setting and applies it to the app. Call at launch and when it changes.
++ (void)applyAppearancePreference;
++ (BOOL)isDark;
+/// Runs `block` with colours that suit the view's own appearance. For controls that also sit on dark HUDs.
++ (void)drawForView:(NSView *)view block:(NS_NOESCAPE dispatch_block_t)block;
+
++ (NSColor *)accent;            ///< Choxie green (#2BC4AE on dark, #178272 on light)
++ (NSColor *)onAccent;          ///< Text and icons on top of `accent`
++ (NSColor *)videoAccent;       ///< Coral used for recording and the video editor
++ (NSColor *)onVideoAccent;
++ (NSColor *)danger;            ///< Destructive actions only
++ (NSColor *)success;
++ (NSColor *)warning;           ///< Paused, or needs attention
+
++ (NSColor *)surface;           ///< Window body
++ (NSColor *)controlSurface;    ///< Header and toolbar strips
++ (NSColor *)elevatedSurface;   ///< Popovers, cards, toasts
++ (NSColor *)pillSurface;       ///< Fill of a resting control
 + (NSColor *)hoverBackground;
-+ (NSColor *)toastBackground;
-+ (NSColor *)toastText;
-+ (NSColor *)badgeBackground;
-+ (NSColor *)badgeText;
++ (NSColor *)border;
++ (NSColor *)subtleBorder;
++ (NSColor *)text;
++ (NSColor *)mutedText;
++ (NSColor *)selectedToolBackground;
+
+/// Surface for things that float over other apps. Dark in both appearances.
++ (NSColor *)hudSurface;
++ (NSColor *)hudBorder;
 
 + (CGFloat)selectionDimAlpha;
-
-/// Exponential ease-out curve (0.23, 1.0, 0.32, 1.0) for snappy UI feedback.
 + (CAMediaTimingFunction *)easeOutCurve;
 
-/// Draws a crisp tinted SF Symbol image for custom-drawn views without extra NSImageView layers.
++ (nullable NSImage *)symbol:(NSString *)name size:(CGFloat)pointSize weight:(NSFontWeight)weight;
 + (nullable NSImage *)tintedSymbol:(NSString *)symbolName
                          pointSize:(CGFloat)pointSize
                             weight:(NSFontWeight)weight
                              color:(NSColor *)color;
-
-/// Legacy helper retained for compatibility; returns a lightweight solid layer-backed surface view.
-+ (NSView *)glassViewWithFrame:(NSRect)frame
-                      material:(NSVisualEffectMaterial)material
-                  cornerRadius:(CGFloat)cornerRadius;
 
 @end
 

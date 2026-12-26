@@ -1,5 +1,6 @@
 #import "TextRecognizerView.h"
 #import "CSTheme.h"
+#import "CSControls.h"
 
 @interface TextRecognizerView () <NSTextViewDelegate>
 
@@ -165,35 +166,22 @@
     self.scrollView.documentView = self.textView;
     [self addSubview:self.scrollView];
 
-    self.selectionCopyButton = [NSButton buttonWithTitle:@"Copy selected"
-                                                  target:self
-                                                  action:@selector(copySelectionClicked:)];
-    self.selectionCopyButton.bezelStyle = NSBezelStyleRounded;
-    self.selectionCopyButton.controlSize = NSControlSizeSmall;
-    self.selectionCopyButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
-    if (@available(macOS 11.0, *)) {
-        self.selectionCopyButton.bezelColor = [CSTheme accent];
-    }
+    self.selectionCopyButton = [CSButton buttonWithTitle:@"Copy selected" symbol:nil kind:CSButtonKindPrimary
+                                                  target:self action:@selector(copySelectionClicked:)];
     self.selectionCopyButton.frame = NSMakeRect(12, 12, width - 118, 26);
     self.selectionCopyButton.toolTip = @"Copy the highlighted text or selected blocks to the clipboard";
     [self addSubview:self.selectionCopyButton];
 
-    self.allCopyButton = [NSButton buttonWithTitle:@"Copy all"
-                                            target:self
-                                            action:@selector(copyAllClicked:)];
-    self.allCopyButton.bezelStyle = NSBezelStyleRounded;
-    self.allCopyButton.controlSize = NSControlSizeSmall;
-    self.allCopyButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    self.allCopyButton = [CSButton buttonWithTitle:@"Copy all" symbol:nil kind:CSButtonKindPlain
+                                            target:self action:@selector(copyAllClicked:)];
     self.allCopyButton.frame = NSMakeRect(width - 100, 12, 88, 26);
     self.allCopyButton.toolTip = @"Copy all recognized text from the entire screenshot";
     [self addSubview:self.allCopyButton];
 }
 
 - (NSButton *)smallActionButtonWithTitle:(NSString *)title tooltip:(NSString *)tooltip action:(SEL)action {
-    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
-    button.bezelStyle = NSBezelStyleInline;
-    button.controlSize = NSControlSizeMini;
-    button.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightMedium];
+    CSButton *button = [CSButton buttonWithTitle:title symbol:nil kind:CSButtonKindPlain target:self action:action];
+    button.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
     button.toolTip = tooltip;
     return button;
 }

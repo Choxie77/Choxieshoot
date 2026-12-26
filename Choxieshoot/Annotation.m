@@ -160,7 +160,7 @@ NSString *ToolTypeName(ToolType type) {
 NSString *ToolTypeSymbolName(ToolType type) {
     switch (type) {
         case ToolTypeSelect:     return @"cursorarrow";
-        case ToolTypePencil:     return @"pencil.tip";
+        case ToolTypePencil:     return @"scribble";
         case ToolTypeLine:       return @"line.diagonal";
         case ToolTypeArrow:      return @"arrow.up.right";
         case ToolTypeRectangle:  return @"rectangle";

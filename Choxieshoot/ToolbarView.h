@@ -16,17 +16,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)toolbarViewDidRequestSave:(ToolbarView *)toolbar;
 - (void)toolbarViewDidRequestCopy:(ToolbarView *)toolbar;
 - (void)toolbarViewDidRequestShare:(ToolbarView *)toolbar;
-- (void)toolbarViewDidRequestClose:(ToolbarView *)toolbar;
 @optional
-- (void)toolbarViewDidRequestMinimize:(ToolbarView *)toolbar;
-- (void)toolbarView:(ToolbarView *)toolbar didChangePinnedOnTop:(BOOL)pinned;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeFilled:(BOOL)filled;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeDashed:(BOOL)dashed;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeShadow:(BOOL)shadow;
 @end
 
-/// Modern glassmorphic editing bar with grouped tool capsules, circular swatches,
-/// live stroke-size preview, style modifiers, and capture actions.
+/// Drawing tools, colours, stroke width and the copy and save buttons, in one row or two depending on width.
 @interface ToolbarView : NSView
 
 + (BOOL)usesCompactLayoutForWidth:(CGFloat)width;
@@ -39,7 +35,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL shapeFilled;
 @property (nonatomic) BOOL shapeDashed;
 @property (nonatomic) BOOL shapeShadow;
-@property (nonatomic) BOOL pinnedOnTop;
 @property (nonatomic) BOOL canUndo;
 @property (nonatomic) BOOL canRedo;
 

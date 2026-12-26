@@ -20,3 +20,7 @@ DerivedData/
 
 # Temporary / test files
 /tmp/choxieshoot-*
+
+# Local research notes, kept out of the public repo
+replica/
+swift-reference/
