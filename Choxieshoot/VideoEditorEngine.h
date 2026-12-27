@@ -17,6 +17,8 @@ typedef void (^CSExportCompletion)(BOOL success, NSError * _Nullable error);
 @property (nonatomic) NSInteger rotation;
 /// 0.25 to 4.
 @property (nonatomic) CGFloat speed;
+/// 0.0 to 1.0 (default 1.0).
+@property (nonatomic) CGFloat volume;
 @property (nonatomic) BOOL muted;
 
 + (instancetype)editKeepingFrom:(NSTimeInterval)start to:(NSTimeInterval)end;

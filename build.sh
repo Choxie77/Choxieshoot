@@ -17,7 +17,7 @@ export COPYFILE_DISABLE=1
 FLAGS=(-fobjc-arc -Wall -Wno-deprecated-declarations -mmacosx-version-min=11.0 -I Choxieshoot)
 LIBS=(-framework Cocoa -framework Carbon -framework QuartzCore -framework CoreImage -framework Vision
       -framework AVFoundation -framework CoreAudio -framework CoreMedia -framework CoreVideo -framework ImageIO
-      -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit -weak_framework ServiceManagement)
+      -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit -weak_framework ServiceManagement -weak_framework Speech)
 
 mkdir -p build
 # Sources only, never the "._" files macOS leaves on external drives.
@@ -46,7 +46,7 @@ if [ "$MODE" = "--test" ]; then
   # Groups that do not get in each other's way run side by side.
   build/ChoxieshootTests export recorder cuts > "$OBJECTS/a.log" 2>&1 & A=$!
   build/ChoxieshootTests draw textedit save memory ocr > "$OBJECTS/b.log" 2>&1 & B=$!
-  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel facecam > "$OBJECTS/c.log" 2>&1 & C=$!
+  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel facecam studio > "$OBJECTS/c.log" 2>&1 & C=$!
   STATUS=0
   for job in $A $B $C; do wait "$job" || STATUS=1; done
   cat "$OBJECTS"/?.log
@@ -65,6 +65,16 @@ lipo -create "$OBJECTS/$APP-arm64" "$OBJECTS/$APP-x86_64" -output "$STAGED/Conte
 strip -x "$STAGED/Contents/MacOS/$APP" 2>/dev/null
 cat Choxieshoot/Info.plist > "$STAGED/Contents/Info.plist"
 cat Choxieshoot/AppIcon.icns > "$STAGED/Contents/Resources/AppIcon.icns"
+if [ -d "Choxieshoot/Studio" ]; then
+  mkdir -p "$STAGED/Contents/Resources/Studio"
+  for asset in Choxieshoot/Studio/*; do
+    base="$(basename "$asset")"
+    case "$base" in
+      ._*|.DS_Store) continue ;;
+    esac
+    [ -f "$asset" ] && cp "$asset" "$STAGED/Contents/Resources/Studio/$base"
+  done
+fi
 printf 'APPL????' > "$STAGED/Contents/PkgInfo"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" ${CODESIGN_IDENTITY:+--options runtime --timestamp} "$STAGED" 2>/dev/null
 codesign --verify --strict "$STAGED"
@@ -73,12 +83,30 @@ ditto --norsrc --noextattr "$STAGED" "$BUNDLE"
 
 if [ "$MODE" = "--release" ]; then
   echo "==> Packaging"
-  rm -f "build/$APP.dmg" "build/$APP.zip"
+  rm -f "build/$APP.dmg" "build/$APP.zip" "build/SHA256SUMS.txt"
   (cd "$STAGE" && ditto -c -k --keepParent "$APP.app" "$APP.zip")
   mv "$STAGE/$APP.zip" "build/$APP.zip"
   ln -s /Applications "$STAGE/Applications"
+  cat > "$STAGE/Read Me First.txt" << 'EOF'
+Choxieshoot for Mac
+===================
+
+1. Drag Choxieshoot.app into the Applications folder.
+2. Open Choxieshoot from Applications.
+   Because Choxieshoot is not signed with a paid Apple Developer ID, macOS may
+   say it cannot verify the app. Go to:
+   System Settings -> Privacy & Security -> scroll down -> click "Open Anyway".
+
+   Want to skip that warning completely? Run this in Terminal instead:
+   curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash
+
+3. Allow Screen Recording access when prompted, then restart Choxieshoot.
+
+Source, releases & help: https://github.com/Choxie77/Choxieshoot
+EOF
   hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format ULFO "build/$APP.dmg" >/dev/null
-  (cd build && shasum -a 256 "$APP.dmg" "$APP.zip")
+  (cd build && shasum -a 256 "$APP.dmg" "$APP.zip" | tee SHA256SUMS.txt)
+  echo "    DMG: $(stat -f %z "build/$APP.dmg") bytes  ZIP: $(stat -f %z "build/$APP.zip") bytes"
 fi
 
 if [ "$MODE" = "--install" ]; then
@@ -87,6 +115,7 @@ if [ "$MODE" = "--install" ]; then
   sleep 1
   rm -rf "/Applications/$APP.app"
   ditto "$STAGE/$APP.app" "/Applications/$APP.app"
+  xattr -dr com.apple.quarantine "/Applications/$APP.app" 2>/dev/null || true
   open "/Applications/$APP.app"
   echo "    macOS may ask for Screen Recording access again after an update."
 fi

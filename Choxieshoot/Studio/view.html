@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Watch and download a screenshot or screen recording shared from Choxieshoot.">
+  <title>Choxieshoot Watch</title>
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/studio.css">
+</head>
+<body>
+  <div id="watch-root" class="watch-page">
+    <header class="watch-header">
+      <div class="topbar-group">
+        <span class="brand-mark" id="watch-brand">Choxieshoot</span>
+      </div>
+      <div class="topbar-group">
+        <button type="button" class="btn btn-ghost btn-icon" id="watch-theme" aria-label="Toggle theme"></button>
+        <button type="button" class="btn" id="watch-copy">Copy link</button>
+        <a class="btn btn-primary" id="watch-download" href="#" download>Download</a>
+      </div>
+    </header>
+    <main class="watch-main" id="watch-main">
+      <section>
+        <div class="watch-media-wrap">
+          <div class="watch-media-inner">
+            <div class="watch-media-card" id="watch-media"></div>
+            <div class="watch-controls-bar" id="watch-controls" style="display:none;"></div>
+            <div class="watch-info">
+              <h1 class="watch-title" id="watch-title">Loading…</h1>
+              <div class="watch-meta" id="watch-meta"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <aside class="watch-sidebar" id="watch-sidebar" style="display:none;"></aside>
+    </main>
+  </div>
+  <script src="/assets/studio-common.js"></script>
+  <script>
+    (async function () {
+      const { Icons, el, formatClock, toggleTheme, copyText, showToast } = window.CSStudio;
+      const brand = document.getElementById("watch-brand");
+      brand.innerHTML = `${Icons.aperture}<span>Choxieshoot</span>`;
+      const themeBtn = document.getElementById("watch-theme");
+      const syncThemeIcon = () => {
+        themeBtn.innerHTML = document.documentElement.getAttribute("data-theme") === "light" ? Icons.moon : Icons.sun;
+      };
+      syncThemeIcon();
+      themeBtn.addEventListener("click", () => { toggleTheme(); syncThemeIcon(); });
+      document.getElementById("watch-copy").addEventListener("click", () => copyText(location.href, "Link copied"));
+
+      const parts = location.pathname.split("/").filter(Boolean);
+      const token = parts[parts.length - 1];
+      try {
+        const res = await fetch(`/api/shared/${encodeURIComponent(token)}`);
+        if (!res.ok) throw new Error("Shared capture not found.");
+        const data = await res.json();
+        const isVideo = data.kind === "video";
+        document.documentElement.setAttribute("data-mode", isVideo ? "video" : "photo");
+        document.title = `${data.title} — Choxieshoot`;
+        document.getElementById("watch-title").textContent = data.title || "Shared Capture";
+        document.getElementById("watch-download").href = `${data.mediaURL}?download=1`;
+
+        const meta = document.getElementById("watch-meta");
+        if (data.width && data.height) meta.appendChild(el("span", { text: `${data.width} × ${data.height}` }));
+        if (isVideo && data.duration > 0) meta.appendChild(el("span", { text: formatClock(data.duration) }));
+
+        const mediaWrap = document.getElementById("watch-media");
+        let videoEl = null;
+        if (isVideo) {
+          videoEl = el("video", { src: data.mediaURL, controls: true, playsinline: true, preload: "auto" });
+          mediaWrap.appendChild(videoEl);
+          const ctrlBar = document.getElementById("watch-controls");
+          ctrlBar.style.display = "flex";
+          const speedBtns = [1, 1.25, 1.5, 2].map((sp) => {
+            const b = el("button", {
+              type: "button",
+              class: sp === 1 ? "btn btn-sm is-active" : "btn btn-sm",
+              text: `${sp}×`,
+              onClick: () => {
+                videoEl.playbackRate = sp;
+                speedBtns.forEach((x) => x.classList.remove("is-active"));
+                b.classList.add("is-active");
+              }
+            });
+            return b;
+          });
+          const volReadout = el("span", { class: "control-value", text: "100%" });
+          const volRange = el("input", {
+            class: "slider", type: "range", min: 0, max: 100, value: 100,
+            "aria-label": "Volume", style: { width: "96px" },
+            onInput: (e) => {
+              const v = Number(e.target.value);
+              videoEl.volume = v / 100;
+              videoEl.muted = v === 0;
+              volReadout.textContent = `${v}%`;
+            }
+          });
+          videoEl.addEventListener("volumechange", () => {
+            const pct = videoEl.muted ? 0 : Math.round(videoEl.volume * 100);
+            volRange.value = String(pct);
+            volReadout.textContent = `${pct}%`;
+          });
+          ctrlBar.appendChild(el("div", { class: "topbar-group" }, speedBtns));
+          ctrlBar.appendChild(el("div", { class: "toolbar-volume" }, [
+            el("span", { class: "control-label", text: "Volume" }),
+            volRange,
+            volReadout
+          ]));
+        } else {
+          mediaWrap.appendChild(el("img", { src: data.mediaURL, alt: data.title || "Shared screenshot" }));
+        }
+
+        const chapters = Array.isArray(data.chapters) ? data.chapters : [];
+        const transcript = Array.isArray(data.transcript) ? data.transcript : [];
+        if (isVideo && (chapters.length > 0 || transcript.length > 0)) {
+          document.getElementById("watch-main").classList.add("has-sidebar");
+          const side = document.getElementById("watch-sidebar");
+          side.style.display = "flex";
+          if (chapters.length > 0) {
+            side.appendChild(el("h2", { class: "section-title", text: "Chapters" }));
+            const chList = el("div", { class: "chapter-list" });
+            chapters.forEach((ch) => {
+              chList.appendChild(el("button", {
+                type: "button",
+                class: "watch-side-btn",
+                onClick: () => { if (videoEl) { videoEl.currentTime = ch.time || 0; videoEl.play(); } }
+              }, [
+                el("span", { class: "time-jump", text: formatClock(ch.time || 0) }),
+                el("span", { text: ch.title || "Chapter" })
+              ]));
+            });
+            side.appendChild(chList);
+          }
+          if (transcript.length > 0) {
+            side.appendChild(el("h2", { class: "section-title", text: "Transcript" }));
+            const trButtons = [];
+            transcript.forEach((seg) => {
+              const btn = el("button", {
+                type: "button",
+                class: "watch-side-btn",
+                onClick: () => { if (videoEl) { videoEl.currentTime = seg.start || 0; videoEl.play(); } }
+              }, [
+                el("span", { class: "time-jump", text: formatClock(seg.start || 0) }),
+                el("span", { text: seg.text || "" })
+              ]);
+              side.appendChild(btn);
+              trButtons.push({ btn, seg });
+            });
+            if (videoEl) {
+              videoEl.addEventListener("timeupdate", () => {
+                const t = videoEl.currentTime;
+                trButtons.forEach(({ btn, seg }) => {
+                  btn.classList.toggle("is-active", t >= (seg.start || 0) && t <= (seg.end || 0));
+                });
+              });
+            }
+          }
+        }
+      } catch (err) {
+        showToast(err.message || "Could not load capture", true);
+        document.getElementById("watch-title").textContent = "Unavailable";
+      }
+    })();
+  </script>
+</body>
+</html>

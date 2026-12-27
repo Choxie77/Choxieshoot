@@ -3,6 +3,7 @@
 #import "CSMediaDevices.h"
 #import "CSNotice.h"
 #import "CSShortcut.h"
+#import "CSStudioServer.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import "EditorWindow.h"
@@ -221,6 +222,7 @@ static BOOL WasOpenedAtLogin(void) {
     [_recordingBar dismissAllOverlays];
     [_faceCamWindow dismissAll];
     _faceCamWindow = nil;
+    [[CSStudioServer sharedServer] stop];
 }
 
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename {
@@ -636,8 +638,13 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)copyTextFromImage:(NSImage *)image {
-    [TextRecognizer recognizeObservationsInImage:image completion:^(CSTextRecognitionResult *result, NSError *error) {
+    [CSNotice showMessage:@"Reading text…"];
+    [TextRecognizer recognizeQuickTextInImage:image completion:^(CSTextRecognitionResult *result, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (error != nil && error.code != NSUserCancelledError) {
+                [CSNotice showMessage:error.localizedDescription ?: @"Could not read text there"];
+                return;
+            }
             NSString *text = [result.fullText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (text.length == 0) {
                 text = result.barcodes.firstObject.payload;
@@ -676,8 +683,11 @@ static BOOL WasOpenedAtLogin(void) {
         });
     };
     [_editors addObject:editor];
+    if (!_testMode) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    [editor makeKeyAndOrderFront:nil];
     [editor orderFrontRegardless];
-    [editor makeKeyWindow];
 }
 
 #pragma mark - Video

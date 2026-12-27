@@ -21,6 +21,7 @@ static void OnMain(dispatch_block_t block) {
     if ((self = [super init])) {
         _keptRanges = @[];
         _speed = 1.0;
+        _volume = 1.0;
     }
     return self;
 }
@@ -38,6 +39,7 @@ static void OnMain(dispatch_block_t block) {
     copy.cropRect = self.cropRect;
     copy.rotation = self.rotation;
     copy.speed = self.speed;
+    copy.volume = self.volume;
     copy.muted = self.muted;
     return copy;
 }
@@ -48,6 +50,7 @@ static void OnMain(dispatch_block_t block) {
 @interface CSRenderPlan : NSObject
 @property (nonatomic, strong) AVMutableComposition *composition;
 @property (nonatomic, strong, nullable) AVMutableVideoComposition *videoComposition;
+@property (nonatomic, strong, nullable) AVMutableAudioMix *audioMix;
 @property (nonatomic) CMTime duration;
 @property (nonatomic) BOOL isUntouched;
 @end
@@ -116,8 +119,10 @@ static void OnMain(dispatch_block_t block) {
     CSRenderPlan *plan = [[CSRenderPlan alloc] init];
     NSArray<AVAssetTrack *> *audio = edit.muted ? @[] : [asset tracksWithMediaType:AVMediaTypeAudio];
     BOOL dropsAudio = edit.muted && [asset tracksWithMediaType:AVMediaTypeAudio].count > 0;
+    CGFloat volume = MIN(MAX(edit.volume, 0.0), 1.0);
+    BOOL volumeChanged = !edit.muted && audio.count > 0 && fabs(volume - 1.0) >= 0.01;
     // Two audio tracks (system + microphone) must be mixed, since most players only play the first.
-    plan.isUntouched = cutsNothing && cropsNothing && rotation == 0 && fabs(speed - 1.0) < 0.01 && !dropsAudio && audio.count < 2;
+    plan.isUntouched = cutsNothing && cropsNothing && rotation == 0 && fabs(speed - 1.0) < 0.01 && !dropsAudio && !volumeChanged && audio.count < 2;
 
     plan.composition = [AVMutableComposition composition];
     AVMutableCompositionTrack *video = [plan.composition addMutableTrackWithMediaType:AVMediaTypeVideo
@@ -130,6 +135,7 @@ static void OnMain(dispatch_block_t block) {
         }
         cursor = CMTimeAdd(cursor, range.duration);
     }
+    NSMutableArray<AVMutableAudioMixInputParameters *> *mixParams = [NSMutableArray array];
     for (AVAssetTrack *track in audio) {
         AVMutableCompositionTrack *target = [plan.composition addMutableTrackWithMediaType:AVMediaTypeAudio
                                                                           preferredTrackID:kCMPersistentTrackID_Invalid];
@@ -144,6 +150,16 @@ static void OnMain(dispatch_block_t block) {
             }
             position = CMTimeAdd(position, range.duration);
         }
+        if (volumeChanged && target != nil) {
+            AVMutableAudioMixInputParameters *param = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:target];
+            [param setVolume:(float)volume atTime:kCMTimeZero];
+            [mixParams addObject:param];
+        }
+    }
+    if (mixParams.count > 0) {
+        AVMutableAudioMix *mix = [AVMutableAudioMix audioMix];
+        mix.inputParameters = mixParams;
+        plan.audioMix = mix;
     }
 
     plan.duration = cursor;
@@ -262,6 +278,7 @@ static void OnMain(dispatch_block_t block) {
         return nil;
     }
     session.videoComposition = plan.videoComposition;
+    session.audioMix = plan.audioMix;
     session.outputURL = staged;
     session.outputFileType = [destinationURL.pathExtension.lowercaseString isEqualToString:@"mov"]
         ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;

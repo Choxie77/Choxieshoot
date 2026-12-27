@@ -10,6 +10,7 @@
 #import "CSControls.h"
 #import "CSImageOutput.h"
 #import "CSHoverTooltip.h"
+#import "CSStudioServer.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <malloc/malloc.h>
 
@@ -38,6 +39,7 @@ static const CGFloat kMinContentWidth = 640.0;
 @property (nonatomic, strong) NSTextField *headerSizeLabel;
 @property (nonatomic, strong) NSView *headerBorder;
 @property (nonatomic, strong) NSButton *headerPinButton;
+@property (nonatomic, strong) CSButton *headerStudioButton;
 @property (nonatomic, strong) CanvasView *canvasView;
 @property (nonatomic, strong) ToolbarView *toolbarView;
 @property (nonatomic, strong, nullable) CSPopupPanel *popupPanel;
@@ -146,6 +148,17 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerSizeLabel.textColor = [CSTheme mutedText];
     [self.headerBar addSubview:self.headerSizeLabel];
 
+    self.headerStudioButton = [CSButton buttonWithTitle:@"Studio"
+                                                 symbol:@"macwindow"
+                                                   kind:CSButtonKindPlain
+                                                 target:self
+                                                 action:@selector(openInBrowserStudio:)];
+    self.headerStudioButton.accentColor = [CSTheme accent];
+    self.headerStudioButton.symbolSize = 11.5;
+    self.headerStudioButton.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    [self.headerStudioButton setAccessibilityLabel:@"Open in Browser Studio"];
+    [self.headerBar addSubview:self.headerStudioButton];
+
     self.headerPinButton = [self headerButtonWithTitle:@"Pin"
                                                 symbol:@"pin"
                                                tooltip:@"Keep Window on Top"
@@ -155,6 +168,10 @@ static const CGFloat kMinContentWidth = 640.0;
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.headerStudioButton
+                 title:@"Open in Browser Studio"
+              shortcut:@"⌘B"
+           explanation:@"Opens Photoshop-style adjustments, layers, mockups, and shareable links in your browser."];
     [tips registerView:self.headerPinButton
                  title:@"Pin on Top"
               shortcut:nil
@@ -401,6 +418,28 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerSizeLabel.frame = NSMakeRect(156.0, 10.0, MAX(80.0, contentWidth - 220.0), 16.0);
     CGFloat rightX = contentWidth - 10.0;
     self.headerPinButton.frame = NSMakeRect(rightX - 24.0, 7.0, 24.0, 24.0);
+    CGFloat studioW = [self.headerStudioButton fittingWidth];
+    self.headerStudioButton.frame = NSMakeRect(NSMinX(self.headerPinButton.frame) - 8.0 - studioW, 6.0, studioW, 26.0);
+    self.headerSizeLabel.frame = NSMakeRect(156.0, 10.0, MAX(60.0, NSMinX(self.headerStudioButton.frame) - 164.0), 16.0);
+}
+
+- (void)openInBrowserStudio:(nullable id)sender {
+    [self.canvasView commitTextEditorIfNeeded];
+    NSImage *image = [self.canvasView renderCompositeImage];
+    if (image == nil) {
+        [self showToast:@"Could not render screenshot" duration:2.0];
+        return;
+    }
+    NSError *error = nil;
+    NSURL *url = [[CSStudioServer sharedServer] createPhotoSessionWithImage:image title:@"Screenshot" error:&error];
+    if (url == nil) {
+        [self showError:error.localizedDescription ?: @"Could not start Browser Studio."];
+        return;
+    }
+    if (getenv("CS_TEST_MODE") == NULL) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+    [self showToast:@"Opened in Browser Studio" duration:2.0];
 }
 
 - (void)headerPinClicked:(id)sender {
@@ -434,6 +473,9 @@ static const CGFloat kMinContentWidth = 640.0;
 - (void)applyPin {
     self.floatingPanel = self.pinnedOnTop;
     self.level = self.pinnedOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    self.collectionBehavior = self.pinnedOnTop
+        ? (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary)
+        : (NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary);
     if (_popupPanel != nil) {
         _popupPanel.level = self.level;
     }
@@ -585,6 +627,10 @@ static const CGFloat kMinContentWidth = 640.0;
         }
         if ([key isEqualToString:@"n"]) {
             [self requestNewCapture];
+            return YES;
+        }
+        if ([key isEqualToString:@"b"] && !shift) {
+            [self openInBrowserStudio:nil];
             return YES;
         }
         if ([key isEqualToString:@"m"] && !shift) {

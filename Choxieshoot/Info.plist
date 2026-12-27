@@ -35,9 +35,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0</string>
+	<string>3.1</string>
 	<key>CFBundleVersion</key>
-	<string>30</string>
+	<string>31</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -52,6 +52,8 @@
 	<string>Choxieshoot uses the camera when you enable the face cam bubble in screen video recordings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Choxieshoot uses the microphone when you enable audio in screen video recordings.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Choxieshoot uses on-device speech recognition when you click Transcribe in the browser Video Studio.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>

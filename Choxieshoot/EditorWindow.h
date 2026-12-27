@@ -24,6 +24,8 @@ typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 - (void)showToast:(NSString *)message duration:(NSTimeInterval)duration;
 /// Puts the finished picture on the clipboard and closes, ready to paste where you were.
 - (void)copyAndClose;
+/// Opens this screenshot in the local Browser Studio (Photo adjustments, layers, mockups, share links).
+- (void)openInBrowserStudio:(nullable id)sender;
 
 /// Writes the annotated picture. The file extension picks PNG or JPEG.
 - (BOOL)saveCompositeToURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;

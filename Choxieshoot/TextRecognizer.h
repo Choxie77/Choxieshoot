@@ -64,6 +64,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)recognizeObservationsInImage:(NSImage *)image
                           completion:(void (^)(CSTextRecognitionResult * _Nullable result, NSError * _Nullable error))completion;
 
+/// Fast in-process recognition for single-region overlay text copy (skips worker process startup latency).
++ (void)recognizeQuickTextInImage:(NSImage *)image
+                       completion:(void (^)(CSTextRecognitionResult * _Nullable result, NSError * _Nullable error))completion;
+
 + (nullable CSTextRecognitionResult *)recognizeObservationsInImageSync:(NSImage *)image
                                                                  error:(NSError * _Nullable * _Nullable)error;
 

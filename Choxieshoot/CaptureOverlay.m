@@ -50,11 +50,19 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 @end
 
 @interface CSOverlayPanel : NSPanel
+@property (nonatomic, weak, nullable) CaptureOverlay *ownerOverlay;
 @end
 
 @implementation CSOverlayPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen { return rect; }
+- (void)keyDown:(NSEvent *)event {
+    // Fallback if local key monitor did not catch the event first.
+    if (self.ownerOverlay != nil) {
+        return;
+    }
+    [super keyDown:event];
+}
 @end
 
 #pragma mark - Bar
@@ -286,6 +294,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _pressed = NO;
     _dragged = NO;
     _selection = NSZeroRect;
+    _hoveredWindow = NSZeroRect;
     self.overlay.dragging = NO;
 }
 
@@ -299,6 +308,9 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
 - (void)updateHoveredWindow {
     _hoveredWindow = NSZeroRect;
+    if (self.overlay.mode == CSCaptureModeText) {
+        return;
+    }
     NSPoint mouse = [NSEvent mouseLocation];
     NSPoint local = [self convertPoint:[self.window convertPointFromScreen:mouse] fromView:nil];
     if (!NSPointInRect(mouse, self.window.frame) || NSPointInRect(local, _bar.frame)) {
@@ -499,6 +511,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         CSOverlayPanel *panel = [[CSOverlayPanel alloc] initWithContentRect:screen.frame
                                                                   styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                                                     backing:NSBackingStoreBuffered defer:NO];
+        panel.ownerOverlay = self;
         panel.level = NSPopUpMenuWindowLevel - 3;
         panel.hidesOnDeactivate = NO;
         panel.releasedWhenClosed = NO;
@@ -528,7 +541,10 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
             front = panel;
         }
     }
-    [front makeKeyWindow];
+    if (getenv("CS_TEST_MODE") == NULL) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    [front makeKeyAndOrderFront:nil];
     [self syncFaceCamPreview];
     __weak typeof(self) weakSelf = self;
     _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {

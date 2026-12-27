@@ -1,6 +1,7 @@
 #import "VideoPreviewWindow.h"
 #import "CSControls.h"
 #import "CSHoverTooltip.h"
+#import "CSStudioServer.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -90,6 +91,7 @@ static NSString *Clock(NSTimeInterval seconds) {
 @property (nonatomic) CGFloat aspect;
 @property (nonatomic) NSInteger rotation;
 @property (nonatomic) CGFloat speed;
+@property (nonatomic) CGFloat volume;
 @property (nonatomic) BOOL muted;
 @end
 
@@ -113,6 +115,7 @@ static NSString *Clock(NSTimeInterval seconds) {
 
     NSInteger _rotation;
     CGFloat _speed;
+    CGFloat _volume;
     BOOL _muted;
     double _frameRate;
     BOOL _hasAudio;
@@ -129,11 +132,12 @@ static NSString *Clock(NSTimeInterval seconds) {
     NSTextField *_timeLabel;
     CSButton *_playButton, *_splitButton, *_removeButton, *_undoButton, *_redoButton;
     CSButton *_cropButton, *_rotateButton, *_muteButton;
+    NSSlider *_volumeSlider;
     CSPopUp *_speedPopUp;
     CSSegments *_aspectSegments;
     NSTextField *_cropSizeLabel;
     CSButton *_cropResetButton, *_cropDoneButton;
-    CSButton *_newButton, *_openButton, *_frameButton, *_gifButton, *_copyButton, *_saveButton;
+    CSButton *_newButton, *_openButton, *_studioButton, *_frameButton, *_gifButton, *_copyButton, *_saveButton;
 
     AVAssetExportSession *_session;
     void (^_cancelGif)(void);
@@ -173,6 +177,7 @@ static NSString *Clock(NSTimeInterval seconds) {
         return nil;
     }
     _speed = 1.0;
+    _volume = 1.0;
     _pendingSeek = NAN;
     _undo = [NSMutableArray array];
     _redo = [NSMutableArray array];
@@ -180,7 +185,7 @@ static NSString *Clock(NSTimeInterval seconds) {
     self.title = @"Video";
     self.titlebarAppearsTransparent = YES;
     self.titleVisibility = NSWindowTitleHidden;
-    self.contentMinSize = NSMakeSize(760.0, 460.0);
+    self.contentMinSize = NSMakeSize(820.0, 460.0);
     self.releasedWhenClosed = NO;
     self.movableByWindowBackground = YES;
     self.backgroundColor = [CSTheme surface];
@@ -259,6 +264,17 @@ static NSString *Clock(NSTimeInterval seconds) {
                            about:@"Rotate 90° clockwise" shortcut:@"R" explanation:@"Turns the picture a quarter turn to the right."];
     _muteButton = [self button:nil symbol:@"speaker.wave.2.fill" kind:CSButtonKindPlain action:@selector(toggleMute:)
                          about:@"Sound on or off" shortcut:@"M" explanation:@"Leaves the sound out of the preview and the export."];
+    _volumeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 66.0, 18.0)];
+    _volumeSlider.controlSize = NSControlSizeSmall;
+    _volumeSlider.minValue = 0.0;
+    _volumeSlider.maxValue = 1.0;
+    _volumeSlider.doubleValue = 1.0;
+    _volumeSlider.trackFillColor = [CSTheme videoAccent];
+    _volumeSlider.target = self;
+    _volumeSlider.action = @selector(volumeChanged:);
+    [_volumeSlider setAccessibilityLabel:@"Volume"];
+    [[CSHoverTooltipManager sharedManager] registerView:_volumeSlider title:@"Volume" shortcut:nil
+                                            explanation:@"Adjusts playback and exported audio volume (0–100%)."];
     _speedPopUp = [[CSPopUp alloc] initWithFrame:NSZeroRect];
     _speedPopUp.accentColor = [CSTheme videoAccent];
     NSMutableArray<NSString *> *speeds = [NSMutableArray array];
@@ -271,7 +287,7 @@ static NSString *Clock(NSTimeInterval seconds) {
     [[CSHoverTooltipManager sharedManager] registerView:_speedPopUp title:@"Speed" shortcut:nil
                                             explanation:@"Speeds the video up or slows it down, for playback and export."];
     for (NSView *view in @[_playButton, _timeLabel, _splitButton, _removeButton, _undoButton, _redoButton,
-                           _cropButton, _rotateButton, _muteButton, _speedPopUp]) {
+                           _cropButton, _rotateButton, _muteButton, _volumeSlider, _speedPopUp]) {
         [_tools addSubview:view];
     }
 
@@ -314,6 +330,9 @@ static NSString *Clock(NSTimeInterval seconds) {
                         about:@"New recording" shortcut:@"⌘N" explanation:@"Closes this video and picks a new area to record."];
     _openButton = [self button:@"Open…" symbol:nil kind:CSButtonKindGhost action:@selector(openVideo:)
                          about:@"Open a video" shortcut:@"⌘O" explanation:@"Edits an MP4 or MOV from your Mac. You can also drop a file on this window."];
+    _studioButton = [self button:@"Studio" symbol:@"macwindow" kind:CSButtonKindPlain action:@selector(openInBrowserStudio:)
+                           about:@"Open in Browser Studio" shortcut:@"⌘B"
+                     explanation:@"Opens transcription, captions, silence cuts, zoom keyframes, framing, and shareable links in your browser."];
     _frameButton = [self button:@"Copy frame" symbol:@"camera" kind:CSButtonKindPlain action:@selector(copyFrame:)
                           about:@"Copy this frame" shortcut:@"⇧⌘C" explanation:@"Puts the frame on screen on the clipboard as an image, with crop and rotation applied."];
     _gifButton = [self button:@"GIF" symbol:nil kind:CSButtonKindPlain action:@selector(gifClicked:)
@@ -322,7 +341,7 @@ static NSString *Clock(NSTimeInterval seconds) {
                          about:@"Copy the video" shortcut:@"⌘C" explanation:@"Exports if needed, then puts the video file on the clipboard, ready to paste into a chat."];
     _saveButton = [self button:@"Save" symbol:@"square.and.arrow.down" kind:CSButtonKindPrimary action:@selector(saveClicked:)
                          about:@"Save as MP4" shortcut:@"⌘S" explanation:@"Exports the edited video to a file."];
-    for (NSView *view in @[_newButton, _openButton, _frameButton, _gifButton, _copyButton, _saveButton]) {
+    for (NSView *view in @[_newButton, _openButton, _studioButton, _frameButton, _gifButton, _copyButton, _saveButton]) {
         [_footer addSubview:view];
     }
     [self layoutControls];
@@ -334,12 +353,14 @@ static CGFloat PlaceRow(NSArray<NSView *> *views, CGFloat x, CGFloat midY, CGFlo
         CGFloat width = NSWidth(view.frame);
         if ([view isKindOfClass:[CSPopUp class]]) {
             width = 74.0;
+        } else if ([view isKindOfClass:[NSSlider class]]) {
+            width = 66.0;
         } else if ([view isKindOfClass:[CSButton class]]) {
             width = MAX(32.0, [(CSButton *)view fittingWidth]);
         } else if ([view isKindOfClass:[CSSegments class]]) {
             width = [(CSSegments *)view fittingWidth];
         }
-        CGFloat height = [view isKindOfClass:[NSTextField class]] ? 16.0 : 30.0;
+        CGFloat height = [view isKindOfClass:[NSTextField class]] ? 16.0 : ([view isKindOfClass:[NSSlider class]] ? 18.0 : 30.0);
         view.frame = NSMakeRect(x, floor(midY - height / 2.0), width, height);
         x += width + gap;
     }
@@ -359,7 +380,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _timeLabel.frame = NSMakeRect(0, 0, 118.0, 16.0);
     CGFloat left = PlaceRow(@[_playButton, _timeLabel], kMargin, mid, 10.0);
     NSArray *edits = @[_splitButton, _removeButton, _undoButton, _redoButton];
-    NSArray *picture = @[_cropButton, _rotateButton, _muteButton, _speedPopUp];
+    NSArray *picture = @[_cropButton, _rotateButton, _muteButton, _volumeSlider, _speedPopUp];
     CGFloat right = w - kMargin - RowWidth(picture, 6.0);
     CGFloat centre = floor((w - RowWidth(edits, 6.0)) / 2.0);
     PlaceRow(edits, MIN(MAX(centre, left), right - RowWidth(edits, 6.0) - 6.0), mid, 6.0);
@@ -371,7 +392,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     PlaceRow(finish, w - kMargin - RowWidth(finish, 6.0), mid, 6.0);
 
     PlaceRow(@[_newButton, _openButton], kMargin - 6.0, kFooter / 2.0, 2.0);
-    NSArray *output = @[_frameButton, _gifButton, _copyButton, _saveButton];
+    NSArray *output = @[_studioButton, _frameButton, _gifButton, _copyButton, _saveButton];
     PlaceRow(output, w - kMargin - RowWidth(output, 6.0), kFooter / 2.0, 6.0);
 }
 
@@ -399,6 +420,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _hasAudio = [asset tracksWithMediaType:AVMediaTypeAudio].count > 0;
     _rotation = 0;
     _speed = 1.0;
+    _volume = 1.0;
     _muted = NO;
     [_undo removeAllObjects];
     [_redo removeAllObjects];
@@ -428,6 +450,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
                               round(_frameRate), [NSByteCountFormatter stringFromByteCount:bytes.longLongValue
                                                                                 countStyle:NSByteCountFormatterCountStyleFile]];
     _muteButton.enabled = _hasAudio;
+    _volumeSlider.enabled = _hasAudio;
     [self refresh];
     return YES;
 }
@@ -486,6 +509,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
         _timeline.currentTime = start;
     }
     _player.muted = _muted;
+    _player.volume = (float)_volume;
     _player.rate = (float)_speed;
     [self refresh];
 }
@@ -575,6 +599,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     state.aspect = _cropOverlay.aspectRatio;
     state.rotation = _rotation;
     state.speed = _speed;
+    state.volume = _volume;
     state.muted = _muted;
     return state;
 }
@@ -592,8 +617,10 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _timeline.selectedPiece = -1;
     _cropOverlay.cropRect = state.crop;
     _rotation = state.rotation;
+    _volume = state.volume;
     _muted = state.muted;
     _player.muted = _muted;
+    _player.volume = (float)_volume;
     [self applySpeed:state.speed];
     [self refresh];
 }
@@ -625,6 +652,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     edit.cropRect = _cropOverlay.isCropped ? _cropOverlay.cropRect : CGRectZero;
     edit.rotation = _rotation;
     edit.speed = _speed;
+    edit.volume = _volume;
     edit.muted = _muted;
     return edit;
 }
@@ -643,7 +671,10 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _timeline.cuts = cuts;
     _cropOverlay.cropRect = edit.cropRect;
     _rotation = ((edit.rotation % 360) + 360) % 360;
+    _volume = MIN(MAX(edit.volume, 0.0), 1.0);
     _muted = edit.muted;
+    _player.volume = (float)_volume;
+    _player.muted = _muted;
     [self applySpeed:edit.speed];
     [self refresh];
 }
@@ -710,6 +741,27 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     [self refresh];
 }
 
+- (void)volumeChanged:(NSSlider *)sender {
+    if (!_hasAudio) {
+        return;
+    }
+    CGFloat next = MIN(MAX((CGFloat)sender.doubleValue, 0.0), 1.0);
+    if (fabs(next - _volume) < 0.005) {
+        return;
+    }
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeKeyDown) {
+        [self remember];
+    }
+    _volume = next;
+    if (next > 0.0 && _muted) {
+        _muted = NO;
+    }
+    _player.volume = (float)_volume;
+    _player.muted = _muted;
+    [self refresh];
+}
+
 - (void)applySpeed:(CGFloat)speed {
     _speed = speed >= 0.25 && speed <= 4.0 ? speed : 1.0;
     for (NSInteger i = 0; i < kSpeedCount; i++) {
@@ -769,8 +821,9 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _cropSizeLabel.stringValue = [NSString stringWithFormat:@"%.0f × %.0f", crop.size.width, crop.size.height];
     _cropButton.active = _cropOverlay.isCropped;
     _rotateButton.active = _rotation != 0;
-    _muteButton.active = _muted;
-    _muteButton.symbolName = _muted || !_hasAudio ? @"speaker.slash.fill" : @"speaker.wave.2.fill";
+    _muteButton.active = _muted || _volume <= 0.001;
+    _muteButton.symbolName = (_muted || !_hasAudio || _volume <= 0.001) ? @"speaker.slash.fill" : @"speaker.wave.2.fill";
+    _volumeSlider.doubleValue = _muted ? 0.0 : _volume;
     _speedPopUp.active = fabs(_speed - 1.0) > 0.01;
     _playButton.symbolName = [self isPlaying] ? @"pause.fill" : @"play.fill";
     _undoButton.enabled = _undo.count > 0;
@@ -903,6 +956,28 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
             dispatch_async(dispatch_get_main_queue(), ^{ block(url); });
         }
     }];
+}
+
+- (void)openInBrowserStudio:(nullable id)sender {
+    [self pause];
+    if (_videoURL == nil) {
+        [self toast:@"No video loaded"];
+        return;
+    }
+    NSString *name = self.isUnsavedRecording ? @"New Recording" : (_savedURL ?: _videoURL).lastPathComponent.stringByDeletingPathExtension;
+    NSError *error = nil;
+    NSURL *url = [[CSStudioServer sharedServer] createVideoSessionWithURL:_videoURL title:name edit:self.edit error:&error];
+    if (url == nil) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Could not open Browser Studio";
+        alert.informativeText = error.localizedDescription ?: @"Local server failed to start.";
+        [alert beginSheetModalForWindow:self completionHandler:nil];
+        return;
+    }
+    if (getenv("CS_TEST_MODE") == NULL) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+    [self toast:@"Opened in Browser Studio"];
 }
 
 - (void)saveClicked:(nullable id)sender { [self saveThen:nil]; }
@@ -1044,7 +1119,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
         NSDictionary<NSString *, NSString *> *actions = shift
             ? @{@"z": @"redo:", @"c": @"copyFrame:"}
             : @{@"z": @"undo:", @"c": @"copyClicked:", @"s": @"saveClicked:", @"g": @"gifClicked:", @"o": @"openVideo:",
-                @"n": @"newRecording:", @"w": @"performClose:", @"m": @"performMiniaturize:"};
+                @"n": @"newRecording:", @"b": @"openInBrowserStudio:", @"w": @"performClose:", @"m": @"performMiniaturize:"};
         NSString *action = actions[key];
         if (action != nil) {
             [NSApp sendAction:NSSelectorFromString(action) to:self from:nil];

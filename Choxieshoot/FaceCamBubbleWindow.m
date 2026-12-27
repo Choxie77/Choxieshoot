@@ -236,14 +236,145 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 - (void)bubbleMouseExited;
 - (void)bubbleDragBegan;
 - (void)bubbleDragEnded;
+- (void)bubbleResizeBegan;
+- (void)bubbleResizeEnded;
 - (void)positionControlsPanel;
+- (void)positionResizeHandlePanel;
 - (void)hideControlsPanel;
+@end
+
+#pragma mark - Resize Handle Panel (NSWindowSharingNone)
+
+@interface FaceCamResizeHandlePanel : NSPanel
+@property (nonatomic, weak) FaceCamBubbleWindow *owner;
+@end
+
+@interface CSFaceCamResizeView : NSView
+@property (nonatomic, weak) FaceCamBubbleWindow *owner;
+@end
+
+@implementation CSFaceCamResizeView {
+    BOOL _resizing;
+    NSPoint _startMouse;
+    CGFloat _startDiameter;
+    BOOL _hovered;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame owner:(FaceCamBubbleWindow *)owner {
+    if ((self = [super initWithFrame:frame])) {
+        _owner = owner;
+        self.wantsLayer = YES;
+        self.layer.cornerRadius = NSWidth(frame) / 2.0;
+        self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        self.layer.borderWidth = 1.5;
+        self.layer.borderColor = [CSTheme hudBorder].CGColor;
+
+        NSImageView *icon = [NSImageView imageViewWithImage:[CSTheme tintedSymbol:@"arrow.up.left.and.arrow.down.right"
+                                                                        pointSize:10.5
+                                                                           weight:NSFontWeightSemibold
+                                                                            color:[NSColor whiteColor]]];
+        icon.frame = self.bounds;
+        icon.imageAlignment = NSImageAlignCenter;
+        [self addSubview:icon];
+
+        [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                           options:(NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate |
+                                                                    NSTrackingActiveAlways | NSTrackingInVisibleRect)
+                                                             owner:self
+                                                          userInfo:nil]];
+    }
+    return self;
+}
+
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+
+- (void)cursorUpdate:(NSEvent *)event {
+    [[NSCursor crosshairCursor] set];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    _hovered = YES;
+    self.layer.borderColor = [CSTheme videoAccent].CGColor;
+    [self.owner bubbleMouseEntered];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    _hovered = NO;
+    self.layer.borderColor = [CSTheme hudBorder].CGColor;
+    if (!_resizing) {
+        [self.owner bubbleMouseExited];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    _resizing = YES;
+    _startMouse = [self.window convertPointToScreen:event.locationInWindow];
+    _startDiameter = self.owner.bubbleDiameter;
+    [self.owner bubbleResizeBegan];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_resizing || self.owner == nil) {
+        return;
+    }
+    NSPoint now = [self.window convertPointToScreen:event.locationInWindow];
+    CGFloat dx = now.x - _startMouse.x;
+    CGFloat dy = now.y - _startMouse.y;
+    // Dragging down-right grows the bubble; dragging up-left shrinks it.
+    CGFloat delta = (dx - dy) * 0.9;
+    self.owner.bubbleDiameter = _startDiameter + delta;
+    [self.owner positionResizeHandlePanel];
+    [self.owner positionControlsPanel];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!_resizing) {
+        return;
+    }
+    _resizing = NO;
+    [CSPrefs setInteger:(NSInteger)round(self.owner.bubbleDiameter) forKey:CSFaceCamSizeKey];
+    if (self.owner.onAppearanceChanged != nil) {
+        self.owner.onAppearanceChanged();
+    }
+    [self.owner bubbleResizeEnded];
+}
+
+@end
+
+@implementation FaceCamResizeHandlePanel
+
+- (instancetype)initWithOwner:(FaceCamBubbleWindow *)owner {
+    CGFloat size = 24.0;
+    self = [super initWithContentRect:NSMakeRect(0, 0, size, size)
+                            styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                              backing:NSBackingStoreBuffered defer:NO];
+    if (self == nil) {
+        return nil;
+    }
+    _owner = owner;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    self.opaque = NO;
+    self.backgroundColor = [NSColor clearColor];
+    self.hasShadow = YES;
+    self.hidesOnDeactivate = NO;
+    self.releasedWhenClosed = NO;
+    self.becomesKeyOnlyIfNeeded = YES;
+    self.sharingType = NSWindowSharingNone;
+    self.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                              NSWindowCollectionBehaviorIgnoresCycle;
+    self.contentView = [[CSFaceCamResizeView alloc] initWithFrame:NSMakeRect(0, 0, size, size) owner:owner];
+    return self;
+}
+
 @end
 
 @implementation CSFaceCamBubbleView {
     BOOL _dragging;
+    BOOL _resizing;
     NSPoint _dragStartMouse;
     NSPoint _dragStartOrigin;
+    CGFloat _resizeStartDiameter;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame owner:(FaceCamBubbleWindow *)owner {
@@ -278,9 +409,21 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     return self;
 }
 
+- (BOOL)isPointInResizeZone:(NSPoint)localPoint {
+    CGFloat w = NSWidth(self.bounds);
+    return localPoint.x >= w - 26.0 && localPoint.y <= 26.0;
+}
+
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (void)cursorUpdate:(NSEvent *)event { [[NSCursor openHandCursor] set]; }
+- (void)cursorUpdate:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if ([self isPointInResizeZone:p]) {
+        [[NSCursor crosshairCursor] set];
+    } else {
+        [[NSCursor openHandCursor] set];
+    }
+}
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:[NSCursor openHandCursor]]; }
 
 - (void)layout {
@@ -350,6 +493,14 @@ static NSScreen *ScreenForPoint(NSPoint point) {
         }
         return;
     }
+    NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+    if ([self isPointInResizeZone:local]) {
+        _resizing = YES;
+        _dragStartMouse = [self.window convertPointToScreen:event.locationInWindow];
+        _resizeStartDiameter = self.owner.bubbleDiameter;
+        [self.owner bubbleResizeBegan];
+        return;
+    }
     _dragging = YES;
     _dragStartMouse = [self.window convertPointToScreen:event.locationInWindow];
     _dragStartOrigin = self.window.frame.origin;
@@ -357,6 +508,15 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_resizing) {
+        NSPoint currentMouse = [self.window convertPointToScreen:event.locationInWindow];
+        CGFloat dx = currentMouse.x - _dragStartMouse.x;
+        CGFloat dy = currentMouse.y - _dragStartMouse.y;
+        self.owner.bubbleDiameter = _resizeStartDiameter + (dx - dy) * 0.9;
+        [self.owner positionResizeHandlePanel];
+        [self.owner positionControlsPanel];
+        return;
+    }
     if (!_dragging) {
         return;
     }
@@ -380,6 +540,15 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    if (_resizing) {
+        _resizing = NO;
+        [CSPrefs setInteger:(NSInteger)round(self.owner.bubbleDiameter) forKey:CSFaceCamSizeKey];
+        if (self.owner.onAppearanceChanged != nil) {
+            self.owner.onAppearanceChanged();
+        }
+        [self.owner bubbleResizeEnded];
+        return;
+    }
     if (!_dragging) {
         return;
     }
@@ -411,6 +580,7 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 @implementation FaceCamBubbleWindow {
     CSFaceCamBubbleView *_bubbleView;
     FaceCamControlsPanel *_controlsPanel;
+    FaceCamResizeHandlePanel *_resizeHandlePanel;
     NSTimer *_hoverHideTimer;
     BOOL _isOverlay;
     BOOL _sessionRunning;
@@ -455,6 +625,7 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     self.contentView = _bubbleView;
 
     _controlsPanel = [[FaceCamControlsPanel alloc] initWithOwner:self];
+    _resizeHandlePanel = [[FaceCamResizeHandlePanel alloc] initWithOwner:self];
     [self setOverlayPresentation:YES];
     return self;
 }
@@ -476,12 +647,14 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 }
 
 - (NSPanel *)controlsPanel { return _controlsPanel; }
+- (NSPanel *)resizeHandlePanel { return _resizeHandlePanel; }
 
 - (void)setOverlayPresentation:(BOOL)isOverlay {
     _isOverlay = isOverlay;
     NSWindowLevel level = isOverlay ? (NSPopUpMenuWindowLevel - 2) : NSStatusWindowLevel;
     self.level = level;
     _controlsPanel.level = level + 1;
+    _resizeHandlePanel.level = level + 1;
 }
 
 - (void)resizeKeepingCenterAnimated:(BOOL)animated {
@@ -504,6 +677,9 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     [_controlsPanel refresh];
     if (_controlsPanel.isVisible) {
         [self positionControlsPanel];
+    }
+    if (_resizeHandlePanel.isVisible) {
+        [self positionResizeHandlePanel];
     }
     [self invalidateShadow];
 }
@@ -606,7 +782,9 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     [self cancelHoverTimer];
     [_controlsPanel refresh];
     [self positionControlsPanel];
+    [self positionResizeHandlePanel];
     [_controlsPanel orderFrontRegardless];
+    [_resizeHandlePanel orderFrontRegardless];
 }
 
 - (void)bubbleMouseExited {
@@ -622,9 +800,10 @@ static NSScreen *ScreenForPoint(NSPoint point) {
             return;
         }
         NSPoint mouse = [NSEvent mouseLocation];
-        BOOL overBubble = NSPointInRect(mouse, NSInsetRect(self.frame, -4.0, -4.0));
-        BOOL overControls = self->_controlsPanel.isVisible && NSPointInRect(mouse, NSInsetRect(self->_controlsPanel.frame, -4.0, -4.0));
-        if (!overBubble && !overControls) {
+        BOOL overBubble = NSPointInRect(mouse, NSInsetRect(self.frame, -6.0, -6.0));
+        BOOL overControls = self->_controlsPanel.isVisible && NSPointInRect(mouse, NSInsetRect(self->_controlsPanel.frame, -6.0, -6.0));
+        BOOL overResize = self->_resizeHandlePanel.isVisible && NSPointInRect(mouse, NSInsetRect(self->_resizeHandlePanel.frame, -8.0, -8.0));
+        if (!overBubble && !overControls && !overResize) {
             [self hideControlsPanel];
         } else {
             [self scheduleHoverHide];
@@ -641,6 +820,25 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     if (NSPointInRect([NSEvent mouseLocation], self.frame)) {
         [self bubbleMouseEntered];
     }
+}
+
+- (void)bubbleResizeBegan {
+    [self cancelHoverTimer];
+    [self positionResizeHandlePanel];
+    [_resizeHandlePanel orderFrontRegardless];
+}
+
+- (void)bubbleResizeEnded {
+    [self scheduleHoverHide];
+}
+
+- (void)positionResizeHandlePanel {
+    NSRect bubble = self.frame;
+    CGFloat s = NSWidth(_resizeHandlePanel.frame);
+    CGFloat inset = self.shape == CSFaceCamShapeCircle ? round(MIN(NSWidth(bubble), NSHeight(bubble)) * 0.12) : 6.0;
+    CGFloat x = floor(NSMaxX(bubble) - inset - s * 0.5);
+    CGFloat y = floor(NSMinY(bubble) + inset - s * 0.5);
+    [_resizeHandlePanel setFrameOrigin:NSMakePoint(x, y)];
 }
 
 - (void)positionControlsPanel {
@@ -661,6 +859,7 @@ static NSScreen *ScreenForPoint(NSPoint point) {
 - (void)hideControlsPanel {
     [self cancelHoverTimer];
     [_controlsPanel orderOut:nil];
+    [_resizeHandlePanel orderOut:nil];
 }
 
 #pragma mark - Camera Session
@@ -770,6 +969,7 @@ static NSScreen *ScreenForPoint(NSPoint point) {
     self.onRequestClose = nil;
     self.onAppearanceChanged = nil;
     [_controlsPanel close];
+    [_resizeHandlePanel close];
     [self close];
 }
 

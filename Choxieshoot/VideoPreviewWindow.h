@@ -48,6 +48,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)rotateClicked:(nullable id)sender;
 - (void)copyClicked:(nullable id)sender;
 - (void)saveClicked:(nullable id)sender;
+- (void)openInBrowserStudio:(nullable id)sender;
 
 @end
 

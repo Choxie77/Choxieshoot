@@ -32,6 +32,7 @@ FOUNDATION_EXPORT const CGFloat CSFaceCamSizeLarge;
 @property (nonatomic) NSRect constrainRect;
 
 @property (nonatomic, strong, readonly) NSPanel *controlsPanel;
+@property (nonatomic, strong, readonly) NSPanel *resizeHandlePanel;
 @property (nonatomic, copy, nullable) dispatch_block_t onRequestClose;
 @property (nonatomic, copy, nullable) dispatch_block_t onAppearanceChanged;
 

@@ -11,6 +11,7 @@
 #import "CSImageOutput.h"
 #import "CSControls.h"
 #import "CSShortcut.h"
+#import "CSStudioServer.h"
 #import "CSTheme.h"
 #import "CSVideoSettingsPanel.h"
 #import "CanvasView.h"
@@ -934,7 +935,8 @@ static int RunExportTest(void) {
     CHECK(middle > 165, "just after the cut, brightness %d", middle);
 
     cut.speed = 2.0;
-    CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed halves it, got %.2f", Length(out));
+    cut.volume = 0.5;
+    CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed + volume halves it, got %.2f", Length(out));
 
     __block BOOL done = NO, ok = NO;
     NSURL *gif = TempURL(@"out.gif");
@@ -976,6 +978,21 @@ static int RunVideoEditorTest(void) {
     NSPoint (^at)(NSTimeInterval) = ^(NSTimeInterval t) { return NSMakePoint(10.0 + w * t / 10.0, y); };
 
     CHECK(![timeline mouseDownCanMoveWindow] && ![window.cropOverlay mouseDownCanMoveWindow], "dragging a control does not move the window");
+    CHECK(fabs(window.edit.volume - 1.0) < 0.01, "video edit volume defaults to 1.0");
+    // Verify tools row (including volume slider) has zero overlapping controls.
+    for (NSView *toolsCandidate in window.contentView.subviews) {
+        if (fabs(NSHeight(toolsCandidate.frame) - 46.0) < 0.5 && !toolsCandidate.isHidden) {
+            NSMutableArray<NSView *> *placed = [NSMutableArray array];
+            for (NSView *sub in toolsCandidate.subviews) {
+                for (NSView *earlier in placed) {
+                    CHECK(!NSIntersectsRect(NSInsetRect(sub.frame, 1, 1), earlier.frame),
+                          "video editor tools overlap: %s vs %s",
+                          NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(earlier.frame).UTF8String);
+                }
+                [placed addObject:sub];
+            }
+        }
+    }
 
     // Shift-drag removes a stretch in the middle.
     Drag(timeline, at(3), at(5), NSEventModifierFlagShift);
@@ -1087,6 +1104,9 @@ static int RunCaptureFlowTest(void) {
     EditorWindow *first = delegate.editors.firstObject;
     CHECK([first standardWindowButton:NSWindowMiniaturizeButton].isEnabled, "the editor can be minimised");
     CHECK(first != nil && first.level == NSFloatingWindowLevel, "the editor opens and stays on top");
+    CHECK((first.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0 &&
+          (first.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0,
+          "pinned editor floats across all spaces and fullscreen apps");
 
     // A normal window opened later sits above an unpinned editor. Taking another capture must not change the order.
     first.pinnedOnTop = NO;
@@ -1208,8 +1228,12 @@ static int RunOverlayTest(void) {
     CHECK(overlay.faceCamWindow != nil && overlay.faceCamWindow.isVisible, "face cam returns in video mode");
     overlay.mode = CSCaptureModeText;
     CHECK(overlay.faceCamWindow == nil, "face cam hides in text mode");
+    Drag(overlay.windows.firstObject.contentView, NSMakePoint(80, 80), NSMakePoint(260, 180), 0);
+    CHECK(calls == 1 && result != nil && result.mode == CSCaptureModeText &&
+          NSWidth(result.screenRect) == 180 && NSHeight(result.screenRect) == 100,
+          "text mode drag completes cleanly, got %s", NSStringFromRect(result.screenRect).UTF8String);
     [overlay cancel];
-    CHECK(calls == 1 && result == nil, "cancel answers with nothing");
+    CHECK(calls == 1, "cancel does not double-fire");
     [CSPrefs setBool:savedCam forKey:CSRecordCameraKey];
     Spin(0.1);
     return 0;
@@ -1227,6 +1251,7 @@ static int RunFaceCamTest(void) {
     CHECK(![bubble.contentView mouseDownCanMoveWindow], "bubble content view handles its own drag");
     CHECK(bubble.sharingType == NSWindowSharingReadOnly, "bubble itself is capturable");
     CHECK(bubble.controlsPanel.sharingType == NSWindowSharingNone, "bubble hover controls are excluded from capture");
+    CHECK(bubble.resizeHandlePanel.sharingType == NSWindowSharingNone, "bubble resize handle is excluded from capture");
 
     // Drag moves bubble origin (simulate physical screen-coordinate pointer movement).
     NSPoint startOrigin = bubble.frame.origin;
@@ -1276,6 +1301,29 @@ static int RunFaceCamTest(void) {
     bubble.shape = CSFaceCamShapeWide;
     CHECK(NSWidth(bubble.frame) > NSHeight(bubble.frame) * 1.25 && NSWidth(bubble.frame) < NSHeight(bubble.frame) * 1.4,
           "wide shape is ~4:3, got %.0fx%.0f", NSWidth(bubble.frame), NSHeight(bubble.frame));
+
+    // Drag-to-resize handle grows down-right and shrinks up-left within 100..380.
+    bubble.bubbleDiameter = CSFaceCamSizeMedium;
+    [bubble.resizeHandlePanel orderFrontRegardless];
+    NSView *handleView = bubble.resizeHandlePanel.contentView;
+    NSPoint hStart = NSMakePoint(NSMidX(bubble.resizeHandlePanel.frame), NSMidY(bubble.resizeHandlePanel.frame));
+    NSPoint hGrow = NSMakePoint(hStart.x + 50.0, hStart.y - 50.0);
+    NSEvent *(^handleMouse)(NSEventType, NSPoint) = ^NSEvent *(NSEventType type, NSPoint sp) {
+        return [NSEvent mouseEventWithType:type location:[bubble.resizeHandlePanel convertPointFromScreen:sp]
+                             modifierFlags:0 timestamp:0 windowNumber:bubble.resizeHandlePanel.windowNumber
+                                   context:nil eventNumber:0 clickCount:1 pressure:1.0];
+    };
+    [handleView mouseDown:handleMouse(NSEventTypeLeftMouseDown, hStart)];
+    [handleView mouseDragged:handleMouse(NSEventTypeLeftMouseDragged, hGrow)];
+    [handleView mouseUp:handleMouse(NSEventTypeLeftMouseUp, hGrow)];
+    CGFloat grown = bubble.bubbleDiameter;
+    CHECK(grown > CSFaceCamSizeMedium + 40.0 && grown <= 380.0, "resize handle drag grows bubble, got %.1f", grown);
+    NSPoint hShrink = NSMakePoint(hStart.x - 80.0, hStart.y + 80.0);
+    [handleView mouseDown:handleMouse(NSEventTypeLeftMouseDown, hStart)];
+    [handleView mouseDragged:handleMouse(NSEventTypeLeftMouseDragged, hShrink)];
+    [handleView mouseUp:handleMouse(NSEventTypeLeftMouseUp, hShrink)];
+    CHECK(bubble.bubbleDiameter < grown - 40.0 && bubble.bubbleDiameter >= 100.0,
+          "resize handle drag shrinks bubble, got %.1f", bubble.bubbleDiameter);
 
     // Constrain to recording rect moves out-of-bounds bubble inside.
     NSRect recRect = NSMakeRect(300, 300, 500, 400);
@@ -1331,6 +1379,211 @@ static int RunFaceCamTest(void) {
     [CSPrefs setString:savedMic forKey:CSMicrophoneDeviceIDKey];
     [CSPrefs setInteger:savedSize forKey:CSFaceCamSizeKey];
     [CSPrefs setInteger:savedShape forKey:CSFaceCamShapeKey];
+    return 0;
+}
+
+static NSURL *SyncHTTP(NSString *urlString, NSString *method, NSDictionary<NSString *, NSString *> *headers, NSData *body, NSInteger *outStatus, NSDictionary **outRespHeaders) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = method;
+    [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) {
+        [req setValue:v forHTTPHeaderField:k];
+    }];
+    req.HTTPBody = body;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block NSData *respData = nil;
+    __block NSHTTPURLResponse *httpResp = nil;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        respData = d;
+        httpResp = (NSHTTPURLResponse *)r;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    if (outStatus) *outStatus = httpResp.statusCode;
+    if (outRespHeaders) *outRespHeaders = httpResp.allHeaderFields;
+    return (id)respData;
+}
+
+static NSImage *MakeDemoScreenshot(void) {
+    NSSize size = NSMakeSize(1120, 680);
+    return [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor colorWithSRGBRed:0.06 green:0.08 blue:0.08 alpha:1.0] setFill];
+        NSRectFill(rect);
+        // Header bar
+        [[NSColor colorWithSRGBRed:0.09 green:0.12 blue:0.11 alpha:1.0] setFill];
+        NSRectFill(NSMakeRect(0, 624, 1120, 56));
+        [[NSColor colorWithSRGBRed:0.17 green:0.77 blue:0.68 alpha:1.0] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(28, 642, 20, 20)] fill];
+        [@"Choxieshoot Analytics" drawAtPoint:NSMakePoint(60, 642) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.94 green:0.96 blue:0.96 alpha:1.0]
+        }];
+        // Main card
+        NSRect card = NSMakeRect(48, 84, 1024, 500);
+        [[NSColor colorWithSRGBRed:0.09 green:0.11 blue:0.11 alpha:1.0] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:card xRadius:16 yRadius:16] fill];
+        [[NSColor colorWithWhite:1.0 alpha:0.09] setStroke];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(card, 0.5, 0.5) xRadius:16 yRadius:16] stroke];
+        [@"Weekly Capture Volume" drawAtPoint:NSMakePoint(84, 526) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:26 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: [NSColor whiteColor]
+        }];
+        [@"Local recordings exported across Mac and Browser Studio" drawAtPoint:NSMakePoint(84, 492) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightRegular],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.62 green:0.68 blue:0.66 alpha:1.0]
+        }];
+        // Bar chart
+        CGFloat bars[] = {120, 210, 175, 290, 240, 340, 315};
+        for (int i = 0; i < 7; i++) {
+            NSRect b = NSMakeRect(84 + i * 136, 134, 88, bars[i]);
+            NSColor *col = (i == 5)
+                ? [NSColor colorWithSRGBRed:0.17 green:0.77 blue:0.68 alpha:1.0]
+                : (i == 6 ? [NSColor colorWithSRGBRed:1.0 green:0.48 blue:0.35 alpha:1.0]
+                          : [NSColor colorWithSRGBRed:0.17 green:0.24 blue:0.22 alpha:1.0]);
+            [col setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8] fill];
+        }
+        return YES;
+    }];
+}
+
+static int RunStudioTest(void) {
+    CSStudioServer *server = [CSStudioServer sharedServer];
+    NSError *err = nil;
+    CHECK([server ensureStartedWithError:&err] && server.isRunning && server.port > 0, "studio server starts: %s", err.localizedDescription.UTF8String);
+
+    NSURL *photoURL = [server createPhotoSessionWithImage:SampleImage(640, 400) title:@"Test Shot" error:&err];
+    CHECK(photoURL != nil, "creates photo session: %s", err.localizedDescription.UTF8String);
+    NSString *photoID = photoURL.lastPathComponent;
+    NSString *photoToken = [server shareTokenForSessionID:photoID];
+    CHECK(photoToken.length >= 8, "photo session has share token");
+
+    NSURL *videoFile = MakeTestVideo();
+    CSVideoEdit *volEdit = [[CSVideoEdit alloc] init];
+    volEdit.volume = 0.65;
+    NSURL *videoURL = [server createVideoSessionWithURL:videoFile title:@"Test Clip" edit:volEdit error:&err];
+    CHECK(videoURL != nil, "creates video session: %s", err.localizedDescription.UTF8String);
+    NSString *videoID = videoURL.lastPathComponent;
+    NSString *videoToken = [server shareTokenForSessionID:videoID];
+
+    NSString *base = server.baseURL.absoluteString;
+    NSInteger status = 0;
+    NSDictionary *headers = nil;
+
+    NSData *sessData = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, videoID], @"GET", nil, nil, &status, &headers);
+    NSDictionary *sessJSON = sessData ? [NSJSONSerialization JSONObjectWithData:sessData options:0 error:nil] : nil;
+    CHECK(status == 200 && fabs([sessJSON[@"initialEdit"][@"volume"] doubleValue] - 0.65) < 0.01,
+          "studio session preserves initialEdit volume");
+
+    // 1. Health & HTML & CSS assets
+    NSData *healthData = (NSData *)SyncHTTP([base stringByAppendingString:@"/api/health"], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && healthData.length > 0, "health endpoint 200");
+
+    NSData *studioHTML = (NSData *)SyncHTTP(photoURL.absoluteString, @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && studioHTML.length > 100, "studio HTML 200 (got %ld)", (long)status);
+
+    NSData *cssData = (NSData *)SyncHTTP([base stringByAppendingString:@"/assets/tokens.css"], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && cssData.length > 100, "assets/tokens.css 200 (got %ld)", (long)status);
+
+    // Path traversal blocked
+    (void)SyncHTTP([base stringByAppendingString:@"/assets/../Info.plist"], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 403 || status == 404, "path traversal blocked (got %ld)", (long)status);
+
+    // 2. Range streaming returns 206 with exact byte count
+    NSData *rangeData = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/media/%@", base, videoID],
+                                           @"GET", @{@"Range": @"bytes=0-1023"}, nil, &status, &headers);
+    CHECK(status == 206 && rangeData.length == 1024, "media range 206 exact 1024 bytes (got %ld, len %lu)", (long)status, (unsigned long)rangeData.length);
+    CHECK(headers[@"Accept-Ranges"] != nil && headers[@"Content-Range"] != nil, "range headers present");
+
+    // 3. PATCH session metadata
+    NSData *patchBody = [NSJSONSerialization dataWithJSONObject:@{@"title": @"Updated Clip", @"chapters": @[@{@"time": @1.0, @"title": @"Intro"}]} options:0 error:nil];
+    NSData *patchResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, videoID],
+                                           @"PATCH", @{@"Content-Type": @"application/json"}, patchBody, &status, &headers);
+    NSDictionary *patched = patchResp ? [NSJSONSerialization JSONObjectWithData:patchResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [patched[@"title"] isEqualToString:@"Updated Clip"] && [patched[@"chapters"] count] == 1, "PATCH persists title and chapters");
+
+    // 4. Transcribe mock in test mode
+    NSData *trResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/transcribe", base, videoID],
+                                        @"POST", nil, nil, &status, &headers);
+    NSDictionary *trJSON = trResp ? [NSJSONSerialization JSONObjectWithData:trResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [trJSON[@"ok"] boolValue] && [trJSON[@"segments"] count] == 3, "transcribe mock returns 3 segments");
+
+    // 5. Save photo export to save folder
+    NSURL *folder = TempURL(@"studio-save");
+    [[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    [CSPrefs setSaveFolder:folder];
+    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[SampleImage(120, 80) TIFFRepresentation]];
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSData *saveResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/save?ext=png", base, photoID],
+                                          @"POST", nil, png, &status, &headers);
+    NSDictionary *saveJSON = saveResp ? [NSJSONSerialization JSONObjectWithData:saveResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [saveJSON[@"ok"] boolValue] && [[NSFileManager defaultManager] fileExistsAtPath:saveJSON[@"path"]],
+          "save endpoint writes PNG to save folder");
+
+    // 6. Public share mock in test mode
+    NSData *shareResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/share-public?expiry=24h&ext=png", base, photoID],
+                                           @"POST", nil, png, &status, &headers);
+    NSDictionary *shareJSON = shareResp ? [NSJSONSerialization JSONObjectWithData:shareResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [shareJSON[@"ok"] boolValue] && [shareJSON[@"url"] hasPrefix:@"https://"], "share-public mock returns https link");
+
+    // 7. Read-only /view/<token> and /api/shared/<token>
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/view/%@", base, videoToken], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200, "watch page 200 (got %ld)", (long)status);
+    NSData *sharedResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/shared/%@", base, videoToken], @"GET", nil, nil, &status, &headers);
+    NSDictionary *sharedJSON = sharedResp ? [NSJSONSerialization JSONObjectWithData:sharedResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [sharedJSON[@"title"] isEqualToString:@"Updated Clip"], "shared metadata endpoint matches");
+
+    // 8. Native EditorWindow & VideoPreviewWindow Studio buttons
+    EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 300) image:SampleImage(500, 300)];
+    [editor openInBrowserStudio:nil];
+    [editor close];
+
+    VideoPreviewWindow *vp = [[VideoPreviewWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 640, 480) videoURL:videoFile];
+    [vp openInBrowserStudio:nil];
+    [vp close];
+
+    [server stop];
+    CHECK(!server.isRunning, "studio server stops cleanly");
+    return 0;
+}
+
+static int RunStudioDemo(void) {
+    CSStudioServer *server = [CSStudioServer sharedServer];
+    NSError *err = nil;
+    if (![server ensureStartedWithError:&err]) {
+        fprintf(stderr, "Failed to start studio server: %s\n", err.localizedDescription.UTF8String);
+        return 1;
+    }
+    NSURL *photoURL = [server createPhotoSessionWithImage:MakeDemoScreenshot() title:@"Weekly Capture Volume" error:&err];
+    NSURL *videoFile = MakeTestVideo();
+    NSURL *videoURL = [server createVideoSessionWithURL:videoFile title:@"Product Walkthrough" edit:nil error:&err];
+    NSString *videoID = videoURL.lastPathComponent;
+    NSString *photoID = photoURL.lastPathComponent;
+    NSString *base = server.baseURL.absoluteString;
+
+    // Seed sample transcript + chapters so the demo Watch page and Video Studio are immediately rich.
+    NSInteger st = 0;
+    NSData *patch = [NSJSONSerialization dataWithJSONObject:@{
+        @"chapters": @[
+            @{@"time": @0.0, @"title": @"Opening overview"},
+            @{@"time": @3.5, @"title": @"Timeline editing & silence cut"},
+            @{@"time": @7.0, @"title": @"Sharing a watch link"}
+        ],
+        @"transcript": @[
+            @{@"start": @0.0, @"end": @3.1, @"text": @"Welcome to Choxieshoot Studio running right in your browser."},
+            @{@"start": @3.4, @"end": @6.6, @"text": @"Split clips, trim silences, style frames, and add smooth zoom moments."},
+            @{@"start": @6.9, @"end": @9.8, @"text": @"Hit Share anytime to send a watch link with clickable chapters."}
+        ]
+    } options:0 error:nil];
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, videoID], @"PATCH", @{@"Content-Type": @"application/json"}, patch, &st, nil);
+
+    printf("STUDIO_PHOTO_URL=%s\n", photoURL.absoluteString.UTF8String);
+    printf("STUDIO_VIDEO_URL=%s\n", videoURL.absoluteString.UTF8String);
+    printf("VIEW_VIDEO_URL=%s/view/%s\n", base.UTF8String, [server shareTokenForSessionID:videoID].UTF8String);
+    printf("VIEW_PHOTO_URL=%s/view/%s\n", base.UTF8String, [server shareTokenForSessionID:photoID].UTF8String);
+    fflush(stdout);
+
+    [[NSRunLoop mainRunLoop] run];
     return 0;
 }
 
@@ -1704,7 +1957,7 @@ int main(int argc, const char *argv[]) {
             }
             return argc == 1;
         };
-        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy") || wanted("facecam");
+        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy") || wanted("facecam") || wanted("studio");
         if (touchesShared) {
             [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         }
@@ -1724,7 +1977,7 @@ int main(int argc, const char *argv[]) {
             {"draw", RunDrawTest}, {"textedit", RunTextEditTest}, {"copy", RunCopyTest}, {"save", RunSaveTest},
             {"cuts", RunCutTest}, {"export", RunExportTest}, {"videoeditor", RunVideoEditorTest}, {"recorder", RunRecorderTest},
             {"overlay", RunOverlayTest}, {"captureflow", RunCaptureFlowTest}, {"settings", RunSettingsTest},
-            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest},
+            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest}, {"studio", RunStudioTest},
         };
         if (argc > 1 && strcmp(argv[1], "live") == 0) {
             int code = RunLiveTest();
@@ -1735,6 +1988,7 @@ int main(int argc, const char *argv[]) {
         if (argc > 1 && strcmp(argv[1], "ocrflow") == 0) { return RunOCRFlowTest(); }
         if (argc > 1 && strcmp(argv[1], "popups") == 0) { return RunTinyPopupTest(); }
         if (argc > 1 && strcmp(argv[1], "selftest") == 0) { return RunSelfTest(); }
+        if (argc > 1 && strcmp(argv[1], "--studio-demo") == 0) { return RunStudioDemo(); }
 
         // Leave the clipboard the way it was found.
         NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];

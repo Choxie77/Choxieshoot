@@ -134,6 +134,21 @@ static BOOL gOCRTaskCancelled = NO;
     }
 }
 
++ (void)recognizeQuickTextInImage:(NSImage *)image
+                       completion:(void (^)(CSTextRecognitionResult * _Nullable, NSError * _Nullable))completion {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        CSTextRecognitionResult *result = nil;
+        NSError *error = nil;
+        @autoreleasepool {
+            result = [self recognizeObservationsInImageSync:image fastPath:YES error:&error];
+        }
+        malloc_zone_pressure_relief(NULL, 0);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(result, error);
+        });
+    });
+}
+
 + (void)recognizeObservationsInImage:(NSImage *)image
                           completion:(void (^)(CSTextRecognitionResult * _Nullable, NSError * _Nullable))completion {
     @synchronized (self) {
@@ -144,23 +159,18 @@ static BOOL gOCRTaskCancelled = NO;
         __block NSError *error = nil;
         @autoreleasepool {
             result = [self recognizeObservationsViaWorkerWithImage:image error:&error];
-            BOOL allowInProcessFallback = (getenv("CS_TEST_MODE") != NULL);
-            if (result == nil && error == nil && allowInProcessFallback) {
-                result = [self recognizeObservationsInImageSync:image error:&error];
-            } else if (result == nil && error == nil) {
-                BOOL wasCancelled = NO;
-                @synchronized (self) {
-                    wasCancelled = gOCRTaskCancelled;
-                }
-                if (wasCancelled) {
-                    error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
-                                                code:NSUserCancelledError
-                                            userInfo:@{NSLocalizedDescriptionKey: @"Text recognition was cancelled."}];
-                } else {
-                    error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
-                                                code:10
-                                            userInfo:@{NSLocalizedDescriptionKey: @"Text recognition worker failed to complete."}];
-                }
+            BOOL wasCancelled = NO;
+            @synchronized (self) {
+                wasCancelled = gOCRTaskCancelled;
+            }
+            if (result == nil && wasCancelled) {
+                error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
+                                            code:NSUserCancelledError
+                                        userInfo:@{NSLocalizedDescriptionKey: @"Text recognition was cancelled."}];
+            } else if (result == nil) {
+                // Always fall back in-process if the short-lived worker failed so Text capture never dies silently.
+                error = nil;
+                result = [self recognizeObservationsInImageSync:image fastPath:NO error:&error];
             }
         }
         malloc_zone_pressure_relief(NULL, 0);
@@ -185,16 +195,19 @@ static BOOL gOCRTaskCancelled = NO;
         return nil;
     }
 
-    NSString *tempName = [NSString stringWithFormat:@"choxieshoot-ocr-%@.png", [NSUUID UUID].UUIDString];
+    NSString *tempName = [NSString stringWithFormat:@"choxieshoot-ocr-%@.tiff", [NSUUID UUID].UUIDString];
     NSString *tempPath = [NSTemporaryDirectory() stringByAppendingPathComponent:tempName];
     NSURL *tempURL = [NSURL fileURLWithPath:tempPath];
     @autoreleasepool {
-        CFStringRef pngType = (__bridge CFStringRef)UTTypePNG.identifier;
-        CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)tempURL, pngType, 1, NULL);
+        CFStringRef tiffType = (__bridge CFStringRef)UTTypeTIFF.identifier;
+        CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)tempURL, tiffType, 1, NULL);
         if (dest == NULL) {
             return nil;
         }
-        CGImageDestinationAddImage(dest, cgImage, NULL);
+        // Uncompressed TIFF avoids slow zlib encode/decode when handing frames to the short-lived worker.
+        CGImageDestinationAddImage(dest, cgImage, (__bridge CFDictionaryRef)@{
+            (id)kCGImagePropertyTIFFDictionary: @{(id)kCGImagePropertyTIFFCompression: @(1)}
+        });
         BOOL finalized = CGImageDestinationFinalize(dest);
         CFRelease(dest);
         if (!finalized) {
@@ -356,6 +369,10 @@ static BOOL gOCRTaskCancelled = NO;
 }
 
 + (CSTextRecognitionResult *)recognizeObservationsInImageSync:(NSImage *)image error:(NSError **)error {
+    return [self recognizeObservationsInImageSync:image fastPath:NO error:error];
+}
+
++ (CSTextRecognitionResult *)recognizeObservationsInImageSync:(NSImage *)image fastPath:(BOOL)fastPath error:(NSError **)error {
     if (image == nil) {
         if (error != NULL) {
             *error = [NSError errorWithDomain:@"ChoxieshootTextRecognizer"
@@ -378,8 +395,10 @@ static BOOL gOCRTaskCancelled = NO;
             VNRecognizeTextRequest *textRequest = [[VNRecognizeTextRequest alloc] init];
             textRequest.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
             textRequest.usesLanguageCorrection = YES;
-            if (@available(macOS 13.0, *)) {
-                textRequest.automaticallyDetectsLanguage = YES;
+            if (!fastPath) {
+                if (@available(macOS 13.0, *)) {
+                    textRequest.automaticallyDetectsLanguage = YES;
+                }
             }
 
             VNDetectBarcodesRequest *barcodeRequest = [[VNDetectBarcodesRequest alloc] init];
@@ -444,12 +463,13 @@ static BOOL gOCRTaskCancelled = NO;
         }
     }
 
-    if (barcodes.count == 0) {
+    // Only fall back to CoreImage QR detection when Vision's barcode request failed, avoiding a slow CPU scan on every text capture.
+    if (!requestSucceeded) {
         @autoreleasepool {
             CIImage *ciImage = [CIImage imageWithCGImage:cgImage];
-            CIContext *cpuContext = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}];
+            CIContext *ciContext = [CIContext contextWithOptions:nil];
             CIDetector *qrDetector = [CIDetector detectorOfType:CIDetectorTypeQRCode
-                                                        context:cpuContext
+                                                        context:ciContext
                                                         options:@{CIDetectorAccuracy: CIDetectorAccuracyHigh}];
             NSArray<CIFeature *> *features = [qrDetector featuresInImage:ciImage];
             CGFloat imgW = MAX((CGFloat)CGImageGetWidth(cgImage), 1.0);

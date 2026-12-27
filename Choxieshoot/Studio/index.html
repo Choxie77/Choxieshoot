@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Choxieshoot Browser Studio — photo editing, mockup framing, video transcription, timeline cuts, and shareable links.">
+  <title>Choxieshoot Studio</title>
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/studio.css">
+</head>
+<body>
+  <div id="studio-root" class="empty-state">
+    <p class="helper-note">Loading Studio…</p>
+  </div>
+  <script src="/assets/studio-common.js"></script>
+  <script>
+    (async function () {
+      const { API, el, installTooltips } = window.CSStudio;
+      installTooltips();
+      const parts = location.pathname.split("/").filter(Boolean);
+      const sessionId = parts[parts.length - 1];
+      const root = document.getElementById("studio-root");
+      try {
+        const session = await API.fetchSession(sessionId);
+        document.documentElement.setAttribute("data-mode", session.kind === "video" ? "video" : "photo");
+        document.title = `${session.title || "Capture"} — Choxieshoot Studio`;
+        const scriptSrc = session.kind === "video" ? "/assets/video-studio.js" : "/assets/photo-studio.js";
+        const script = document.createElement("script");
+        script.src = scriptSrc;
+        script.onload = () => {
+          if (session.kind === "video" && window.mountVideoStudio) {
+            window.mountVideoStudio(root, session);
+          } else if (window.mountPhotoStudio) {
+            window.mountPhotoStudio(root, session);
+          }
+        };
+        document.body.appendChild(script);
+      } catch (err) {
+        root.innerHTML = "";
+        root.appendChild(el("div", {}, [
+          el("h1", { class: "modal-title", text: "Session unavailable" }),
+          el("p", { class: "helper-note", text: err.message || "Could not load this Studio session." })
+        ]));
+      }
+    })();
+  </script>
+</body>
+</html>
