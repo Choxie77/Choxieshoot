@@ -970,6 +970,33 @@ static int RunExportTest(void) {
     cut.volume = 1.6;
     CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed + volume boost halves it, got %.2f", Length(out));
 
+    // Real-audio export checks: boost (1.6x dual-track mix), attenuate (0.4x), mute, speed, and untouched copy.
+    NSInteger appAudio = 0, expAudio = 0;
+    NSURL *audioSrc = [VideoRecorder runSyntheticAVSyncTestWithSampleRate:48000.0
+                                                           appendedCount:&appAudio
+                                                           expectedCount:&expAudio
+                                                                   error:nil];
+    CHECK(audioSrc != nil, "created real-audio test clip for export");
+    if (audioSrc != nil) {
+        NSURL *aOut = TempURL(@"audio-export.mp4");
+        double vols[] = { 1.6, 0.4, 1.0, 1.0 };
+        BOOL mutes[] = { NO, NO, YES, NO };
+        double speeds[] = { 1.0, 1.0, 1.0, 1.5 };
+        for (int i = 0; i < 4; i++) {
+            CSVideoEdit *ae = [[CSVideoEdit alloc] init];
+            ae.volume = vols[i];
+            ae.muted = mutes[i];
+            ae.speed = speeds[i];
+            CHECK(Export(audioSrc, aOut, ae), "real-audio export case %d (vol=%.1f muted=%d speed=%.1f) works", i, vols[i], mutes[i], speeds[i]);
+            AVURLAsset *res = [AVURLAsset URLAssetWithURL:aOut options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
+            CHECK([res tracksWithMediaType:AVMediaTypeVideo].count == 1, "case %d has video track", i);
+            CHECK([res tracksWithMediaType:AVMediaTypeAudio].count == (mutes[i] ? 0 : 1),
+                  "case %d expected %d audio track(s), got %lu", i, mutes[i] ? 0 : 1,
+                  (unsigned long)[res tracksWithMediaType:AVMediaTypeAudio].count);
+        }
+        [[NSFileManager defaultManager] removeItemAtURL:audioSrc error:nil];
+    }
+
     __block BOOL done = NO, ok = NO;
     NSURL *gif = TempURL(@"out.gif");
     cut.speed = 1.0;
@@ -1722,6 +1749,26 @@ static int RunSettingsTest(void) {
         }
     }
     [window close];
+
+    // Verify LauncherWindow layout (bounds & zero overlap) in both permission states.
+    for (int granted = 0; granted < 2; granted++) {
+        LauncherWindow *launcher = [[LauncherWindow alloc] initWithTarget:[[AppDelegate alloc] init] delaySeconds:3];
+        [launcher setPermissionGranted:granted];
+        NSView *root = launcher.contentView;
+        NSMutableArray<NSView *> *placed = [NSMutableArray array];
+        for (NSView *sub in root.subviews) {
+            CHECK(NSMinX(sub.frame) >= -0.5 && NSMaxX(sub.frame) <= NSWidth(root.bounds) + 0.5 &&
+                  NSMinY(sub.frame) >= -0.5 && NSMaxY(sub.frame) <= NSHeight(root.bounds) + 0.5,
+                  "launcher (granted=%d) view outside bounds: %s", granted, NSStringFromRect(sub.frame).UTF8String);
+            for (NSView *earlier in placed) {
+                CHECK(!NSIntersectsRect(NSInsetRect(sub.frame, 1, 1), earlier.frame),
+                      "launcher (granted=%d) overlap: %s vs %s", granted,
+                      NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(earlier.frame).UTF8String);
+            }
+            [placed addObject:sub];
+        }
+        [launcher close];
+    }
     return 0;
 }
 

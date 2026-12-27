@@ -41,8 +41,50 @@
   -webkit-backdrop-filter: var(--glass-blur);
   border-bottom: 1px solid var(--border-subtle);
   box-shadow: inset 0 1px 0 var(--border-specular);
+  overflow-x: auto;
+  scrollbar-width: none;
   z-index: 25;
   min-width: 0;
+}
+.topbar::-webkit-scrollbar { display: none; }
+
+/* Simple / Advanced top-bar mode switch */
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-control);
+  border: 1px solid var(--border-default);
+  flex-shrink: 0;
+}
+
+.mode-switch-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+
+.mode-switch-btn:active { transform: scale(0.96); }
+
+@media (hover: hover) and (pointer: fine) {
+  .mode-switch-btn:hover:not(.is-active) { color: var(--text-primary); }
+}
+
+.mode-switch-btn.is-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .topbar-group {
@@ -217,7 +259,7 @@
   flex-shrink: 0;
 }
 
-/* Center Cinema Darkroom Stage (clean radial falloff, zero dot-grid slop) */
+/* Center Cinema Darkroom Stage — flat architectural surface, zero glow wash */
 .stage-column {
   position: relative;
   display: flex;
@@ -225,7 +267,6 @@
   min-width: 0;
   min-height: 0;
   background-color: var(--bg-stage);
-  background-image: radial-gradient(ellipse 75% 65% at 50% 48%, var(--bg-stage-glow) 0%, transparent 72%);
 }
 
 /* Contextual sub-toolbar above canvas */
@@ -392,15 +433,15 @@
 .tab-btn {
   flex: 1;
   padding: 6px var(--space-1);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background-color: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 .tab-btn:active { transform: scale(0.97); }
@@ -410,8 +451,10 @@
 }
 
 .tab-btn.is-active {
-  background-color: var(--bg-elevated);
+  background-color: var(--bg-panel);
+  border-color: var(--border-default);
   color: var(--text-primary);
+  font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 
@@ -496,7 +539,7 @@
 }
 
 .btn:active:not(:disabled) { transform: scale(0.97); }
-.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn:disabled { opacity: 0.48; cursor: not-allowed; }
 .btn-sm { height: 28px; padding: 0 10px; font-size: var(--text-xs); }
 .btn-icon { width: 32px; padding: 0; }
 .btn-icon.btn-sm { width: 28px; }
@@ -564,20 +607,22 @@
 .seg-btn {
   flex: 1;
   padding: var(--space-1) var(--space-2);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background-color: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
 .seg-btn.is-active {
-  background-color: var(--bg-elevated);
+  background-color: var(--bg-panel);
+  border-color: var(--border-default);
   color: var(--text-primary);
+  font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 

@@ -941,14 +941,20 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
 
 /// Asks for a destination, or uses the save folder if the user turned the question off.
 - (void)chooseDestinationWithExtension:(NSString *)extension then:(void (^)(NSURL *url))block {
+    NSURL *folder = [CSPrefs saveFolder];
+    [[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
     if (![CSPrefs boolForKey:CSAskWhereToSaveKey]) {
         block([CSPrefs newFileURLWithExtension:extension]);
         return;
     }
+    if (self.attachedSheet != nil) {
+        return;
+    }
     [NSApp activateIgnoringOtherApps:YES];
+    [self makeKeyAndOrderFront:nil];
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.canCreateDirectories = YES;
-    panel.directoryURL = [CSPrefs saveFolder];
+    panel.directoryURL = folder;
     panel.nameFieldStringValue = [CSPrefs newFileNameWithExtension:extension];
     panel.allowedContentTypes = [extension isEqualToString:@"gif"] ? @[UTTypeGIF] : @[UTTypeMPEG4Movie, UTTypeQuickTimeMovie];
     [panel beginSheetModalForWindow:self completionHandler:^(NSModalResponse response) {

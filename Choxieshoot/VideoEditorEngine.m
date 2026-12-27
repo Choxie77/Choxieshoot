@@ -151,9 +151,32 @@ static void OnMain(dispatch_block_t block) {
             position = CMTimeAdd(position, range.duration);
         }
         if (volumeChanged && target != nil) {
+            // AVMutableAudioMixInputParameters clamps volume to [0.0, 1.0].
+            // For 100-200% boost, layer a second synchronized track carrying the extra gain.
+            float primaryGain = (float)MIN(1.0, volume);
             AVMutableAudioMixInputParameters *param = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:target];
-            [param setVolume:(float)volume atTime:kCMTimeZero];
+            [param setVolume:primaryGain atTime:kCMTimeZero];
             [mixParams addObject:param];
+
+            if (volume > 1.01) {
+                AVMutableCompositionTrack *boostTarget = [plan.composition addMutableTrackWithMediaType:AVMediaTypeAudio
+                                                                                       preferredTrackID:kCMPersistentTrackID_Invalid];
+                if (boostTarget != nil) {
+                    CMTime boostPos = kCMTimeZero;
+                    for (NSValue *value in ranges) {
+                        CMTimeRange range = value.CMTimeRangeValue;
+                        CMTimeRange available = CMTimeRangeGetIntersection(range, track.timeRange);
+                        if (CMTIMERANGE_IS_VALID(available) && CMTimeGetSeconds(available.duration) > 0.01) {
+                            CMTime offset = CMTimeSubtract(available.start, range.start);
+                            [boostTarget insertTimeRange:available ofTrack:track atTime:CMTimeAdd(boostPos, offset) error:nil];
+                        }
+                        boostPos = CMTimeAdd(boostPos, range.duration);
+                    }
+                    AVMutableAudioMixInputParameters *boostParam = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:boostTarget];
+                    [boostParam setVolume:(float)MIN(1.0, volume - 1.0) atTime:kCMTimeZero];
+                    [mixParams addObject:boostParam];
+                }
+            }
         }
     }
     if (mixParams.count > 0) {
@@ -214,23 +237,40 @@ static void OnMain(dispatch_block_t block) {
     return plan;
 }
 
-/// Temporary file next to the destination, so the final move is atomic.
+/// Temporary file in system temp dir (avoids hidden dotfiles in iCloud/Desktop/external drives).
 + (nullable NSURL *)stagingURLFor:(NSURL *)destination error:(NSError **)error {
     NSURL *folder = destination.URLByDeletingLastPathComponent;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:error]) {
         return nil;
     }
-    NSString *name = [NSString stringWithFormat:@".%@.%@", NSUUID.UUID.UUIDString, destination.pathExtension];
-    return [folder URLByAppendingPathComponent:name];
+    NSString *ext = destination.pathExtension.length > 0 ? destination.pathExtension : @"mp4";
+    NSString *name = [NSString stringWithFormat:@"Choxieshoot-Export-%@.%@", NSUUID.UUID.UUIDString, ext];
+    return [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:name];
 }
 
 + (BOOL)moveStaged:(NSURL *)staged to:(NSURL *)destination error:(NSError **)error {
     NSFileManager *files = [NSFileManager defaultManager];
+    NSURL *folder = destination.URLByDeletingLastPathComponent;
+    [files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
     if ([files fileExistsAtPath:destination.path]) {
-        return [files replaceItemAtURL:destination withItemAtURL:staged backupItemName:nil
-                               options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error];
+        if ([files replaceItemAtURL:destination withItemAtURL:staged backupItemName:nil
+                            options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:nil]) {
+            return YES;
+        }
+    } else if ([files moveItemAtURL:staged toURL:destination error:nil]) {
+        return YES;
     }
-    return [files moveItemAtURL:staged toURL:destination error:error];
+    // Cross-volume fallback (e.g. APFS /tmp -> external drive).
+    NSError *copyError = nil;
+    [files removeItemAtURL:destination error:nil];
+    if ([files copyItemAtURL:staged toURL:destination error:&copyError]) {
+        [files removeItemAtURL:staged error:nil];
+        return YES;
+    }
+    if (error != NULL) {
+        *error = copyError;
+    }
+    return NO;
 }
 
 + (nullable AVAssetExportSession *)exportVideoAtURL:(NSURL *)sourceURL
@@ -271,8 +311,20 @@ static void OnMain(dispatch_block_t block) {
         return nil;
     }
 
-    AVAssetExportSession *session = [[AVAssetExportSession alloc] initWithAsset:plan.composition
-                                                                     presetName:AVAssetExportPresetHighestQuality];
+    AVFileType desiredType = [destinationURL.pathExtension.lowercaseString isEqualToString:@"mov"]
+        ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+    NSArray<NSString *> *presets = @[AVAssetExportPresetHighestQuality, AVAssetExportPreset1920x1080, AVAssetExportPresetMediumQuality];
+    AVAssetExportSession *session = nil;
+    for (NSString *preset in presets) {
+        AVAssetExportSession *candidate = [[AVAssetExportSession alloc] initWithAsset:plan.composition presetName:preset];
+        if (candidate != nil && [candidate.supportedFileTypes containsObject:desiredType]) {
+            session = candidate;
+            break;
+        }
+    }
+    if (session == nil) {
+        session = [[AVAssetExportSession alloc] initWithAsset:plan.composition presetName:AVAssetExportPresetHighestQuality];
+    }
     if (session == nil) {
         OnMain(^{ completion(NO, EditorError(500, @"macOS could not start the export.")); });
         return nil;
@@ -280,8 +332,7 @@ static void OnMain(dispatch_block_t block) {
     session.videoComposition = plan.videoComposition;
     session.audioMix = plan.audioMix;
     session.outputURL = staged;
-    session.outputFileType = [destinationURL.pathExtension.lowercaseString isEqualToString:@"mov"]
-        ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+    session.outputFileType = [session.supportedFileTypes containsObject:desiredType] ? desiredType : (session.supportedFileTypes.firstObject ?: desiredType);
     session.shouldOptimizeForNetworkUse = YES;
 
     // Give up only when progress has stopped, never because a long video takes a while.

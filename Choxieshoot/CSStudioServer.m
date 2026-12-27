@@ -1303,6 +1303,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     NSString *fallbackExt = [meta[@"kind"] isEqualToString:@"video"] ? @"webm" : @"png";
     NSString *ext = SafeFileExtension(query[@"ext"], fallbackExt);
     NSURL *destURL = [CSPrefs newFileURLWithExtension:ext];
+    [[NSFileManager defaultManager] createDirectoryAtURL:destURL.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     NSError *writeErr = nil;
     if (![body writeToURL:destURL options:NSDataWritingAtomic error:&writeErr]) {
         SendJSONError(fd, 500, writeErr.localizedDescription ?: @"Could not save export.");
@@ -1338,6 +1339,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     CSVideoEdit *edit = [dict isKindOfClass:[NSDictionary class]] ? DeserializeEdit(dict) : [[CSVideoEdit alloc] init];
     NSURL *sourceURL = [[self sessionDirForID:sessionID] URLByAppendingPathComponent:meta[@"mediaFile"] ?: @"source.mp4"];
     NSURL *destURL = [CSPrefs newFileURLWithExtension:@"mp4"];
+    [[NSFileManager defaultManager] createDirectoryAtURL:destURL.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
 
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block BOOL ok = NO;

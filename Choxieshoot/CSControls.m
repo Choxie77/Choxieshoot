@@ -120,7 +120,7 @@ static NSTrackingArea *HoverArea(NSView *view) {
         stroke = [CSTheme border];
     } else if (self.kind != CSButtonKindGhost) {
         fill = [CSTheme pillSurface];
-        stroke = [CSTheme subtleBorder];
+        stroke = [CSTheme border];
     }
     if (fill != nil) {
         [fill setFill];
@@ -150,12 +150,12 @@ static NSTrackingArea *HoverArea(NSView *view) {
         color = self.onAccentColor ?: [CSTheme onAccent];
     } else if (self.kind == CSButtonKindStudio && self.isEnabled) {
         color = [CSTheme isDark]
-            ? [[self accent] blendedColorWithFraction:0.22 ofColor:[NSColor whiteColor]]
+            ? [[self accent] blendedColorWithFraction:0.36 ofColor:[NSColor whiteColor]]
             : [self accent];
     } else if (self.active) {
         color = [self accent];
     }
-    return self.isEnabled ? color : [color colorWithAlphaComponent:0.34];
+    return self.isEnabled ? color : [color colorWithAlphaComponent:0.48];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {

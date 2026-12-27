@@ -5,8 +5,11 @@
   const {
     Icons, STUDIO_BACKDROPS, drawStudioBackdrop, extractDominantColors,
     el, showToast, toggleTheme, API, openShareModal, openShortcutsModal,
-    triggerDownload, createSliderRow, createSwitchRow, createSegments
+    triggerDownload, createSliderRow, createSwitchRow, createSegments,
+    getComplexityMode, createComplexitySwitch
   } = window.CSStudio;
+
+  const SIMPLE_TOOLS = new Set(["select", "arrow", "rect", "text", "highlighter", "redact", "crop"]);
 
   const COLOR_LOOKS = [
     { id: "original", name: "Original", chip: "linear-gradient(135deg,#252c2b,#71807d)", vals: {} },
@@ -125,6 +128,7 @@
       textPill: true,
       selectedLayerId: "base",
       activeTab: "adjust",
+      complexity: getComplexityMode(),
       zoom: 1,
       fitMode: true,
       compare: false,
@@ -217,7 +221,33 @@
     });
     const themeBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Toggle theme", "data-tip": "Toggle light / dark", onClick: () => { toggleTheme(); syncThemeIcon(); syncInspectorUI(); } });
     const shareBtn = el("button", { class: "btn", html: `${Icons.share}<span>Share</span>`, onClick: openShare });
-    const exportBtn = el("button", { class: "btn btn-primary", html: `${Icons.save}<span>Save</span>`, onClick: () => { state.activeTab = "export"; syncTabs(); } });
+    const exportBtn = el("button", {
+      class: "btn btn-primary",
+      html: `${Icons.save}<span>Save</span>`,
+      onClick: async () => {
+        if (state.complexity === "simple") {
+          exportBtn.disabled = true;
+          exportBtn.querySelector("span").textContent = "Saving…";
+          try {
+            const blob = await renderExportBlob(state.exportFormat);
+            const res = await API.saveExport(session.id, blob, state.exportFormat);
+            showToast(`Saved ${res.filename} to ${res.folder}`);
+          } catch (err) { showToast(err.message || "Save failed", true); }
+          finally {
+            exportBtn.disabled = false;
+            exportBtn.querySelector("span").textContent = "Save";
+          }
+          return;
+        }
+        state.activeTab = "export";
+        syncTabs();
+      }
+    });
+
+    const modeSwitch = createComplexitySwitch(state.complexity, (next) => {
+      state.complexity = next;
+      applyComplexityMode();
+    });
 
     function syncThemeIcon() {
       themeBtn.innerHTML = document.documentElement.getAttribute("data-theme") === "light" ? Icons.moon : Icons.sun;
@@ -238,8 +268,9 @@
         dimReadout
       ]),
       el("div", { class: "topbar-group" }, [
-        undoBtn, redoBtn, compareBtn,
+        modeSwitch,
         el("span", { class: "bar-divider" }),
+        undoBtn, redoBtn, compareBtn,
         helpBtn, themeBtn, copyTopBtn, shareBtn, exportBtn
       ])
     ]);
@@ -259,8 +290,38 @@
       });
       railBtns[t.id] = b;
       rail.appendChild(b);
-      if (sepAfter.has(idx)) rail.appendChild(el("span", { class: "rail-sep" }));
+      if (sepAfter.has(idx)) {
+        const sep = el("span", { class: "rail-sep", "data-adv-only": "1" });
+        rail.appendChild(sep);
+      }
     });
+
+    function applyComplexityMode() {
+      const isSimple = state.complexity === "simple";
+      compareBtn.style.display = isSimple ? "none" : "";
+      helpBtn.style.display = isSimple ? "none" : "";
+      dimReadout.style.display = isSimple ? "none" : "";
+      if (isSimple && state.compare) {
+        state.compare = false;
+        compareBtn.classList.remove("is-active");
+        syncCompareUI();
+        scheduleRender();
+      }
+      TOOLS.forEach((t) => {
+        railBtns[t.id].style.display = (!isSimple || SIMPLE_TOOLS.has(t.id)) ? "" : "none";
+      });
+      rail.querySelectorAll("[data-adv-only]").forEach((sep) => {
+        sep.style.display = isSimple ? "none" : "";
+      });
+      if (isSimple && !SIMPLE_TOOLS.has(state.tool)) {
+        setTool("select");
+      }
+      tabBtns.layers.style.display = isSimple ? "none" : "";
+      if (isSimple && state.activeTab === "layers") {
+        state.activeTab = "adjust";
+      }
+      syncTabs();
+    }
 
     function setTool(id) {
       if (state.tool === "crop" && id !== "crop") activeCropDraft = null;
@@ -561,8 +622,10 @@
     }
 
     function buildAdjustTab() {
+      const isSimple = state.complexity === "simple";
+      const looksToShow = isSimple ? COLOR_LOOKS.slice(0, 6) : COLOR_LOOKS;
       const lookGrid = el("div", { class: "preset-grid" });
-      COLOR_LOOKS.forEach((look) => {
+      looksToShow.forEach((look) => {
         lookGrid.appendChild(el("button", {
           type: "button",
           class: state.look === look.id ? "preset-chip is-active" : "preset-chip",
@@ -583,12 +646,42 @@
         el("div", { class: "section-head" }, [
           el("h3", { class: "section-title", text: "Color looks" }),
           el("button", {
-            class: "btn btn-ghost btn-sm", text: "Reset all",
+            class: "btn btn-ghost btn-sm", text: "Reset",
             onClick: () => { pushHistory(); state.look = "original"; state.adj = cloneState(DEFAULT_ADJ); filteredDirty = true; syncInspectorUI(); scheduleRender(); }
           })
         ]),
         lookGrid
       ]));
+
+      if (isSimple) {
+        const quickSec = el("div", { class: "inspector-section" }, [
+          el("h3", { class: "section-title", text: "Quick adjust" })
+        ]);
+        [
+          ["exposure", "Exposure", -100, 100],
+          ["contrast", "Contrast", -100, 100],
+          ["saturation", "Saturation", -100, 100],
+          ["warmth", "Warmth", -100, 100]
+        ].forEach(([key, label, min, max]) => {
+          quickSec.appendChild(createSliderRow({
+            label, min, max, value: state.adj[key] || 0, defaultValue: 0,
+            onInput: (v) => { state.adj[key] = v; state.look = "custom"; filteredDirty = true; scheduleRender(); },
+            onChange: () => pushHistory()
+          }));
+        });
+        quickSec.appendChild(el("button", {
+          type: "button", class: "btn btn-ghost btn-sm",
+          text: "Switch to Advanced for tone curve & pro grading",
+          onClick: () => {
+            state.complexity = "advanced";
+            window.CSStudio.setComplexityMode("advanced");
+            modeSwitch.setMode("advanced");
+            applyComplexityMode();
+          }
+        }));
+        inspectorBody.appendChild(quickSec);
+        return;
+      }
 
       const lightSec = el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Light & tone" }),
@@ -732,19 +825,26 @@
         );
       }
 
-      const chromeOpts = [
-        { label: "None", value: "none" },
-        { label: "macOS", value: "macos" },
-        { label: "Light", value: "macos-light" },
-        { label: "Browser", value: "browser" },
-        { label: "Glass", value: "glass" }
-      ];
-      const chromeInput = state.frame.chrome === "browser"
+      const isSimple = state.complexity === "simple";
+      const chromeOpts = isSimple
+        ? [
+            { label: "None", value: "none" },
+            { label: "Dark", value: "macos" },
+            { label: "Light", value: "macos-light" }
+          ]
+        : [
+            { label: "None", value: "none" },
+            { label: "macOS", value: "macos" },
+            { label: "Light", value: "macos-light" },
+            { label: "Browser", value: "browser" },
+            { label: "Glass", value: "glass" }
+          ];
+      const chromeInput = !isSimple && state.frame.chrome === "browser"
         ? el("div", { class: "control-row" }, [
             el("span", { class: "control-label", text: "Address bar URL" }),
             el("input", { class: "input", value: state.frame.chromeURL || "", placeholder: "example.com", onInput: (e) => { state.frame.chromeURL = e.target.value; scheduleRender(); } })
           ])
-        : ((state.frame.chrome === "macos" || state.frame.chrome === "macos-light")
+        : (!isSimple && (state.frame.chrome === "macos" || state.frame.chrome === "macos-light")
             ? el("div", { class: "control-row" }, [
                 el("span", { class: "control-label", text: "Window title" }),
                 el("input", { class: "input", value: state.frame.chromeTitle || "", placeholder: "Window title…", onInput: (e) => { state.frame.chromeTitle = e.target.value; scheduleRender(); } })
@@ -752,35 +852,37 @@
             : null);
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
-        el("h3", { class: "section-title", text: "Canvas & mockup" }),
+        el("h3", { class: "section-title", text: "Canvas & frame" }),
         el("div", { class: "control-row" }, [el("span", { class: "control-label", text: "Aspect ratio" }), aspectSelect]),
-        el("span", { class: "control-label", text: "Studio backdrop" }),
+        el("span", { class: "control-label", text: "Backdrop" }),
         bgGrid,
-        modeRow,
+        isSimple ? null : modeRow,
         bgFile,
-        ...customControls,
+        ...(isSimple ? [] : customControls),
         createSliderRow({ label: "Padding", min: 0, max: 160, unit: "px", value: state.frame.padding, defaultValue: 0, onInput: (v) => { state.frame.padding = v; scheduleRender(); }, onChange: () => pushHistory() }),
         createSliderRow({ label: "Corner radius", min: 0, max: 36, unit: "px", value: state.frame.radius, defaultValue: 0, onInput: (v) => { state.frame.radius = v; scheduleRender(); }, onChange: () => pushHistory() }),
         createSliderRow({ label: "Shadow", min: 0, max: 100, unit: "%", value: state.frame.shadow, defaultValue: 42, onInput: (v) => { state.frame.shadow = v; scheduleRender(); }, onChange: () => pushHistory() }),
         el("div", { class: "control-row" }, [
-          el("span", { class: "control-label", text: "Frame chrome" }),
+          el("span", { class: "control-label", text: "Window frame" }),
           createSegments(chromeOpts, state.frame.chrome, (v) => { pushHistory(); state.frame.chrome = v; syncInspectorUI(); scheduleRender(); })
         ]),
         chromeInput,
-        createSliderRow({ label: "3D Tilt X", min: -16, max: 16, unit: "°", value: state.frame.tiltX, defaultValue: 0, onInput: (v) => { state.frame.tiltX = v; scheduleRender(); } }),
-        createSliderRow({ label: "3D Tilt Y", min: -16, max: 16, unit: "°", value: state.frame.tiltY, defaultValue: 0, onInput: (v) => { state.frame.tiltY = v; scheduleRender(); } })
+        isSimple ? null : createSliderRow({ label: "3D Tilt X", min: -16, max: 16, unit: "°", value: state.frame.tiltX, defaultValue: 0, onInput: (v) => { state.frame.tiltX = v; scheduleRender(); } }),
+        isSimple ? null : createSliderRow({ label: "3D Tilt Y", min: -16, max: 16, unit: "°", value: state.frame.tiltY, defaultValue: 0, onInput: (v) => { state.frame.tiltY = v; scheduleRender(); } })
       ]));
 
-      inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
-        el("h3", { class: "section-title", text: "Transform" }),
-        createSliderRow({ label: "Straighten", min: -15, max: 15, step: 0.5, unit: "°", value: state.transform.straighten || 0, defaultValue: 0, onInput: (v) => { state.transform.straighten = v; filteredDirty = true; scheduleRender(); }, onChange: () => pushHistory() }),
-        el("div", { class: "share-row" }, [
-          el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.rotate}<span>90°</span>`, onClick: () => { pushHistory(); state.transform.rotation = (state.transform.rotation + 90) % 360; filteredDirty = true; scheduleRender(); } }),
-          el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.flipH}<span>Flip H</span>`, onClick: () => { pushHistory(); state.transform.flipH = !state.transform.flipH; filteredDirty = true; scheduleRender(); } }),
-          el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.flipV}<span>Flip V</span>`, onClick: () => { pushHistory(); state.transform.flipV = !state.transform.flipV; filteredDirty = true; scheduleRender(); } })
-        ]),
-        el("button", { class: "btn btn-block", html: `${Icons.crop}<span>Open crop tool</span>`, onClick: () => setTool("crop") })
-      ]));
+      if (!isSimple) {
+        inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
+          el("h3", { class: "section-title", text: "Transform" }),
+          createSliderRow({ label: "Straighten", min: -15, max: 15, step: 0.5, unit: "°", value: state.transform.straighten || 0, defaultValue: 0, onInput: (v) => { state.transform.straighten = v; filteredDirty = true; scheduleRender(); }, onChange: () => pushHistory() }),
+          el("div", { class: "share-row" }, [
+            el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.rotate}<span>90°</span>`, onClick: () => { pushHistory(); state.transform.rotation = (state.transform.rotation + 90) % 360; filteredDirty = true; scheduleRender(); } }),
+            el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.flipH}<span>Flip H</span>`, onClick: () => { pushHistory(); state.transform.flipH = !state.transform.flipH; filteredDirty = true; scheduleRender(); } }),
+            el("button", { class: "btn", style: { flex: "1" }, html: `${Icons.flipV}<span>Flip V</span>`, onClick: () => { pushHistory(); state.transform.flipV = !state.transform.flipV; filteredDirty = true; scheduleRender(); } })
+          ]),
+          el("button", { class: "btn btn-block", html: `${Icons.crop}<span>Open crop tool</span>`, onClick: () => setTool("crop") })
+        ]));
+      }
     }
 
     function buildLayersTab() {
@@ -886,6 +988,7 @@
       const m = sourceImg.complete && sourceImg.naturalWidth ? computeOutputMetrics(state.exportScale) : null;
       const outDims = m ? `${Math.round(m.outW)} × ${Math.round(m.outH)} px` : "";
 
+      const isSimple = state.complexity === "simple";
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("div", { class: "section-head" }, [
           el("h3", { class: "section-title", text: "Export image" }),
@@ -893,24 +996,26 @@
         ]),
         el("div", { class: "control-row" }, [
           el("span", { class: "control-label", text: "Format" }),
-          createSegments([
-            { label: "PNG", value: "png" },
-            { label: "JPEG", value: "jpg" },
-            { label: "WebP", value: "webp" }
-          ], state.exportFormat, (v) => { state.exportFormat = v; syncInspectorUI(); })
+          createSegments(
+            isSimple
+              ? [{ label: "PNG", value: "png" }, { label: "JPEG", value: "jpg" }]
+              : [{ label: "PNG", value: "png" }, { label: "JPEG", value: "jpg" }, { label: "WebP", value: "webp" }],
+            state.exportFormat,
+            (v) => { state.exportFormat = v; syncInspectorUI(); }
+          )
         ]),
-        state.exportFormat !== "png" ? createSliderRow({
+        !isSimple && state.exportFormat !== "png" ? createSliderRow({
           label: "Quality", min: 40, max: 100, unit: "%", value: Math.round(state.exportQuality * 100), defaultValue: 92,
           onInput: (v) => { state.exportQuality = v / 100; }
         }) : null,
-        el("div", { class: "control-row" }, [
+        !isSimple ? el("div", { class: "control-row" }, [
           el("span", { class: "control-label", text: "Scale" }),
           createSegments([
             { label: "1×", value: 1 },
             { label: "2×", value: 2 },
             { label: "3×", value: 3 }
           ], state.exportScale, (v) => { state.exportScale = v; syncInspectorUI(); })
-        ])
+        ]) : null
       ]));
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
@@ -1019,7 +1124,7 @@
     root.appendChild(topbar);
     root.appendChild(workspace);
     renderToolOptions();
-    syncInspectorUI();
+    applyComplexityMode();
 
     /* ======================================================================
        Canvas Filtering, Composition & High-Speed Rendering

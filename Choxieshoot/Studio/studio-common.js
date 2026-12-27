@@ -914,11 +914,55 @@
     window.addEventListener("keydown", onKey);
   }
 
+  /* Studio Complexity Mode: Simple (default) vs Advanced */
+  function getComplexityMode() {
+    const saved = localStorage.getItem("cs-studio-complexity");
+    return saved === "advanced" ? "advanced" : "simple";
+  }
+  function setComplexityMode(mode) {
+    const next = mode === "advanced" ? "advanced" : "simple";
+    localStorage.setItem("cs-studio-complexity", next);
+    return next;
+  }
+  function createComplexitySwitch(activeMode, onChange) {
+    const current = activeMode === "advanced" ? "advanced" : "simple";
+    const wrap = el("div", { class: "mode-switch", role: "tablist", "aria-label": "Editor complexity" });
+    const btns = [
+      { value: "simple", label: "Simple", tip: "Focused essentials" },
+      { value: "advanced", label: "Advanced", tip: "Full pro controls" }
+    ].map((opt) => {
+      const b = el("button", {
+        type: "button",
+        role: "tab",
+        "aria-selected": opt.value === current ? "true" : "false",
+        class: opt.value === current ? "mode-switch-btn is-active" : "mode-switch-btn",
+        "data-tip": opt.tip,
+        text: opt.label,
+        onClick: () => {
+          const next = setComplexityMode(opt.value);
+          wrap.setMode(next);
+          if (onChange) onChange(next);
+        }
+      });
+      wrap.appendChild(b);
+      return b;
+    });
+    wrap.setMode = (val) => {
+      const v = val === "advanced" ? "advanced" : "simple";
+      ["simple", "advanced"].forEach((k, i) => {
+        btns[i].classList.toggle("is-active", k === v);
+        btns[i].setAttribute("aria-selected", k === v ? "true" : "false");
+      });
+    };
+    return wrap;
+  }
+
   initTheme();
   window.CSStudio = {
     Icons, STUDIO_BACKDROPS, drawStudioBackdrop, extractDominantColors,
     el, formatTime, formatClock, showToast, installTooltips,
     toggleTheme, API, QR, openShareModal, openShortcutsModal, copyText, triggerDownload,
-    createSliderRow, createSwitchRow, createSegments
+    createSliderRow, createSwitchRow, createSegments,
+    getComplexityMode, setComplexityMode, createComplexitySwitch
   };
 })();

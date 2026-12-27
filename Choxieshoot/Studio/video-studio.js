@@ -6,7 +6,8 @@
     Icons, STUDIO_BACKDROPS, drawStudioBackdrop, extractDominantColors,
     el, formatTime, formatClock, showToast, toggleTheme, API,
     openShareModal, openShortcutsModal, triggerDownload,
-    createSliderRow, createSwitchRow, createSegments
+    createSliderRow, createSwitchRow, createSegments,
+    getComplexityMode, setComplexityMode, createComplexitySwitch
   } = window.CSStudio;
 
   const VIDEO_LOOKS = [
@@ -130,6 +131,7 @@
       exportFPS: 30,
       exportQuality: "high",
       activeTab: "style",
+      complexity: getComplexityMode(),
       transcriptQuery: "",
       isRendering: false,
       pickMode: null // null | "zoom" | "ring"
@@ -622,8 +624,63 @@
     const helpBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Keyboard shortcuts", "data-tip": "Shortcuts (?)", html: Icons.help, onClick: () => openShortcutsModal("video") });
     const themeBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Toggle theme", "data-tip": "Toggle light / dark", onClick: () => { toggleTheme(); syncThemeIcon(); } });
     const frameShotBtn = el("button", { class: "btn btn-sm", html: `${Icons.frame}<span>Snapshot</span>`, "data-tip": "Open current frame in Photo Studio", onClick: extractFrameToPhotoStudio });
+    function hasCanvasStyling() {
+      const g = state.grade || {};
+      const graded = g.look !== "original" || g.brightness || g.contrast || g.saturation || g.warmth || g.vignette || g.grain;
+      return state.frame.backdrop !== "none" ||
+        Boolean(graded) ||
+        state.zoomKeyframes.length > 0 ||
+        state.focusRings.length > 0 ||
+        state.overlays.length > 0 ||
+        (state.captionsEnabled && state.transcript.length > 0);
+    }
+
+    async function saveNativeMP4(triggerBtn) {
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        const sp = triggerBtn.querySelector("span");
+        if (sp) sp.textContent = "Saving…";
+      }
+      try {
+        const keptRanges = state.segments.filter((s) => !s.removed).map((s) => ({ start: s.start, end: s.end }));
+        const res = await API.exportNativeVideo(session.id, {
+          keptRanges, rotation: state.rotation, speed: state.speed, volume: state.volume, muted: state.muted
+        });
+        showToast(`Saved ${res.filename} to ${res.folder}`);
+        return true;
+      } catch (err) {
+        showToast(err.message || "Could not save MP4", true);
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          const sp = triggerBtn.querySelector("span");
+          if (sp) sp.textContent = triggerBtn.dataset.idleLabel || "Save";
+        }
+      }
+    }
+
     const shareBtn = el("button", { class: "btn", html: `${Icons.share}<span>Share</span>`, onClick: openShare });
-    const exportTopBtn = el("button", { class: "btn btn-primary", html: `${Icons.save}<span>Export</span>`, onClick: () => { state.activeTab = "export"; syncTabs(); } });
+    const exportTopBtn = el("button", {
+      class: "btn btn-primary",
+      "data-idle-label": "Save",
+      html: `${Icons.save}<span>Save</span>`,
+      onClick: async () => {
+        if (!hasCanvasStyling()) {
+          await saveNativeMP4(exportTopBtn);
+          return;
+        }
+        state.activeTab = "export";
+        syncTabs();
+        const webmBtn = inspectorBody.querySelector("[data-render-webm]");
+        if (webmBtn) webmBtn.click();
+      }
+    });
+
+    const modeSwitch = createComplexitySwitch(state.complexity, (next) => {
+      state.complexity = next;
+      applyComplexityMode();
+    });
 
     function syncThemeIcon() {
       themeBtn.innerHTML = document.documentElement.getAttribute("data-theme") === "light" ? Icons.moon : Icons.sun;
@@ -641,8 +698,9 @@
         metaReadout
       ]),
       el("div", { class: "topbar-group" }, [
-        undoBtn, redoBtn, frameShotBtn,
+        modeSwitch,
         el("span", { class: "bar-divider" }),
+        undoBtn, redoBtn, frameShotBtn,
         helpBtn, themeBtn, shareBtn, exportTopBtn
       ])
     ]);
@@ -816,7 +874,7 @@
       { id: "style", label: "Style" },
       { id: "motion", label: "Motion" },
       { id: "transcript", label: "Captions" },
-      { id: "export", label: "Export" }
+      { id: "export", label: "Save" }
     ];
     const tabBtns = {};
     const tabsBar = el("div", { class: "inspector-tabs", role: "tablist" });
@@ -836,6 +894,23 @@
     function syncTabs() {
       Object.keys(tabBtns).forEach((k) => tabBtns[k].classList.toggle("is-active", k === state.activeTab));
       syncInspectorUI();
+    }
+
+    function applyComplexityMode() {
+      const isSimple = state.complexity === "simple";
+      frameShotBtn.style.display = isSimple ? "none" : "";
+      helpBtn.style.display = isSimple ? "none" : "";
+      metaReadout.style.display = isSimple ? "none" : "";
+      loopBtn.style.display = isSimple ? "none" : "";
+      rotateBtnDock.style.display = isSimple ? "none" : "";
+      tabBtns.motion.style.display = isSimple ? "none" : "";
+      if (isSimple && state.activeTab === "motion") {
+        state.activeTab = "style";
+      }
+      if (isSimple && state.pickMode) {
+        state.pickMode = null;
+      }
+      syncTabs();
     }
 
     function syncInspectorUI() {
@@ -926,6 +1001,7 @@
         );
       }
 
+      const isSimple = state.complexity === "simple";
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Framing & backdrop" }),
         createSegments([
@@ -936,24 +1012,35 @@
           { label: "4:5", value: "4:5" }
         ], state.frame.aspect, (v) => { pushHistory(); state.frame.aspect = v; renderStageFrame(video.currentTime || 0, 3); }),
         bdGrid,
-        modeRow,
+        isSimple ? null : modeRow,
         bgFile,
-        ...customBdControls,
-        createSegments([
-          { label: "None", value: "none" },
-          { label: "macOS", value: "macos-dark" },
-          { label: "Light", value: "macos-light" },
-          { label: "Browser", value: "browser" },
-          { label: "Glass", value: "glass" }
-        ], state.frame.chrome, (v) => { pushHistory(); state.frame.chrome = v; renderStageFrame(video.currentTime || 0, 3); }),
+        ...(isSimple ? [] : customBdControls),
+        createSegments(
+          isSimple
+            ? [
+                { label: "None", value: "none" },
+                { label: "Dark", value: "macos-dark" },
+                { label: "Light", value: "macos-light" }
+              ]
+            : [
+                { label: "None", value: "none" },
+                { label: "macOS", value: "macos-dark" },
+                { label: "Light", value: "macos-light" },
+                { label: "Browser", value: "browser" },
+                { label: "Glass", value: "glass" }
+              ],
+          state.frame.chrome,
+          (v) => { pushHistory(); state.frame.chrome = v; renderStageFrame(video.currentTime || 0, 3); }
+        ),
         createSliderRow({ label: "Padding", min: 0, max: 96, unit: "px", value: state.frame.padding, defaultValue: 36, onInput: (v) => { state.frame.padding = v; renderStageFrame(video.currentTime || 0, 3); }, onChange: pushHistory }),
         createSliderRow({ label: "Radius", min: 0, max: 32, unit: "px", value: state.frame.radius, defaultValue: 14, onInput: (v) => { state.frame.radius = v; renderStageFrame(video.currentTime || 0, 3); }, onChange: pushHistory }),
-        createSliderRow({ label: "Shadow", min: 0, max: 100, unit: "%", value: state.frame.shadow, defaultValue: 52, onInput: (v) => { state.frame.shadow = v; renderStageFrame(video.currentTime || 0, 3); }, onChange: pushHistory })
+        isSimple ? null : createSliderRow({ label: "Shadow", min: 0, max: 100, unit: "%", value: state.frame.shadow, defaultValue: 52, onInput: (v) => { state.frame.shadow = v; renderStageFrame(video.currentTime || 0, 3); }, onChange: pushHistory })
       ]));
 
-      // 12 Cinematic Looks
+      // Color Looks (top 6 in Simple, all 12 + Fine Grading in Advanced)
+      const looksToShow = isSimple ? VIDEO_LOOKS.slice(0, 6) : VIDEO_LOOKS;
       const lookGrid = el("div", { class: "preset-grid" });
-      VIDEO_LOOKS.forEach((lk) => {
+      looksToShow.forEach((lk) => {
         lookGrid.appendChild(el("button", {
           type: "button",
           class: state.grade.look === lk.id ? "preset-chip is-active" : "preset-chip",
@@ -976,17 +1063,27 @@
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Color looks" }),
         lookGrid,
-        fineGrade
+        isSimple ? null : fineGrade
       ]));
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("div", { class: "section-head" }, [
-          el("h3", { class: "section-title", text: "Audio polish" }),
+          el("h3", { class: "section-title", text: "Audio" }),
           el("button", { type: "button", class: "btn btn-sm", text: "Auto-normalize", onClick: autoNormalizeVolume })
         ]),
         createSliderRow({ label: "Volume", min: 0, max: 200, unit: "%", value: Math.round(state.volume * 100), defaultValue: 100, onInput: (v) => { ensureWebAudio(); state.volume = v / 100; state.muted = v === 0; applyAudioAndSizing(); } }),
-        createSwitchRow("Voice clarity EQ", state.voiceClarity, (v) => { ensureWebAudio(); state.voiceClarity = v; applyAudioAndSizing(); }),
-        createSwitchRow("Fade in / out", state.fadeAudio, (v) => { state.fadeAudio = v; })
+        isSimple ? null : createSwitchRow("Voice clarity EQ", state.voiceClarity, (v) => { ensureWebAudio(); state.voiceClarity = v; applyAudioAndSizing(); }),
+        isSimple ? null : createSwitchRow("Fade in / out", state.fadeAudio, (v) => { state.fadeAudio = v; }),
+        isSimple ? el("button", {
+          type: "button", class: "btn btn-ghost btn-sm",
+          text: "Switch to Advanced for motion blur, zooms & silence cut",
+          onClick: () => {
+            state.complexity = "advanced";
+            setComplexityMode("advanced");
+            modeSwitch.setMode("advanced");
+            applyComplexityMode();
+          }
+        }) : null
       ]));
     }
 
@@ -1157,9 +1254,10 @@
         }
       });
 
+      const isSimple = state.complexity === "simple";
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         transBtn,
-        el("div", { class: "share-row" }, [
+        isSimple ? null : el("div", { class: "share-row" }, [
           el("button", { class: "btn btn-sm", style: { flex: "1" }, text: "Add caption", onClick: () => {
             const s = Number(video.currentTime.toFixed(1));
             state.transcript.push({ start: s, end: Math.min(duration, Number((s + 3).toFixed(1))), text: "New caption" });
@@ -1169,7 +1267,7 @@
           el("button", { class: "btn btn-sm", style: { flex: "1" }, text: "Import SRT", onClick: () => fileInput.click() }),
           fileInput
         ]),
-        state.transcript.length > 0 ? el("div", { class: "share-row" }, [
+        !isSimple && state.transcript.length > 0 ? el("div", { class: "share-row" }, [
           el("button", { class: "btn btn-sm", style: { flex: "1" }, text: "Export SRT", onClick: () => {
             const srt = state.transcript.map((seg, i) => `${i + 1}\n${formatSRTTime(seg.start)} --> ${formatSRTTime(seg.end)}\n${seg.text}`).join("\n\n");
             triggerDownload(new Blob([srt], { type: "text/plain" }), `${(session.title || "captions")}.srt`);
@@ -1188,8 +1286,8 @@
           { label: "Bold", value: "bold" },
           { label: "Min", value: "minimal" }
         ], state.captionStyle, (v) => { state.captionStyle = v; updateLiveCaptions(video.currentTime || 0); }),
-        createSliderRow({ label: "Caption size", min: 14, max: 36, unit: "px", value: state.captionSize, defaultValue: 22, onInput: (v) => { state.captionSize = v; updateLiveCaptions(video.currentTime || 0); } }),
-        createSegments([
+        isSimple ? null : createSliderRow({ label: "Caption size", min: 14, max: 36, unit: "px", value: state.captionSize, defaultValue: 22, onInput: (v) => { state.captionSize = v; updateLiveCaptions(video.currentTime || 0); } }),
+        isSimple ? null : createSegments([
           { label: "Top", value: "top" },
           { label: "Bottom", value: "bottom" }
         ], state.captionPosition, (v) => { state.captionPosition = v; updateLiveCaptions(video.currentTime || 0); })
@@ -1245,6 +1343,7 @@
     }
 
     function buildExportTab() {
+      const isSimple = state.complexity === "simple";
       const folderName = session.saveFolderName || "Desktop";
       const progFill = el("div", { class: "progress-fill" });
       const progWrap = el("div", { class: "control-row", style: { display: "none" } }, [
@@ -1252,72 +1351,110 @@
         el("div", { class: "progress-track" }, [progFill])
       ]);
 
+      const mp4Btn = el("button", {
+        class: "btn btn-primary btn-block",
+        "data-idle-label": `Save MP4 to ${folderName}`,
+        html: `${Icons.save}<span>Save MP4 to ${folderName}</span>`,
+        onClick: async () => { await saveNativeMP4(mp4Btn); }
+      });
+
+      const webmBtn = el("button", {
+        class: "btn btn-block",
+        "data-render-webm": "1",
+        disabled: state.isRendering,
+        html: `${Icons.download}<span>Render & save styled WebM</span>`,
+        onClick: async () => {
+          if (state.isRendering) return;
+          state.isRendering = true;
+          webmBtn.disabled = true;
+          progWrap.style.display = "flex";
+          try {
+            const blob = await renderStudioWebM((p) => { progFill.style.transform = `scaleX(${Math.max(0, Math.min(1, p)).toFixed(3)})`; });
+            const res = await API.saveExport(session.id, blob, "webm");
+            showToast(`Rendered ${res.filename} to ${res.folder}`);
+          } catch (err) { showToast(err.message || "Render failed", true); }
+          finally {
+            state.isRendering = false;
+            webmBtn.disabled = false;
+            progWrap.style.display = "none";
+            progFill.style.transform = "scaleX(0)";
+          }
+        }
+      });
+
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Fast hardware export (MP4)" }),
         el("p", { class: "helper-note", text: "Exports cuts, rotation, speed, and volume boost (0–200%) via macOS hardware encoding." }),
+        mp4Btn,
         el("button", {
-          class: "btn btn-primary btn-block",
-          html: `${Icons.save}<span>Save MP4 to ${folderName}</span>`,
-          onClick: async (e) => {
-            const btn = e.currentTarget;
-            btn.disabled = true;
+          type: "button",
+          class: "btn btn-block",
+          html: `${Icons.download}<span>Download raw MP4</span>`,
+          onClick: async () => {
             try {
-              const keptRanges = state.segments.filter((s) => !s.removed).map((s) => ({ start: s.start, end: s.end }));
-              const res = await API.exportNativeVideo(session.id, { keptRanges, rotation: state.rotation, speed: state.speed, volume: state.volume, muted: state.muted });
-              showToast(`Saved ${res.filename} to ${res.folder}`);
-            } catch (err) { showToast(err.message, true); }
-            finally { btn.disabled = false; }
+              const r = await fetch(session.mediaURL);
+              const b = await r.blob();
+              triggerDownload(b, `${(session.title || "choxieshoot").replace(/[^\w\-]+/g, "-")}.mp4`);
+              showToast("Download started");
+            } catch { showToast("Could not download MP4", true); }
           }
         })
       ]));
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Full studio render (WebM)" }),
-        el("p", { class: "helper-note", text: "Bakes motion-blur zooms, backdrops, window chrome, color look, focus rings, callouts, and karaoke captions." }),
-        createSegments([
+        el("p", { class: "helper-note", text: "Bakes backdrops, window frame, color look, zooms, and captions." }),
+        isSimple ? null : createSegments([
           { label: "30 fps", value: 30 },
           { label: "60 fps", value: 60 }
         ], state.exportFPS, (v) => { state.exportFPS = v; }),
-        createSegments([
+        isSimple ? null : createSegments([
           { label: "Standard", value: "std" },
           { label: "High bitrate", value: "high" }
         ], state.exportQuality, (v) => { state.exportQuality = v; }),
         progWrap,
-        el("button", {
-          class: "btn btn-block",
-          disabled: state.isRendering,
-          html: `${Icons.download}<span>Render & save WebM</span>`,
-          onClick: async () => {
-            if (state.isRendering) return;
-            state.isRendering = true;
-            progWrap.style.display = "flex";
-            try {
-              const blob = await renderStudioWebM((p) => { progFill.style.transform = `scaleX(${Math.max(0, Math.min(1, p)).toFixed(3)})`; });
-              const res = await API.saveExport(session.id, blob, "webm");
-              showToast(`Rendered ${res.filename} to ${res.folder}`);
-            } catch (err) { showToast(err.message || "Render failed", true); }
-            finally {
-              state.isRendering = false;
-              progWrap.style.display = "none";
-              progFill.style.transform = "scaleX(0)";
-            }
-          }
-        })
+        webmBtn
       ]));
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
-        el("h3", { class: "section-title", text: "Share & repurpose" }),
+        el("h3", { class: "section-title", text: "Share" }),
         el("div", { class: "share-row" }, [
-          el("button", { class: "btn btn-sm", style: { flex: "1" }, html: `${Icons.frame}<span>Edit frame</span>`, onClick: extractFrameToPhotoStudio }),
+          isSimple ? null : el("button", { class: "btn btn-sm", style: { flex: "1" }, html: `${Icons.frame}<span>Edit frame</span>`, onClick: extractFrameToPhotoStudio }),
           el("button", { class: "btn btn-sm", style: { flex: "1" }, html: `${Icons.link}<span>Share link</span>`, onClick: openShare })
         ])
       ]));
+    }
+
+    function safeSeek(sec) {
+      return new Promise((resolve) => {
+        if (Math.abs(video.currentTime - sec) <= 0.02) {
+          resolve();
+          return;
+        }
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          video.removeEventListener("seeked", finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, 600);
+        video.addEventListener("seeked", finish);
+        video.currentTime = sec;
+      });
     }
 
     async function renderStudioWebM(onProgress) {
       if (!window.MediaRecorder) throw new Error("MediaRecorder unavailable in this browser.");
       ensureWebAudio();
       if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume().catch(() => {});
+      if (video.readyState < 2) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          video.addEventListener("loadeddata", () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+      }
       const dims = stageDimensions(1280);
       const off = document.createElement("canvas");
       off.width = dims.w; off.height = dims.h;
@@ -1326,27 +1463,45 @@
       if (recordDest && session.hasAudio) {
         recordDest.stream.getAudioTracks().forEach((tr) => canvasStream.addTrack(tr));
       }
-      const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-        ? "video/webm;codecs=vp9,opus"
-        : (MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm");
+      const mimes = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9",
+        "video/webm"
+      ];
+      const chosenMime = mimes.find((m) => MediaRecorder.isTypeSupported(m));
       const bitrate = state.exportQuality === "high" ? 7500000 : 3800000;
-      const rec = new MediaRecorder(canvasStream, { mimeType: mime, videoBitsPerSecond: bitrate });
+      const rec = chosenMime
+        ? new MediaRecorder(canvasStream, { mimeType: chosenMime, videoBitsPerSecond: bitrate })
+        : new MediaRecorder(canvasStream, { videoBitsPerSecond: bitrate });
       const chunks = [];
-      rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-      const done = new Promise((resolve) => { rec.onstop = () => resolve(new Blob(chunks, { type: "video/webm" })); });
+      rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      const done = new Promise((resolve, reject) => {
+        rec.onerror = (ev) => reject(ev.error || new Error("Recording error"));
+        rec.onstop = () => {
+          const blob = new Blob(chunks, { type: "video/webm" });
+          if (blob.size === 0) reject(new Error("Rendered video was empty."));
+          else resolve(blob);
+        };
+      });
 
+      const firstKept = state.segments.find((s) => !s.removed);
+      const startSec = firstKept ? firstKept.start : 0;
       const prevTime = video.currentTime;
       const prevLoop = video.loop;
       video.loop = false;
       video.pause();
-      video.currentTime = 0;
-      await new Promise((r) => { video.onseeked = r; });
+      await safeSeek(startSec);
+      drawComposition(oc, off.width, off.height, startSec, 5, true);
 
       rec.start(100);
-      await video.play();
+      await video.play().catch(() => { throw new Error("Browser blocked playback for rendering."); });
+      const maxWallMs = Math.max(8000, Math.round(duration * 4000));
+      const startedAt = Date.now();
       await new Promise((resolve) => {
         const tick = () => {
           const t = video.currentTime;
+          if (Date.now() - startedAt > maxWallMs) { resolve(); return; }
           const segObj = state.segments.find((s) => t >= s.start && t < s.end);
           if (segObj && segObj.removed) {
             const nextKept = state.segments.find((s) => !s.removed && s.start >= segObj.end - 0.01);
@@ -1365,7 +1520,7 @@
         };
         requestAnimationFrame(tick);
       });
-      rec.stop();
+      if (rec.state !== "inactive") rec.stop();
       video.pause();
       video.loop = prevLoop;
       video.currentTime = prevTime;
@@ -1450,6 +1605,8 @@
       renderTimeline();
     }
 
+    const rotateBtnDock = el("button", { class: "btn btn-sm", html: `${Icons.rotate}<span>Rotate</span>`, "aria-label": "Rotate 90°", "data-tip": "Rotate 90°", onClick: () => { pushHistory(); state.rotation = (state.rotation + 90) % 360; renderStageFrame(video.currentTime || 0, 3); } });
+
     const timelineToolbar = el("div", { class: "timeline-toolbar" }, [
       el("div", { class: "topbar-group" }, [playBtnDock, timeCode, keptPill, loopBtn, volGroup, speedSel]),
       el("div", { class: "topbar-group" }, [
@@ -1457,7 +1614,7 @@
         el("button", { class: "btn btn-sm", html: `${Icons.trash}<span>Remove / Restore</span>`, "data-tip": "Remove or restore clip (Delete)", onClick: toggleRemoveSelected }),
         el("button", { class: "btn btn-sm", text: "Trim In", onClick: () => { pushHistory(); cutRange(0, video.currentTime); renderTimeline(); } }),
         el("button", { class: "btn btn-sm", text: "Trim Out", onClick: () => { pushHistory(); cutRange(video.currentTime, duration); renderTimeline(); } }),
-        el("button", { class: "btn btn-sm", html: `${Icons.rotate}<span>Rotate</span>`, "aria-label": "Rotate 90°", "data-tip": "Rotate 90°", onClick: () => { pushHistory(); state.rotation = (state.rotation + 90) % 360; renderStageFrame(video.currentTime || 0, 3); } })
+        rotateBtnDock
       ])
     ]);
 
@@ -1600,7 +1757,7 @@
     root.appendChild(timelineDock);
 
     applyAudioAndSizing();
-    syncInspectorUI();
+    applyComplexityMode();
     renderTimeline();
     generateFilmstripAsync();
     loadWaveformAsync();

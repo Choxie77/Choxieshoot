@@ -9,39 +9,38 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg-stage: #070909;
-      --bg-surface: #0c0f0f;
-      --bg-panel: #111515;
-      --bg-chrome: rgba(16, 20, 20, 0.84);
+      --bg-stage: #080a0a;
+      --bg-surface: #0d1111;
+      --bg-panel: #131818;
+      --bg-chrome: rgba(16, 21, 21, 0.92);
       --bg-media-frame: #050707;
-      --bg-control: #1c2222;
-      --bg-hover: #242c2c;
-      --bg-active: #2c3635;
-      --bg-stage-glow: rgba(32, 203, 179, 0.045);
+      --bg-control: #202727;
+      --bg-hover: #293232;
+      --bg-active: #323d3c;
 
-      --border-specular: rgba(255, 255, 255, 0.085);
-      --border-subtle: rgba(255, 255, 255, 0.075);
-      --border-default: rgba(255, 255, 255, 0.13);
-      --border-strong: rgba(255, 255, 255, 0.22);
+      --border-specular: rgba(255, 255, 255, 0.10);
+      --border-subtle: rgba(255, 255, 255, 0.10);
+      --border-default: rgba(255, 255, 255, 0.16);
+      --border-strong: rgba(255, 255, 255, 0.26);
 
-      --text-primary: #f2f6f5;
-      --text-secondary: #a6b4b1;
-      --text-muted: #768582;
+      --text-primary: #f5f8f7;
+      --text-secondary: #b8c5c2;
+      --text-muted: #8e9e9a;
 
       --accent: #20cbb3;
       --accent-hover: #36dbbf;
-      --accent-soft: rgba(32, 203, 179, 0.14);
-      --accent-border: rgba(32, 203, 179, 0.44);
-      --on-accent: #031d19;
-      --time-jump: #56dec9;
+      --accent-soft: rgba(32, 203, 179, 0.16);
+      --accent-border: rgba(32, 203, 179, 0.54);
+      --on-accent: #031c18;
+      --time-jump: #62e4d1;
 
-      --warning: #f0b145;
-      --warning-soft: rgba(240, 177, 69, 0.14);
-      --warning-border: rgba(240, 177, 69, 0.36);
+      --warning: #f2ba54;
+      --warning-soft: rgba(242, 186, 84, 0.16);
+      --warning-border: rgba(242, 186, 84, 0.44);
 
-      --danger: #f2555a;
-      --danger-soft: rgba(242, 85, 90, 0.14);
-      --danger-border: rgba(242, 85, 90, 0.38);
+      --danger: #f8696e;
+      --danger-soft: rgba(248, 105, 110, 0.16);
+      --danger-border: rgba(248, 105, 110, 0.46);
 
       --shadow-primary: 0 1px 2px rgba(5, 7, 7, 0.25), inset 0 1px 0 rgba(242, 246, 245, 0.22);
       --shadow-stage: 0 26px 70px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
@@ -71,62 +70,61 @@
 
     :root[data-theme="light"] {
       color-scheme: light;
-      --bg-stage: #f4f6f5;
-      --bg-surface: #ffffff;
-      --bg-panel: #fbfcfc;
-      --bg-chrome: rgba(255, 255, 255, 0.86);
-      --bg-media-frame: #e9eded;
-      --bg-control: #eef1f0;
-      --bg-hover: #e3e8e6;
-      --bg-active: #d7dfdd;
-      --bg-stage-glow: rgba(15, 138, 121, 0.06);
+      --bg-stage: #e6eceb;
+      --bg-surface: #f2f6f5;
+      --bg-panel: #ffffff;
+      --bg-chrome: rgba(255, 255, 255, 0.92);
+      --bg-media-frame: #e3e8e6;
+      --bg-control: #e8efed;
+      --bg-hover: #dce5e2;
+      --bg-active: #cfdbd7;
 
-      --border-specular: rgba(255, 255, 255, 0.85);
-      --border-subtle: rgba(15, 23, 22, 0.08);
-      --border-default: rgba(15, 23, 22, 0.13);
-      --border-strong: rgba(15, 23, 22, 0.22);
+      --border-specular: rgba(255, 255, 255, 0.90);
+      --border-subtle: rgba(12, 20, 19, 0.11);
+      --border-default: rgba(12, 20, 19, 0.18);
+      --border-strong: rgba(12, 20, 19, 0.28);
 
-      --text-primary: #111817;
-      --text-secondary: #4a5956;
-      --text-muted: #697875;
+      --text-primary: #0d1413;
+      --text-secondary: #374643;
+      --text-muted: #50605c;
 
-      --accent: #0f8f7d;
-      --accent-hover: #0c7868;
-      --accent-soft: rgba(15, 143, 125, 0.12);
-      --accent-border: rgba(15, 143, 125, 0.38);
-      --on-accent: #f4fbfa;
-      --time-jump: #0b7365;
+      --accent: #0b7263;
+      --accent-hover: #085e52;
+      --accent-soft: rgba(11, 114, 99, 0.12);
+      --accent-border: rgba(11, 114, 99, 0.48);
+      --on-accent: #ffffff;
+      --time-jump: #085a4e;
 
-      --warning: #a86b08;
-      --warning-soft: rgba(240, 177, 69, 0.18);
-      --warning-border: rgba(168, 107, 8, 0.30);
+      --warning: #8f5c00;
+      --warning-soft: rgba(143, 92, 0, 0.14);
+      --warning-border: rgba(143, 92, 0, 0.34);
 
-      --danger: #c63137;
-      --danger-soft: rgba(242, 85, 90, 0.12);
-      --danger-border: rgba(198, 49, 55, 0.30);
+      --danger: #b8252e;
+      --danger-soft: rgba(184, 37, 46, 0.12);
+      --danger-border: rgba(184, 37, 46, 0.36);
 
-      --shadow-primary: 0 1px 2px rgba(15, 23, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-      --shadow-stage: 0 18px 48px rgba(15, 23, 22, 0.10), 0 0 0 1px rgba(15, 23, 22, 0.07);
-      --shadow-thumb: 0 1px 4px rgba(15, 23, 22, 0.24);
+      --shadow-primary: 0 1px 2px rgba(12, 20, 19, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      --shadow-stage: 0 18px 48px rgba(12, 20, 19, 0.12), 0 0 0 1px rgba(12, 20, 19, 0.10);
+      --shadow-thumb: 0 1px 4px rgba(12, 20, 19, 0.28);
       --bg-thumb: #ffffff;
     }
 
     :root[data-mode="video"] {
       --accent: #ff6b4a;
       --accent-hover: #ff8366;
-      --accent-soft: rgba(255, 107, 74, 0.14);
-      --accent-border: rgba(255, 107, 74, 0.44);
-      --on-accent: #2b0a02;
-      --time-jump: #ff8f74;
+      --accent-soft: rgba(255, 107, 74, 0.16);
+      --accent-border: rgba(255, 107, 74, 0.56);
+      --on-accent: #210701;
+      --time-jump: #ff9c84;
     }
 
     :root[data-theme="light"][data-mode="video"] {
-      --accent: #d94828;
-      --accent-hover: #be3b1e;
-      --accent-soft: rgba(217, 72, 40, 0.12);
-      --accent-border: rgba(217, 72, 40, 0.36);
-      --on-accent: #fff6f3;
-      --time-jump: #bc3a1d;
+      --accent: #bf3617;
+      --accent-hover: #a32c11;
+      --accent-soft: rgba(191, 54, 23, 0.12);
+      --accent-border: rgba(191, 54, 23, 0.48);
+      --on-accent: #ffffff;
+      --time-jump: #9e2b10;
     }
 
     *, *::before, *::after { box-sizing: border-box; }
@@ -135,7 +133,6 @@
     body {
       min-height: 100dvh;
       background-color: var(--bg-stage);
-      background-image: radial-gradient(ellipse 900px 420px at 50% -140px, var(--bg-stage-glow), transparent 72%);
       color: var(--text-primary);
       font-family: var(--font-sans);
       font-size: 13px;
@@ -426,12 +423,11 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 14px;
       font-size: 12px;
       color: var(--text-secondary);
       font-variant-numeric: tabular-nums;
     }
-    .meta-sep { color: var(--text-muted); }
 
     .watch-sidebar {
       border-radius: var(--radius-lg);
@@ -1025,8 +1021,7 @@
       }
 
       const metaEl = el("div", { class: "watch-meta" });
-      metaParts.forEach((part, idx) => {
-        if (idx > 0) metaEl.appendChild(el("span", { class: "meta-sep", text: "·" }));
+      metaParts.forEach((part) => {
         metaEl.appendChild(el("span", { text: part }));
       });
 
