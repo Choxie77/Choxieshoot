@@ -205,7 +205,7 @@
     const dimReadout = el("span", { class: "meta-readout", text: session.width && session.height ? `${session.width} × ${session.height}` : "" });
     const undoBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Undo", "data-tip": "Undo (⌘Z)", html: Icons.undo, onClick: undo });
     const redoBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Redo", "data-tip": "Redo (⇧⌘Z)", html: Icons.redo, onClick: redo });
-    const compareBtn = el("button", { class: "btn btn-sm", text: "Compare", "data-tip": "Before / After slider (\\)", onClick: () => { state.compare = !state.compare; compareBtn.classList.toggle("is-active", state.compare); syncCompareUI(); scheduleRender(); } });
+    const compareBtn = el("button", { class: "btn btn-sm", html: `${Icons.split}<span>Compare</span>`, "aria-label": "Compare before and after", "data-tip": "Before / After slider (\\)", onClick: () => { state.compare = !state.compare; compareBtn.classList.toggle("is-active", state.compare); syncCompareUI(); scheduleRender(); } });
     const helpBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Keyboard shortcuts", "data-tip": "Shortcuts (?)", html: Icons.help, onClick: () => openShortcutsModal("photo") });
     const copyTopBtn = el("button", {
       class: "btn btn-sm",
@@ -260,14 +260,14 @@
     syncUndoBtns();
 
     const topbar = el("header", { class: "topbar" }, [
-      el("div", { class: "topbar-group" }, [
+      el("div", { class: "topbar-group topbar-left" }, [
         el("a", { class: "nav-back-link", href: "/", html: `${Icons.arrowLeft}<span>Library</span>` }),
-        el("span", { class: "brand-mark", html: `${Icons.aperture}<span>Photo Studio</span>` }),
-        el("span", { class: "bar-divider" }),
+        el("span", { class: "brand-mark", html: `${Icons.aperture}<span class="brand-name">Photo Studio</span>` }),
+        el("span", { class: "bar-divider bar-divider-brand" }),
         titleInput,
         dimReadout
       ]),
-      el("div", { class: "topbar-group" }, [
+      el("div", { class: "topbar-group topbar-right" }, [
         modeSwitch,
         el("span", { class: "bar-divider" }),
         undoBtn, redoBtn, compareBtn,
@@ -327,7 +327,7 @@
       if (state.tool === "crop" && id !== "crop") activeCropDraft = null;
       state.tool = id;
       Object.keys(railBtns).forEach((k) => railBtns[k].classList.toggle("is-active", k === id));
-      canvasShell.className = "photo-canvas-shell" + (id === "select" ? " cursor-default" : (id === "text" ? " cursor-text" : ""));
+      canvasShell.className = "photo-canvas-shell" + (id === "select" ? " cursor-default" : ((id === "text" || id === "callout") ? " cursor-text" : ""));
       renderToolOptions();
       scheduleRender();
     }
@@ -380,7 +380,7 @@
           { label: "Blur", value: "blur" }
         ], state.redactMode, (v) => { state.redactMode = v; }));
       }
-      if (state.tool === "text") {
+      if (state.tool === "text" || state.tool === "callout") {
         const sz = el("input", {
           class: "slider", type: "range", min: 14, max: 72, value: state.textSize,
           style: { width: "84px" }, "aria-label": "Font size",
@@ -398,6 +398,8 @@
           class: state.textPill ? "btn btn-sm is-active" : "btn btn-sm",
           text: "Backdrop", onClick: () => { state.textPill = !state.textPill; renderToolOptions(); }
         }));
+        optStrip.appendChild(el("span", { class: "bar-divider" }));
+        optStrip.appendChild(el("span", { class: "helper-note", text: state.tool === "callout" ? "Click canvas to place callout · Enter to commit" : "Click canvas to type · Enter to place · Dbl-click to edit" }));
       }
       if (state.tool === "crop") {
         optStrip.appendChild(el("span", { class: "control-label", text: "Drag a crop box on the image" }));
@@ -473,7 +475,11 @@
       compareHandle.addEventListener("pointerup", up);
     });
 
-    const zoomReadout = el("span", { class: "hud-readout", text: "Fit" });
+    const zoomReadout = el("span", {
+      class: "hud-readout", text: "Fit", title: "Double-click to fit canvas",
+      style: { cursor: "pointer" },
+      onDblClick: () => { state.fitMode = true; scheduleRender(); }
+    });
     const stageHud = el("div", { class: "stage-hud" }, [
       el("button", { class: "btn btn-ghost btn-icon btn-sm", "aria-label": "Zoom out", html: Icons.minus, onClick: () => setZoom(state.zoom / 1.25) }),
       zoomReadout,
@@ -1703,18 +1709,34 @@
     }
 
     let activeTextEditor = null;
-    function openInlineTextEditor(pt, clientEvent, asCallout) {
+    function openInlineTextEditor(pt, clientEvent, asCallout, existingLayer) {
       if (activeTextEditor) { activeTextEditor.remove(); activeTextEditor = null; }
       const shellRect = canvasShell.getBoundingClientRect();
-      const left = Math.max(8, Math.min(shellRect.width - 160, clientEvent.clientX - shellRect.left));
-      const top = Math.max(8, Math.min(shellRect.height - 48, clientEvent.clientY - shellRect.top));
+      let left, top;
+      if (existingLayer) {
+        const m = computeOutputMetrics(1);
+        left = Math.max(8, Math.min(shellRect.width - 170, (m.imgX + existingLayer.x) * stageScale));
+        top = Math.max(8, Math.min(shellRect.height - 48, (m.imgY + existingLayer.y) * stageScale));
+      } else {
+        left = Math.max(8, Math.min(shellRect.width - 170, clientEvent.clientX - shellRect.left));
+        top = Math.max(8, Math.min(shellRect.height - 48, clientEvent.clientY - shellRect.top));
+      }
+      const fontSizePx = existingLayer ? existingLayer.fontSize : state.textSize;
+      const isBold = existingLayer ? existingLayer.bold : state.textBold;
       const ed = el("textarea", {
         class: "inline-text-editor",
         placeholder: asCallout ? "Callout note… (Enter)" : "Type text… (Enter)",
-        style: { left: `${left}px`, top: `${top}px`, fontSize: `${Math.max(13, Math.round(state.textSize * Math.max(0.5, stageScale)))}px`, fontWeight: state.textBold ? "700" : "500" }
+        value: existingLayer ? (existingLayer.text || "") : "",
+        style: {
+          left: `${left}px`,
+          top: `${top}px`,
+          fontSize: `${Math.max(14, Math.round(fontSizePx * Math.max(0.5, stageScale)))}px`,
+          fontWeight: isBold ? "700" : "500"
+        }
       });
       canvasShell.appendChild(ed);
       activeTextEditor = ed;
+      const openedAt = performance.now();
       let done = false;
       const finish = (commit) => {
         if (done) return;
@@ -1722,10 +1744,27 @@
         const val = ed.value.trim();
         ed.remove();
         if (activeTextEditor === ed) activeTextEditor = null;
-        if (commit && val) {
+        if (!commit) return;
+        if (existingLayer) {
+          if (val !== (existingLayer.text || "")) {
+            pushHistory();
+            if (val) {
+              existingLayer.text = val;
+              existingLayer.name = `${existingLayer.type === "callout" ? "Callout" : "Text"}: ${val.slice(0, 28)}`;
+              state.selectedLayerId = existingLayer.id;
+            } else {
+              state.layers = state.layers.filter((l) => l.id !== existingLayer.id);
+              state.selectedLayerId = "base";
+            }
+            if (state.activeTab === "layers") syncInspectorUI();
+            scheduleRender();
+          }
+          return;
+        }
+        if (val) {
           pushHistory();
           const layer = {
-            id: makeId(), type: asCallout ? "callout" : "text", name: `${asCallout ? "Callout" : "Text"}: ${val.slice(0, 16)}`,
+            id: makeId(), type: asCallout ? "callout" : "text", name: `${asCallout ? "Callout" : "Text"}: ${val.slice(0, 28)}`,
             text: val, x: pt.x, y: pt.y,
             color: state.color, fontSize: state.textSize, bold: state.textBold, pill: state.textPill,
             opacity: 1, blend: "source-over", visible: true
@@ -1736,13 +1775,26 @@
           scheduleRender();
         }
       };
+      ["pointerdown", "mousedown", "click"].forEach((evt) => {
+        ed.addEventListener(evt, (ev) => ev.stopPropagation());
+      });
       ed.addEventListener("keydown", (ev) => {
         ev.stopPropagation();
-        if (ev.key === "Escape") finish(false);
+        if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
         else if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); finish(true); }
       });
-      ed.addEventListener("blur", () => finish(true));
-      requestAnimationFrame(() => ed.focus());
+      ed.addEventListener("blur", () => {
+        if (done) return;
+        // Ignore immediate synthetic blur emitted by browser focus transition right after canvas pointerdown.
+        if (performance.now() - openedAt < 220) {
+          requestAnimationFrame(() => { if (!done && ed.isConnected) ed.focus({ preventScroll: true }); });
+          return;
+        }
+        finish(true);
+      });
+      ed.focus({ preventScroll: true });
+      if (existingLayer) ed.select();
+      requestAnimationFrame(() => { if (!done && ed.isConnected) ed.focus({ preventScroll: true }); });
     }
 
     function applyCrop() {
@@ -1800,8 +1852,15 @@
       }
 
       if (state.tool === "text" || state.tool === "callout") {
+        e.preventDefault();
+        e.stopPropagation();
+        const hit = hitTestLayer(pt);
+        if (hit && (hit.type === "text" || hit.type === "callout")) {
+          openInlineTextEditor(pt, e, hit.type === "callout", hit);
+          return;
+        }
         const asCallout = state.tool === "callout";
-        openInlineTextEditor(pt, e, asCallout);
+        openInlineTextEditor(pt, e, asCallout, null);
         return;
       }
 
@@ -1867,6 +1926,17 @@
       scheduleRender();
     });
 
+    canvas.addEventListener("dblclick", (e) => {
+      if (!["select", "text", "callout"].includes(state.tool)) return;
+      const pt = pointerToImage(e);
+      const hit = hitTestLayer(pt);
+      if (hit && (hit.type === "text" || hit.type === "callout")) {
+        e.preventDefault();
+        e.stopPropagation();
+        openInlineTextEditor(pt, e, hit.type === "callout", hit);
+      }
+    });
+
     canvas.addEventListener("pointerup", () => {
       if (!dragState) return;
       const finished = dragState;
@@ -1887,6 +1957,8 @@
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "?") { openShortcutsModal("photo"); return; }
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); exportBtn.click(); return; }
+      if (mod && e.key.toLowerCase() === "c" && !(window.getSelection && window.getSelection().toString())) { e.preventDefault(); copyTopBtn.click(); return; }
       if (e.key === "\\") { state.compare = !state.compare; compareBtn.classList.toggle("is-active", state.compare); syncCompareUI(); scheduleRender(); return; }
       if (e.key === "Enter" && state.tool === "crop" && activeCropDraft) { applyCrop(); return; }
       if (e.key === "Escape" && state.tool === "crop") { activeCropDraft = null; setTool("select"); return; }

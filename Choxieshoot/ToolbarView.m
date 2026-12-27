@@ -721,25 +721,46 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     return @[self.undoButton, self.redoButton, self.captureButton, self.shareButton, self.ocrButton, self.studioButton, self.saveButton, self.duplicateButton];
 }
 
+/// Right-side actions excluding undo/redo (used on the bottom row of compact two-row layouts).
+- (NSArray<NSButton *> *)primaryActionButtons {
+    return @[self.captureButton, self.shareButton, self.ocrButton, self.studioButton, self.saveButton, self.duplicateButton];
+}
+
 - (CGFloat)widthOfAction:(NSButton *)button {
     return [button isKindOfClass:[CSButton class]] ? [(CSButton *)button fittingWidth] : kActionSize;
 }
 
-- (CGFloat)actionsWidth {
+- (CGFloat)widthOfButtons:(NSArray<NSButton *> *)buttons {
     CGFloat width = -kActionSpacing;
-    for (NSButton *button in [self actionButtons]) {
+    for (NSButton *button in buttons) {
         width += [self widthOfAction:button] + kActionSpacing;
     }
-    return width;
+    return MAX(0.0, width);
 }
 
-- (void)placeActionsFrom:(CGFloat)x centredOn:(CGFloat)midY {
-    for (NSButton *button in [self actionButtons]) {
+- (CGFloat)actionsWidth {
+    return [self widthOfButtons:[self actionButtons]];
+}
+
+- (CGFloat)primaryActionsWidth {
+    return [self widthOfButtons:[self primaryActionButtons]];
+}
+
+- (void)placeButtons:(NSArray<NSButton *> *)buttons from:(CGFloat)x centredOn:(CGFloat)midY {
+    for (NSButton *button in buttons) {
         CGFloat width = [self widthOfAction:button];
         CGFloat height = [button isKindOfClass:[CSButton class]] ? 30.0 : kActionSize;
         button.frame = NSMakeRect(x, floor(midY - height / 2.0), width, height);
         x += width + kActionSpacing;
     }
+}
+
+- (void)placeActionsFrom:(CGFloat)x centredOn:(CGFloat)midY {
+    [self placeButtons:[self actionButtons] from:x centredOn:midY];
+}
+
+- (void)placePrimaryActionsFrom:(CGFloat)x centredOn:(CGFloat)midY {
+    [self placeButtons:[self primaryActionButtons] from:x centredOn:midY];
 }
 
 - (void)buildActionButtons {
@@ -912,24 +933,33 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     CGFloat topRowCenter = height - 28.0;
     CGFloat bottomRowCenter = 24.0;
 
-    // Top row: all drawing tools + style modifiers centered
+    // Top row: all drawing tools + style modifiers + undo/redo centered with clear inter-group gap
     NSInteger count = self.toolButtons.count + 3;
-    CGFloat toolsContentW = count * kToolSize + (count - 1) * kToolSpacing + 4.0;
-    CGFloat topX = MAX(kMargin, floor((width - toolsContentW) / 2.0));
+    CGFloat toolsContentW = count * kToolSize + (count - 1) * kToolSpacing + 6.0;
+    CGFloat historyW = 12.0 + kActionSize + kActionSpacing + kActionSize;
+    CGFloat topTotalW = toolsContentW + historyW;
+    CGFloat topX = MAX(kMargin, floor((width - topTotalW) / 2.0));
     CGFloat toolY = floor(topRowCenter - kToolSize / 2.0);
 
     for (CSIconButton *button in self.toolButtons) {
         button.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
         topX += kToolSize + kToolSpacing;
     }
-    topX += 4.0;
+    topX += 6.0;
     self.fillButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.dashedButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.shadowButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
+    topX += kToolSize + 12.0;
 
-    // Bottom row: colours and stroke on the left, actions on the right
+    CGFloat histY = floor(topRowCenter - kActionSize / 2.0);
+    self.undoButton.frame = NSMakeRect(topX, histY, kActionSize, kActionSize);
+    topX += kActionSize + kActionSpacing;
+    self.redoButton.frame = NSMakeRect(topX, histY, kActionSize, kActionSize);
+
+    // Bottom row: colours and stroke on the left, primary actions on the right (guaranteed >= 14pt clearance)
+    CGFloat actionsX = width - kMargin - 2.0 - [self primaryActionsWidth];
     CGFloat bx = kMargin + 2.0;
 
     self.colorWell.frame = NSMakeRect(bx, floor(bottomRowCenter - 11.0), 22.0, 22.0);
@@ -938,13 +968,14 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
         swatch.frame = NSMakeRect(bx, floor(bottomRowCenter - kSwatchSize / 2.0), kSwatchSize, kSwatchSize);
         bx += kSwatchSize + kSwatchSpacing;
     }
-    bx += 4.0;
+    bx += 6.0;
     self.strokePreview.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), 20.0, 20.0);
     bx += 20.0;
     self.lineWidthLabel.frame = NSMakeRect(bx, floor(bottomRowCenter - 7.0), 26.0, 14.0);
     bx += 28.0;
-    self.lineWidthSlider.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), 56.0, 20.0);
-    [self placeActionsFrom:width - kMargin - 2.0 - [self actionsWidth] centredOn:bottomRowCenter];
+    CGFloat sliderW = MIN(68.0, MAX(38.0, actionsX - bx - 14.0));
+    self.lineWidthSlider.frame = NSMakeRect(bx, floor(bottomRowCenter - 10.0), sliderW, 20.0);
+    [self placePrimaryActionsFrom:actionsX centredOn:bottomRowCenter];
 }
 
 #pragma mark - State

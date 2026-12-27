@@ -555,11 +555,12 @@
 - (void)showTooltipWithItem:(CSHoverTooltipItem *)item anchorScreenRect:(NSRect)anchor instant:(BOOL)instant {
     [self ensurePanelBuilt];
 
-    NSAppearance *appAppearance = self.pendingWindow.effectiveAppearance ?: NSApp.effectiveAppearance;
+    NSAppearance *appAppearance = self.pendingView.effectiveAppearance ?: (self.pendingWindow.effectiveAppearance ?: NSApp.effectiveAppearance);
     self.panel.appearance = appAppearance;
     self.panel.level = MAX(NSScreenSaverWindowLevel + 1, self.pendingWindow.level + 1);
 
-    [appAppearance performAsCurrentDrawingAppearance:^{
+    NSView *appearanceSource = self.pendingView ?: self.panel.contentView;
+    [CSTheme drawForView:appearanceSource block:^{
         self.cardView.layer.backgroundColor = [CSTheme elevatedSurface].CGColor;
         self.cardView.layer.borderColor = [CSTheme border].CGColor;
         self.shortcutBadge.layer.backgroundColor = [CSTheme pillSurface].CGColor;

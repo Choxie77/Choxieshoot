@@ -74,24 +74,34 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
 @implementation CSOverlayBar {
     CSSegments *_modes;
+    NSView *_divider;
     CSButton *_cam, *_mic, *_sound, *_devices, *_full, *_close;
 }
 
 - (instancetype)initWithOverlay:(CaptureOverlay *)overlay {
-    if ((self = [super initWithFrame:NSMakeRect(0, 0, 100, 44)])) {
+    if ((self = [super initWithFrame:NSMakeRect(0, 0, 100, 48)])) {
         _overlay = overlay;
         self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         self.wantsLayer = YES;
-        self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        [CSTheme drawForView:self block:^{
+            self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+            self.layer.borderColor = [CSTheme hudBorder].CGColor;
+        }];
         self.layer.cornerRadius = CSRadiusLarge;
         self.layer.borderWidth = 1.0;
-        self.layer.borderColor = [CSTheme hudBorder].CGColor;
 
         _modes = [[CSSegments alloc] initWithFrame:NSZeroRect];
         _modes.labels = @[@"Screenshot", @"Video", @"Text"];
         __weak typeof(self) weakSelf = self;
         _modes.onSelect = ^(NSInteger index) { weakSelf.overlay.mode = (CSCaptureMode)index; };
         [self addSubview:_modes];
+
+        _divider = [[NSView alloc] initWithFrame:NSMakeRect(0, 14.0, 1.0, 20.0)];
+        _divider.wantsLayer = YES;
+        [CSTheme drawForView:self block:^{
+            self->_divider.layer.backgroundColor = [CSTheme hudBorder].CGColor;
+        }];
+        [self addSubview:_divider];
 
         _cam = [self button:nil symbol:@"video.slash" action:@selector(toggleCam:) title:@"Face cam" shortcut:@"C"
                 explanation:@"Shows a circular camera bubble over your recording."];
@@ -114,7 +124,9 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 - (CSButton *)button:(nullable NSString *)text symbol:(nullable NSString *)symbol action:(SEL)action
                title:(NSString *)title shortcut:(NSString *)shortcut explanation:(NSString *)explanation {
     CSButton *button = [CSButton buttonWithTitle:text symbol:symbol kind:CSButtonKindPlain target:self action:action];
-    button.accentColor = [CSTheme videoAccent];
+    [CSTheme drawForView:self block:^{
+        button.accentColor = [CSTheme videoAccent];
+    }];
     [button setAccessibilityLabel:title];
     [[CSHoverTooltipManager sharedManager] registerView:button title:title shortcut:shortcut explanation:explanation];
     [self addSubview:button];
@@ -124,7 +136,15 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 - (void)refresh {
     BOOL video = self.overlay.mode == CSCaptureModeVideo;
     _modes.selectedIndex = self.overlay.mode;
-    _modes.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
+    [CSTheme drawForView:self block:^{
+        self->_modes.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
+        self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        self.layer.borderColor = [CSTheme hudBorder].CGColor;
+        self->_divider.layer.backgroundColor = [CSTheme hudBorder].CGColor;
+        for (CSButton *btn in @[self->_cam, self->_mic, self->_sound, self->_devices, self->_full, self->_close]) {
+            btn.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
+        }
+    }];
     BOOL canRecordSound = NO;
     if (@available(macOS 13.0, *)) { canRecordSound = YES; }
     _cam.hidden = !video;
@@ -139,18 +159,21 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _sound.symbolName = _sound.active ? @"speaker.wave.2.fill" : @"speaker.slash";
     _devices.active = [self.overlay isVideoSettingsVisible];
 
-    CGFloat x = 6.0;
-    _modes.frame = NSMakeRect(x, 6.0, [_modes fittingWidth], 32.0);
-    x = NSMaxX(_modes.frame) + 6.0;
+    CGFloat x = 8.0;
+    _modes.frame = NSMakeRect(x, 8.0, [_modes fittingWidth], 32.0);
+    x = NSMaxX(_modes.frame) + 10.0;
+    _divider.frame = NSMakeRect(x, 14.0, 1.0, 20.0);
+    x += 11.0;
     for (CSButton *button in @[_cam, _mic, _sound, _devices, _full, _close]) {
         if (button.hidden) {
             continue;
         }
         CGFloat width = button.title.length > 0 ? [button fittingWidth] : 34.0;
-        button.frame = NSMakeRect(x, 6.0, width, 32.0);
+        button.frame = NSMakeRect(x, 8.0, width, 32.0);
         x += width + 6.0;
     }
-    [self setFrameSize:NSMakeSize(x, 44.0)];
+    x += 2.0;
+    [self setFrameSize:NSMakeSize(x, 48.0)];
 }
 
 - (void)toggleCam:(id)sender {
@@ -207,8 +230,12 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     }
 }
 - (void)drawRect:(NSRect)dirtyRect {
+    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
     [[CSTheme hudSurface] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:CSRadiusSmall yRadius:CSRadiusSmall] fill];
+    [pill fill];
+    [[CSTheme hudBorder] setStroke];
+    pill.lineWidth = 1.0;
+    [pill stroke];
     [self.text drawAtPoint:NSMakePoint(9.0, 4.5) withAttributes:[self attributes]];
 }
 @end
@@ -308,9 +335,6 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
 - (void)updateHoveredWindow {
     _hoveredWindow = NSZeroRect;
-    if (self.overlay.mode == CSCaptureModeText) {
-        return;
-    }
     NSPoint mouse = [NSEvent mouseLocation];
     NSPoint local = [self convertPoint:[self.window convertPointFromScreen:mouse] fromView:nil];
     if (!NSPointInRect(mouse, self.window.frame) || NSPointInRect(local, _bar.frame)) {
@@ -346,7 +370,9 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _dim[3].frame = hasBox ? CGRectMake(NSMaxX(box), NSMinY(box), w - NSMaxX(box), NSHeight(box)) : CGRectZero;
     _outline.hidden = !hasBox;
     _outline.frame = NSInsetRect(box, -2.0, -2.0);
-    _outline.borderColor = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]).CGColor;
+    [CSTheme drawForView:_bar block:^{
+        self->_outline.borderColor = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]).CGColor;
+    }];
     [CATransaction commit];
 
     BOOL hideBar = !isMouseHere || _dragged;
@@ -361,10 +387,10 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         if (!(top > 100.0 && top <= h)) {
             top = h - 30.0;
         }
-        [_bar setFrameOrigin:NSMakePoint(floor((w - NSWidth(_bar.frame)) / 2.0), floor(top - 64.0))];
+        [_bar setFrameOrigin:NSMakePoint(floor((w - NSWidth(_bar.frame)) / 2.0), floor(top - 68.0))];
         _hint.text = overlay.mode == CSCaptureModeVideo ? @"Drag the area to record, or click a window"
-            : (overlay.mode == CSCaptureModeText ? @"Drag over the words to copy" : @"Drag an area, or click a window");
-        [_hint setFrameOrigin:NSMakePoint(floor((w - NSWidth(_hint.frame)) / 2.0), NSMinY(_bar.frame) - 32.0)];
+            : (overlay.mode == CSCaptureModeText ? @"Drag over text, or click a window to copy" : @"Drag an area, or click a window");
+        [_hint setFrameOrigin:NSMakePoint(floor((w - NSWidth(_hint.frame)) / 2.0), NSMinY(_bar.frame) - 34.0)];
     }
 
     _size.hidden = !hasBox;

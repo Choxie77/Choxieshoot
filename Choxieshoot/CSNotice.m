@@ -45,31 +45,34 @@ static void DismissAfter(NSTimeInterval seconds) {
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
-                                                         xRadius:CSRadiusLarge yRadius:CSRadiusLarge];
-    [[CSTheme hudSurface] setFill];
-    [card fill];
-    [[CSTheme hudBorder] setStroke];
-    [card stroke];
+    [CSTheme drawForView:self block:^{
+        NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
+                                                             xRadius:CSRadiusLarge yRadius:CSRadiusLarge];
+        [[CSTheme hudSurface] setFill];
+        [card fill];
+        [[CSTheme hudBorder] setStroke];
+        card.lineWidth = 1.0;
+        [card stroke];
 
-    if (self.image != nil) {
-        NSRect area = [self imageRect];
-        CGFloat scale = MIN(MIN(NSWidth(area) / self.image.size.width, NSHeight(area) / self.image.size.height), 1.0);
-        NSSize size = NSMakeSize(self.image.size.width * scale, self.image.size.height * scale);
-        NSRect target = NSMakeRect(NSMidX(area) - size.width / 2.0, NSMidY(area) - size.height / 2.0, size.width, size.height);
-        [NSGraphicsContext saveGraphicsState];
-        [[NSBezierPath bezierPathWithRoundedRect:target xRadius:4.0 yRadius:4.0] addClip];
-        [self.image drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-        [NSGraphicsContext restoreGraphicsState];
-    }
-    NSString *text = (_hovered && self.onOpen != nil) ? @"Click to edit, or drag it out" : self.message;
-    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-    style.alignment = NSTextAlignmentCenter;
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    [text drawInRect:NSMakeRect(8.0, 9.0, NSWidth(self.bounds) - 16.0, 17.0) withAttributes:@{
-        NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: [NSColor whiteColor],
-        NSParagraphStyleAttributeName: style
+        if (self.image != nil) {
+            NSRect area = [self imageRect];
+            CGFloat scale = MIN(MIN(NSWidth(area) / self.image.size.width, NSHeight(area) / self.image.size.height), 1.0);
+            NSSize size = NSMakeSize(self.image.size.width * scale, self.image.size.height * scale);
+            NSRect target = NSMakeRect(NSMidX(area) - size.width / 2.0, NSMidY(area) - size.height / 2.0, size.width, size.height);
+            [NSGraphicsContext saveGraphicsState];
+            [[NSBezierPath bezierPathWithRoundedRect:target xRadius:4.0 yRadius:4.0] addClip];
+            [self.image drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+        NSString *text = (_hovered && self.onOpen != nil) ? @"Click to edit, or drag it out" : self.message;
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        style.alignment = NSTextAlignmentCenter;
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        [text drawInRect:NSMakeRect(12.0, 9.0, NSWidth(self.bounds) - 24.0, 17.0) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: [NSColor whiteColor],
+            NSParagraphStyleAttributeName: style
+        }];
     }];
 }
 
@@ -139,7 +142,7 @@ static void DismissAfter(NSTimeInterval seconds) {
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:(NSRect){origin, view.frame.size}
                                                 styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                                   backing:NSBackingStoreBuffered defer:NO];
-    panel.level = NSStatusWindowLevel;
+    panel.level = NSPopUpMenuWindowLevel + 1;
     panel.hidesOnDeactivate = NO;
     panel.releasedWhenClosed = NO;
     panel.opaque = NO;
@@ -156,7 +159,7 @@ static void DismissAfter(NSTimeInterval seconds) {
     CGFloat width = [message sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium]}].width;
     CSNoticeView *view = [[CSNoticeView alloc] initWithFrame:NSMakeRect(0, 0, MIN(420.0, ceil(width) + 36.0), 35.0)];
     view.message = message;
-    [self presentView:view for:2.2];
+    [self presentView:view for:3.2];
 }
 
 + (void)showImage:(NSImage *)image message:(NSString *)message fileURL:(nullable NSURL *)fileURL onOpen:(dispatch_block_t)onOpen {

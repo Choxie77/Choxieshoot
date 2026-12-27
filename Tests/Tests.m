@@ -25,6 +25,7 @@
 #import "ScreenshotCapture.h"
 #import "TextOptionsView.h"
 #import "TextRecognizer.h"
+#import "ToolbarView.h"
 #import "VideoPreviewWindow.h"
 #import "VideoRecorder.h"
 
@@ -1136,7 +1137,7 @@ static int RunRecorderTest(void) {
     Spin(0.3);
     NSURL *file = cancelled.outputURL;
     [cancelled cancelRecording];
-    Spin(0.5);
+    WaitFor(5.0, ^BOOL { return ![[NSFileManager defaultManager] fileExistsAtPath:file.path]; });
     CHECK(![[NSFileManager defaultManager] fileExistsAtPath:file.path], "discarding deletes the file");
 
     // Synthetic A-V sync check at both 44.1 kHz and 48 kHz under +/- 2 ms jitter + pause/resume.
@@ -2097,6 +2098,80 @@ static void MakeReadme(NSString *folder, NSString *page, NSURL *recording) {
     [settings close];
 }
 
+static int RunUIPolishTest(void) {
+    // 1. ToolbarView zero-overlap across compact (640pt, 720pt) and wide (1280pt) widths.
+    CGFloat widths[] = { 640.0, 720.0, 1280.0 };
+    for (int wi = 0; wi < 3; wi++) {
+        CGFloat w = widths[wi];
+        CGFloat h = [ToolbarView preferredHeightForWidth:w];
+        ToolbarView *bar = [[ToolbarView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+        [bar layoutSubtreeIfNeeded];
+        NSArray<NSView *> *subs = bar.subviews;
+        for (NSUInteger i = 0; i < subs.count; i++) {
+            NSView *a = subs[i];
+            if (a.hidden || NSWidth(a.frame) < 1.0 || NSHeight(a.frame) < 1.0) continue;
+            CHECK(NSMinX(a.frame) >= -0.5 && NSMaxX(a.frame) <= w + 0.5,
+                  "ToolbarView(w=%.0f) subview %lu (%s) stays inside bounds: %s",
+                  w, (unsigned long)i, object_getClassName(a), NSStringFromRect(a.frame).UTF8String);
+            for (NSUInteger j = i + 1; j < subs.count; j++) {
+                NSView *b = subs[j];
+                if (b.hidden || NSWidth(b.frame) < 1.0 || NSHeight(b.frame) < 1.0) continue;
+                NSRect ai = NSInsetRect(a.frame, 1.0, 1.0);
+                NSRect bi = NSInsetRect(b.frame, 1.0, 1.0);
+                CHECK(!NSIntersectsRect(ai, bi),
+                      "ToolbarView(w=%.0f) overlap: %s %s vs %s %s",
+                      w, object_getClassName(a), NSStringFromRect(a.frame).UTF8String,
+                      object_getClassName(b), NSStringFromRect(b.frame).UTF8String);
+            }
+        }
+    }
+
+    // 2. Small-crop Vision OCR reliability on a tight single-line image (140x34).
+    NSImage *tight = [[NSImage alloc] initWithSize:NSMakeSize(140, 34)];
+    [tight lockFocus];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 140, 34));
+    [@"HELLO 2026" drawAtPoint:NSMakePoint(8, 6) withAttributes:@{
+        NSFontAttributeName: [NSFont boldSystemFontOfSize:18.0],
+        NSForegroundColorAttributeName: [NSColor blackColor]
+    }];
+    [tight unlockFocus];
+    NSError *ocrErr = nil;
+    CSTextRecognitionResult *res = [TextRecognizer recognizeObservationsInImageSync:tight error:&ocrErr];
+    NSString *upper = res.fullText.uppercaseString ?: @"";
+    CHECK(ocrErr == nil && ([upper containsString:@"HELLO"] || [upper containsString:@"2026"]),
+          "small-crop OCR recognized tight text, got: '%s' (err=%s)",
+          upper.UTF8String, ocrErr.localizedDescription.UTF8String);
+
+    // 3. CSSegments hover rendering in both Dark and Light appearances + CSTheme drawForView: on dark HUD.
+    NSAppearance *prev = NSApp.appearance;
+    for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+        CSSegments *seg = [[CSSegments alloc] initWithFrame:NSMakeRect(0, 0, 220, 32)];
+        seg.labels = @[@"Screenshot", @"Video", @"Text"];
+        seg.selectedIndex = 0;
+        seg.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        NSApp.appearance = [NSAppearance appearanceNamed:name];
+        [CSTheme applyAppearancePreference];
+        __block CGFloat accentRed = 0, accentGreen = 0;
+        [CSTheme drawForView:seg block:^{
+            NSColor *c = [[CSTheme accent] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+            accentRed = c.redComponent;
+            accentGreen = c.greenComponent;
+        }];
+        CHECK(accentGreen > 0.70, "dark HUD view resolves bright Seafoam even when app=%s (r=%.2f g=%.2f)",
+              name.UTF8String, accentRed, accentGreen);
+        [seg displayIfNeeded];
+        NSBitmapImageRep *rep = [seg bitmapImageRepForCachingDisplayInRect:seg.bounds];
+        CHECK(rep != nil, "CSSegments renders bitmap rep in %s", name.UTF8String);
+        if (rep != nil) {
+            [seg cacheDisplayInRect:seg.bounds toBitmapImageRep:rep];
+        }
+    }
+    NSApp.appearance = prev;
+    [CSTheme applyAppearancePreference];
+    return 0;
+}
+
 #pragma mark - Runner
 
 int main(int argc, const char *argv[]) {
@@ -2134,7 +2209,7 @@ int main(int argc, const char *argv[]) {
             {"draw", RunDrawTest}, {"textedit", RunTextEditTest}, {"copy", RunCopyTest}, {"save", RunSaveTest},
             {"cuts", RunCutTest}, {"export", RunExportTest}, {"videoeditor", RunVideoEditorTest}, {"recorder", RunRecorderTest},
             {"overlay", RunOverlayTest}, {"captureflow", RunCaptureFlowTest}, {"settings", RunSettingsTest},
-            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest}, {"studio", RunStudioTest},
+            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest}, {"studio", RunStudioTest}, {"uipolish", RunUIPolishTest},
         };
         if (argc > 1 && strcmp(argv[1], "live") == 0) {
             int code = RunLiveTest();

@@ -16,7 +16,7 @@
 
 static const CGFloat kCanvasGap = 8.0;
 static const CGFloat kHeaderHeight = 38.0;
-static const CGFloat kMinContentWidth = 640.0;
+static const CGFloat kMinContentWidth = 720.0;
 
 @interface CSPopupPanel : NSPanel
 @property (nonatomic, copy, nullable) void (^onEscape)(void);
@@ -412,16 +412,16 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)layoutHeaderBarForWidth:(CGFloat)contentWidth displaySize:(NSSize)displaySize {
     self.headerBorder.frame = NSMakeRect(0.0, 0.0, contentWidth, 1.0);
-    self.headerTitleLabel.frame = NSMakeRect(80.0, 10.0, 76.0, 17.0);
+    CGFloat midY = kHeaderHeight / 2.0;
+    self.headerTitleLabel.frame = NSMakeRect(80.0, floor(midY - 8.5), 76.0, 17.0);
     CGImageRef pixels = [self.screenshot CGImageForProposedRect:NULL context:nil hints:nil];
     self.headerSizeLabel.stringValue = pixels != NULL
         ? [NSString stringWithFormat:@"%zu × %zu", CGImageGetWidth(pixels), CGImageGetHeight(pixels)] : @"";
-    self.headerSizeLabel.frame = NSMakeRect(156.0, 10.0, MAX(80.0, contentWidth - 220.0), 16.0);
-    CGFloat rightX = contentWidth - 10.0;
-    self.headerPinButton.frame = NSMakeRect(rightX - 24.0, 7.0, 24.0, 24.0);
+    CGFloat rightX = contentWidth - 12.0;
+    self.headerPinButton.frame = NSMakeRect(rightX - 24.0, floor(midY - 12.0), 24.0, 24.0);
     CGFloat studioW = [self.headerStudioButton fittingWidth];
-    self.headerStudioButton.frame = NSMakeRect(NSMinX(self.headerPinButton.frame) - 8.0 - studioW, 6.0, studioW, 26.0);
-    self.headerSizeLabel.frame = NSMakeRect(156.0, 10.0, MAX(60.0, NSMinX(self.headerStudioButton.frame) - 164.0), 16.0);
+    self.headerStudioButton.frame = NSMakeRect(NSMinX(self.headerPinButton.frame) - 8.0 - studioW, floor(midY - 13.0), studioW, 26.0);
+    self.headerSizeLabel.frame = NSMakeRect(160.0, floor(midY - 8.0), MAX(60.0, NSMinX(self.headerStudioButton.frame) - 172.0), 16.0);
 }
 
 - (void)openInBrowserStudio:(nullable id)sender {

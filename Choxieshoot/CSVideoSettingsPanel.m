@@ -92,14 +92,22 @@ static const CGFloat kRowHeight = 32.0;
 
     [self setContentSize:NSMakeSize(kPanelWidth, totalH)];
     CSVideoSettingsContentView *root = [[CSVideoSettingsContentView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, totalH)];
+    root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     root.wantsLayer = YES;
-    root.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+    __block NSColor *coral = nil;
+    __block NSColor *muted = nil;
+    __block NSColor *borderCol = nil;
+    [CSTheme drawForView:root block:^{
+        root.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        root.layer.borderColor = [CSTheme hudBorder].CGColor;
+        coral = [CSTheme videoAccent];
+        muted = [CSTheme mutedText];
+        borderCol = [CSTheme hudBorder];
+    }];
     root.layer.cornerRadius = CSRadiusLarge;
     root.layer.borderWidth = 1.0;
-    root.layer.borderColor = [CSTheme hudBorder].CGColor;
     self.contentView = root;
 
-    NSColor *coral = [CSTheme videoAccent];
     __block CGFloat y = totalH;
 
     // Header
@@ -115,13 +123,13 @@ static const CGFloat kRowHeight = 32.0;
     // Helpers
     void (^addSectionHeader)(NSString *) = ^(NSString *text) {
         y -= 22.0;
-        NSTextField *hdr = [CSControls labelWithString:text size:11.5 weight:NSFontWeightSemibold color:[CSTheme mutedText]];
+        NSTextField *hdr = [CSControls labelWithString:text size:11.5 weight:NSFontWeightSemibold color:muted];
         hdr.frame = NSMakeRect(kPad, y + 4.0, kPanelWidth - kPad * 2.0, 14.0);
         [root addSubview:hdr];
     };
     void (^addDivider)(void) = ^{
         y -= 13.0;
-        [root addSubview:[CSControls fillViewWithFrame:NSMakeRect(kPad, y + 6.0, kPanelWidth - kPad * 2.0, 1.0) color:[CSTheme hudBorder]]];
+        [root addSubview:[CSControls fillViewWithFrame:NSMakeRect(kPad, y + 6.0, kPanelWidth - kPad * 2.0, 1.0) color:borderCol]];
     };
     void (^addRow)(NSString *, NSView *) = ^(NSString *labelText, NSView *control) {
         y -= kRowHeight;

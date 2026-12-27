@@ -391,7 +391,35 @@ static BOOL gOCRTaskCancelled = NO;
                                                 code:2
                                             userInfo:@{NSLocalizedDescriptionKey: @"The screenshot could not be converted for recognition."}];
         } else {
-            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:cgImage options:@{}];
+            CGImageRef ocrImage = cgImage;
+            BOOL ownsOCRImage = NO;
+            size_t srcW = CGImageGetWidth(cgImage);
+            size_t srcH = CGImageGetHeight(cgImage);
+            if (srcW > 0 && srcH > 0 && (srcW < 240 || srcH < 100)) {
+                // Tight single-line or small crops often miss Vision's text detector; upscale and add neutral margin.
+                CGFloat scale = (srcH < 48) ? 3.0 : 2.0;
+                CGFloat pad = 24.0;
+                size_t dstW = (size_t)ceil((CGFloat)srcW * scale + pad * 2.0);
+                size_t dstH = (size_t)ceil((CGFloat)srcH * scale + pad * 2.0);
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CGContextRef ctx = CGBitmapContextCreate(NULL, dstW, dstH, 8, 0, cs,
+                                                         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGColorSpaceRelease(cs);
+                if (ctx != NULL) {
+                    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+                    CGContextFillRect(ctx, CGRectMake(0, 0, dstW, dstH));
+                    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+                    CGContextDrawImage(ctx, CGRectMake(pad, pad, (CGFloat)srcW * scale, (CGFloat)srcH * scale), cgImage);
+                    CGImageRef padded = CGBitmapContextCreateImage(ctx);
+                    CGContextRelease(ctx);
+                    if (padded != NULL) {
+                        ocrImage = padded;
+                        ownsOCRImage = YES;
+                    }
+                }
+            }
+
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:ocrImage options:@{}];
             VNRecognizeTextRequest *textRequest = [[VNRecognizeTextRequest alloc] init];
             textRequest.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
             textRequest.usesLanguageCorrection = YES;
@@ -423,9 +451,12 @@ static BOOL gOCRTaskCancelled = NO;
             if (capturedError == nil) {
                 NSArray<CSBarcodeObservation *> *barcodes = [self barcodesFromRequest:barcodeRequest
                                                                           requestSucceeded:bothOK
-                                                                                   cgImage:cgImage];
+                                                                                   cgImage:ocrImage];
                 NSArray<VNRecognizedTextObservation *> *results = textRequest.results ?: @[];
                 finalResult = [self resultFromObservations:results barcodes:barcodes];
+            }
+            if (ownsOCRImage) {
+                CGImageRelease(ocrImage);
             }
         }
     }

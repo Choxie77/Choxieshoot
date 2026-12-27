@@ -448,18 +448,25 @@ static NSTrackingArea *HoverArea(NSView *view) {
     for (NSInteger i = 0; i < (NSInteger)self.labels.count; i++) {
         NSRect rect = [self rectForIndex:i];
         BOOL selected = (i == self.selectedIndex);
-        if (selected || i == _hoverIndex) {
+        BOOL hovered = (i == _hoverIndex && !selected);
+        if (selected || hovered) {
             NSRect pill = NSInsetRect(rect, 2.5, 2.5);
             NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
-            [(selected ? [CSTheme elevatedSurface] : [[CSTheme hoverBackground] colorWithAlphaComponent:0.65]) setFill];
+            [(selected ? [CSTheme elevatedSurface] : [CSTheme hoverBackground]) setFill];
             [pillPath fill];
+            pillPath.lineWidth = 1.0;
             if (selected) {
-                [[accent colorWithAlphaComponent:[CSTheme isDark] ? 0.35 : 0.32] setStroke];
-                pillPath.lineWidth = 1.0;
-                [pillPath stroke];
+                [[accent colorWithAlphaComponent:[CSTheme isDark] ? 0.50 : 0.40] setStroke];
+            } else {
+                [[CSTheme border] setStroke];
             }
+            [pillPath stroke];
         }
-        NSDictionary *attributes = TextAttributes([self font], selected ? accent : [CSTheme mutedText]);
+        NSFont *labelFont = selected
+            ? [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold]
+            : [self font];
+        NSColor *labelColor = selected ? accent : (hovered ? [CSTheme text] : [CSTheme mutedText]);
+        NSDictionary *attributes = TextAttributes(labelFont, labelColor);
         NSString *label = self.labels[(NSUInteger)i];
         NSSize size = [label sizeWithAttributes:attributes];
         [label drawAtPoint:NSMakePoint(round(NSMidX(rect) - size.width / 2.0), round(NSMidY(rect) - size.height / 2.0))
@@ -485,20 +492,22 @@ static NSTrackingArea *HoverArea(NSView *view) {
 @implementation CSToastView
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (void)drawRect:(NSRect)dirtyRect {
-    NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
-                                                         xRadius:15.0 yRadius:15.0];
-    [[CSTheme elevatedSurface] setFill];
-    [path fill];
-    [[CSTheme border] setStroke];
-    [path stroke];
-    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-    style.alignment = NSTextAlignmentCenter;
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self.message drawInRect:NSInsetRect(self.bounds, 14.0, 7.0) withAttributes:@{
-        NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: [CSTheme text],
-        NSParagraphStyleAttributeName: style
+    [CSTheme drawForView:self block:^{
+        NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
+                                                             xRadius:15.0 yRadius:15.0];
+        [[CSTheme elevatedSurface] setFill];
+        [path fill];
+        [[CSTheme border] setStroke];
+        [path stroke];
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        style.alignment = NSTextAlignmentCenter;
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.message drawInRect:NSInsetRect(self.bounds, 14.0, 7.0) withAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: [CSTheme text],
+            NSParagraphStyleAttributeName: style
+        }];
     }];
 }
 @end

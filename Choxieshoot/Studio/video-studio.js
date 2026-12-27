@@ -690,14 +690,14 @@
     syncUndoBtns();
 
     const topbar = el("header", { class: "topbar" }, [
-      el("div", { class: "topbar-group" }, [
+      el("div", { class: "topbar-group topbar-left" }, [
         el("a", { class: "nav-back-link", href: "/", html: `${Icons.arrowLeft}<span>Library</span>` }),
-        el("span", { class: "brand-mark", html: `${Icons.aperture}<span>Video Studio</span>` }),
-        el("span", { class: "bar-divider" }),
+        el("span", { class: "brand-mark", html: `${Icons.aperture}<span class="brand-name">Video Studio</span>` }),
+        el("span", { class: "bar-divider bar-divider-brand" }),
         titleInput,
         metaReadout
       ]),
-      el("div", { class: "topbar-group" }, [
+      el("div", { class: "topbar-group topbar-right" }, [
         modeSwitch,
         el("span", { class: "bar-divider" }),
         undoBtn, redoBtn, frameShotBtn,
@@ -1605,6 +1605,20 @@
       renderTimeline();
     }
 
+    const resetCutsBtn = el("button", {
+      class: "btn btn-sm btn-ghost",
+      text: "Reset cuts",
+      style: { display: "none" },
+      "data-tip": "Restore all cut segments",
+      onClick: () => {
+        pushHistory();
+        state.segments = [{ start: 0, end: duration, removed: false }];
+        state.selectedSegIdx = 0;
+        renderTimeline();
+        showToast("Restored full clip");
+      }
+    });
+
     const rotateBtnDock = el("button", { class: "btn btn-sm", html: `${Icons.rotate}<span>Rotate</span>`, "aria-label": "Rotate 90°", "data-tip": "Rotate 90°", onClick: () => { pushHistory(); state.rotation = (state.rotation + 90) % 360; renderStageFrame(video.currentTime || 0, 3); } });
 
     const timelineToolbar = el("div", { class: "timeline-toolbar" }, [
@@ -1614,6 +1628,7 @@
         el("button", { class: "btn btn-sm", html: `${Icons.trash}<span>Remove / Restore</span>`, "data-tip": "Remove or restore clip (Delete)", onClick: toggleRemoveSelected }),
         el("button", { class: "btn btn-sm", text: "Trim In", onClick: () => { pushHistory(); cutRange(0, video.currentTime); renderTimeline(); } }),
         el("button", { class: "btn btn-sm", text: "Trim Out", onClick: () => { pushHistory(); cutRange(video.currentTime, duration); renderTimeline(); } }),
+        resetCutsBtn,
         rotateBtnDock
       ])
     ]);
@@ -1700,8 +1715,32 @@
       }
     }
 
+    function drawRuler() {
+      ruler.innerHTML = "";
+      const width = trackArea.clientWidth || 720;
+      const safeDur = Math.max(0.5, duration || 1);
+      const targetTicks = Math.max(4, Math.min(14, Math.floor(width / 76)));
+      const candidates = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+      let step = candidates[candidates.length - 1];
+      for (const c of candidates) {
+        if (safeDur / c <= targetTicks) { step = c; break; }
+      }
+      for (let t = 0; t <= safeDur + 0.001; t += step) {
+        const pct = Math.min(100, (t / safeDur) * 100);
+        const tick = el("span", {
+          class: `timeline-tick${t === 0 ? " is-start" : (pct > 96 ? " is-end" : "")}`,
+          style: { left: `${pct.toFixed(2)}%` }
+        }, [
+          el("span", { class: "timeline-tick-label", text: formatClock(Math.min(safeDur, t)) })
+        ]);
+        ruler.appendChild(tick);
+      }
+    }
+
     function renderTimeline() {
+      drawRuler();
       segsLayer.innerHTML = "";
+      resetCutsBtn.style.display = state.segments.some((s) => s.removed) ? "" : "none";
       state.silences.forEach((p) => {
         segsLayer.appendChild(el("div", {
           class: "timeline-silence",
@@ -1761,18 +1800,19 @@
     renderTimeline();
     generateFilmstripAsync();
     loadWaveformAsync();
-    window.addEventListener("resize", () => { fitStageCanvas(); drawFilmstrip(); drawWaveform(); });
+    window.addEventListener("resize", () => { fitStageCanvas(); drawRuler(); drawFilmstrip(); drawWaveform(); });
     window.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       if (e.key === "?") { openShortcutsModal("video"); return; }
       if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if (mod && k === "s") { e.preventDefault(); exportTopBtn.click(); return; }
       if (e.key === " ") { e.preventDefault(); togglePlay(); return; }
       if (k === "j") { video.currentTime = Math.max(0, video.currentTime - 2); return; }
       if (k === "k") { video.pause(); return; }
       if (k === "l") { video.currentTime = Math.min(duration, video.currentTime + 2); return; }
-      if (k === "s") splitAtPlayhead();
+      if (!mod && k === "s") splitAtPlayhead();
       if (e.key === "Backspace" || e.key === "Delete") toggleRemoveSelected();
       if (e.key === "ArrowLeft") video.currentTime = Math.max(0, video.currentTime - (e.shiftKey ? 0.5 : 1 / 30));
       if (e.key === "ArrowRight") video.currentTime = Math.min(duration, video.currentTime + (e.shiftKey ? 0.5 : 1 / 30));
