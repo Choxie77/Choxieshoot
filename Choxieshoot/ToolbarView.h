@@ -17,6 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)toolbarViewDidRequestCopy:(ToolbarView *)toolbar;
 - (void)toolbarViewDidRequestShare:(ToolbarView *)toolbar;
 @optional
+- (void)toolbarViewDidRequestStudio:(ToolbarView *)toolbar;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeFilled:(BOOL)filled;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeDashed:(BOOL)dashed;
 - (void)toolbarView:(ToolbarView *)toolbar didChangeShapeShadow:(BOOL)shadow;

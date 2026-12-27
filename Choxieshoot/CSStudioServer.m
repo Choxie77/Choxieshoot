@@ -2,6 +2,7 @@
 #import "CSImageOutput.h"
 #import "ChoxieshootPreferences.h"
 #import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
 #import <Speech/Speech.h>
 #import <arpa/inet.h>
 #import <ifaddrs.h>
@@ -23,6 +24,89 @@ static NSError *StudioError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"com.choxieshoot.studio"
                                code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+static NSString *Base64URLEncode(NSData *data) {
+    NSString *b64 = [data base64EncodedStringWithOptions:0];
+    b64 = [b64 stringByReplacingOccurrencesOfString:@"+" withString:@"-"];
+    b64 = [b64 stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    b64 = [b64 stringByReplacingOccurrencesOfString:@"=" withString:@""];
+    return b64;
+}
+
+static NSString *BuildPublicWatchURL(NSString *directURL, NSDictionary *meta, NSString *expiresISO, NSString *provider) {
+    static NSString *const kWatchBase = @"https://choxie77.github.io/Choxieshoot/watch/#v1.";
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    payload[@"u"] = directURL ?: @"";
+    payload[@"k"] = [meta[@"kind"] isEqualToString:@"video"] ? @"video" : @"photo";
+    NSString *title = [meta[@"title"] isKindOfClass:[NSString class]] ? meta[@"title"] : @"Shared Capture";
+    if (title.length > 120) title = [title substringToIndex:120];
+    payload[@"t"] = title;
+    if (expiresISO.length > 0) payload[@"e"] = expiresISO;
+    if (provider.length > 0) payload[@"p"] = provider;
+    if ([meta[@"width"] integerValue] > 0) payload[@"w"] = meta[@"width"];
+    if ([meta[@"height"] integerValue] > 0) payload[@"h"] = meta[@"height"];
+    if ([meta[@"duration"] doubleValue] > 0) {
+        payload[@"d"] = @(round([meta[@"duration"] doubleValue] * 10.0) / 10.0);
+    }
+
+    NSArray *chapters = [meta[@"chapters"] isKindOfClass:[NSArray class]] ? meta[@"chapters"] : nil;
+    if (chapters.count > 0) {
+        NSMutableArray *compactCh = [NSMutableArray array];
+        for (NSDictionary *ch in chapters) {
+            if (![ch isKindOfClass:[NSDictionary class]]) continue;
+            if (compactCh.count >= 40) break;
+            double t = round([ch[@"time"] doubleValue] * 10.0) / 10.0;
+            NSString *ct = [ch[@"title"] isKindOfClass:[NSString class]] ? ch[@"title"] : @"Chapter";
+            if (ct.length > 64) ct = [ct substringToIndex:64];
+            [compactCh addObject:@[@(t), ct]];
+        }
+        if (compactCh.count > 0) payload[@"ch"] = compactCh;
+    }
+
+    NSArray *transcript = [meta[@"transcript"] isKindOfClass:[NSArray class]] ? meta[@"transcript"] : nil;
+    if (transcript.count > 0) {
+        NSMutableArray *compactTr = [NSMutableArray array];
+        for (NSDictionary *seg in transcript) {
+            if (![seg isKindOfClass:[NSDictionary class]]) continue;
+            double s = round([seg[@"start"] doubleValue] * 10.0) / 10.0;
+            double e = round([seg[@"end"] doubleValue] * 10.0) / 10.0;
+            NSString *txt = [seg[@"text"] isKindOfClass:[NSString class]] ? seg[@"text"] : @"";
+            if (txt.length == 0) continue;
+            [compactTr addObject:@[@(s), @(e), txt]];
+            payload[@"tr"] = compactTr;
+            NSData *probe = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+            if (probe.length > 3200) {
+                [compactTr removeLastObject];
+                if (compactTr.count > 0) payload[@"tr"] = compactTr;
+                else [payload removeObjectForKey:@"tr"];
+                break;
+            }
+        }
+    }
+
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (jsonData.length == 0) {
+        return directURL;
+    }
+    return [kWatchBase stringByAppendingString:Base64URLEncode(jsonData)];
+}
+
+static NSString *RewriteTmpfilesToDirectURL(NSString *url) {
+    NSString *https = [url stringByReplacingOccurrencesOfString:@"http://" withString:@"https://"];
+    NSURLComponents *comps = [NSURLComponents componentsWithString:https];
+    if (comps == nil || ![comps.host.lowercaseString isEqualToString:@"tmpfiles.org"]) {
+        return https;
+    }
+    NSString *path = comps.path ?: @"";
+    if ([path hasPrefix:@"/dl/"]) {
+        return https;
+    }
+    if ([path hasPrefix:@"/"]) {
+        comps.path = [@"/dl" stringByAppendingString:path];
+        return comps.string ?: https;
+    }
+    return https;
 }
 
 static NSString *RandomToken(NSUInteger length) {
@@ -375,7 +459,8 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         _acceptQueue = dispatch_queue_create("com.choxieshoot.studio.accept", DISPATCH_QUEUE_SERIAL);
         _clientQueue = dispatch_queue_create("com.choxieshoot.studio.clients", DISPATCH_QUEUE_CONCURRENT);
         _tokenToSessionID = [NSMutableDictionary dictionary];
-        _sessionsRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Choxieshoot-Studio" isDirectory:YES];
+        NSString *dirName = IsTestMode() ? @"choxieshoot-studio-test" : @"Choxieshoot-Studio";
+        _sessionsRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:dirName isDirectory:YES];
     }
     return self;
 }
@@ -554,6 +639,10 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     return [data writeToURL:metaURL options:NSDataWritingAtomic error:nil];
 }
 
+- (nullable NSURL *)libraryURL {
+    return [self baseURL];
+}
+
 - (NSDictionary *)enrichedSessionJSON:(NSDictionary *)meta {
     NSMutableDictionary *out = [meta mutableCopy];
     NSString *sessionID = meta[@"id"] ?: @"";
@@ -563,8 +652,107 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     out[@"localViewURL"] = [NSString stringWithFormat:@"http://127.0.0.1:%u/view/%@", p, token];
     out[@"lanURL"] = lanIP.length > 0 ? [NSString stringWithFormat:@"http://%@:%u/view/%@", lanIP, p, token] : out[@"localViewURL"];
     out[@"mediaURL"] = [NSString stringWithFormat:@"/api/media/%@", sessionID];
+    out[@"thumbURL"] = [NSString stringWithFormat:@"/api/thumb/%@", sessionID];
+    out[@"studioURL"] = [NSString stringWithFormat:@"/studio/%@", sessionID];
     out[@"saveFolderName"] = [CSPrefs saveFolder].lastPathComponent ?: @"Desktop";
+
+    NSURL *mediaURL = [[self sessionDirForID:sessionID] URLByAppendingPathComponent:meta[@"mediaFile"] ?: @""];
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:mediaURL.path error:nil];
+    out[@"fileSize"] = attrs[NSFileSize] ?: @0;
+    NSArray *chapters = [meta[@"chapters"] isKindOfClass:[NSArray class]] ? meta[@"chapters"] : @[];
+    out[@"chapterCount"] = @(chapters.count);
+    NSArray *transcript = [meta[@"transcript"] isKindOfClass:[NSArray class]] ? meta[@"transcript"] : @[];
+    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithCapacity:transcript.count];
+    for (id seg in transcript) {
+        if ([seg isKindOfClass:[NSDictionary class]] && [seg[@"text"] isKindOfClass:[NSString class]]) {
+            [parts addObject:seg[@"text"]];
+        }
+    }
+    NSString *joined = [parts componentsJoinedByString:@" "];
+    out[@"transcriptText"] = joined;
+    out[@"transcriptPreview"] = joined.length > 120 ? [[joined substringToIndex:120] stringByAppendingString:@"…"] : joined;
     return out;
+}
+
+- (nullable NSURL *)ensureThumbnailForSessionID:(NSString *)sessionID meta:(NSDictionary *)meta {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *dir = [self sessionDirForID:sessionID];
+    NSURL *thumbURL = [dir URLByAppendingPathComponent:@"thumb.jpg"];
+    if ([fm fileExistsAtPath:thumbURL.path]) {
+        return thumbURL;
+    }
+    NSURL *mediaURL = [dir URLByAppendingPathComponent:meta[@"mediaFile"] ?: @""];
+    if (![fm fileExistsAtPath:mediaURL.path]) {
+        return nil;
+    }
+    CGImageRef cgImg = NULL;
+    BOOL isVideo = [[meta[@"kind"] lowercaseString] isEqualToString:@"video"];
+    if (isVideo) {
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:mediaURL options:nil];
+        AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+        gen.appliesPreferredTrackTransform = YES;
+        gen.maximumSize = CGSizeMake(640, 400);
+        gen.requestedTimeToleranceBefore = CMTimeMake(1, 4);
+        gen.requestedTimeToleranceAfter = CMTimeMake(1, 4);
+        double dur = CMTimeGetSeconds(asset.duration);
+        CMTime target = CMTimeMakeWithSeconds((isfinite(dur) && dur > 0.3) ? MIN(0.25, dur * 0.15) : 0.0, 600);
+        cgImg = [gen copyCGImageAtTime:target actualTime:NULL error:nil];
+        if (cgImg == NULL) {
+            cgImg = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];
+        }
+    } else {
+        CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)mediaURL, NULL);
+        if (src != NULL) {
+            NSDictionary *opts = @{
+                (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize: @640
+            };
+            cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+            CFRelease(src);
+        }
+    }
+    if (cgImg == NULL) {
+        return isVideo ? nil : mediaURL;
+    }
+    NSMutableData *jpegData = [NSMutableData data];
+    CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpegData,
+                                                                  (__bridge CFStringRef)@"public.jpeg", 1, NULL);
+    BOOL ok = NO;
+    if (dest != NULL) {
+        CGImageDestinationAddImage(dest, cgImg, (__bridge CFDictionaryRef)@{
+            (id)kCGImageDestinationLossyCompressionQuality: @0.84
+        });
+        ok = CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+    }
+    CGImageRelease(cgImg);
+    if (ok && jpegData.length > 0 && [jpegData writeToURL:thumbURL options:NSDataWritingAtomic error:nil]) {
+        return thumbURL;
+    }
+    return isVideo ? nil : mediaURL;
+}
+
+- (NSArray<NSDictionary *> *)allSessionsSorted {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *dirs = [fm contentsOfDirectoryAtPath:_sessionsRoot.path error:nil];
+    NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+    for (NSString *dirName in dirs) {
+        if ([dirName hasPrefix:@"."]) continue;
+        NSDictionary *meta = [self readMetaForSessionID:dirName];
+        if (meta == nil) continue;
+        NSString *mediaFile = meta[@"mediaFile"];
+        if (mediaFile.length == 0 || ![fm fileExistsAtPath:[[self sessionDirForID:dirName] URLByAppendingPathComponent:mediaFile].path]) {
+            continue;
+        }
+        [items addObject:[self enrichedSessionJSON:meta]];
+    }
+    [items sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSString *da = [a[@"createdAt"] isKindOfClass:[NSString class]] ? a[@"createdAt"] : @"";
+        NSString *db = [b[@"createdAt"] isKindOfClass:[NSString class]] ? b[@"createdAt"] : @"";
+        return [db compare:da];
+    }];
+    return items;
 }
 
 - (nullable NSString *)shareTokenForSessionID:(NSString *)sessionID {
@@ -919,6 +1107,50 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         return;
     }
 
+    // Studio Library Home (loopback-only)
+    if ([path isEqualToString:@"/"] || [path isEqualToString:@"/library"] || [path isEqualToString:@"/library/"]) {
+        NSURL *htmlURL = [self assetURLForFilename:@"library.html"];
+        if (htmlURL == nil) {
+            SendJSONError(fd, 500, @"Studio library.html asset missing.");
+            return;
+        }
+        SendResponse(fd, 200, @"text/html; charset=utf-8", [NSData dataWithContentsOfURL:htmlURL], headOnly, nil);
+        return;
+    }
+
+    // List all Studio sessions
+    if ([path isEqualToString:@"/api/sessions"] && ([method isEqualToString:@"GET"] || headOnly)) {
+        NSArray<NSDictionary *> *sessions = [self allSessionsSorted];
+        SendJSON(fd, 200, @{@"sessions": sessions, @"count": @(sessions.count)}, headOnly);
+        return;
+    }
+
+    // Import a new photo/video file directly from Library drag-and-drop / picker
+    if ([path isEqualToString:@"/api/sessions/import"] && [method isEqualToString:@"POST"]) {
+        [self handleImportMedia:body query:query fd:fd];
+        return;
+    }
+
+    // Thumbnail streaming for Library cards
+    if ([path hasPrefix:@"/api/thumb/"]) {
+        NSString *sessionID = [path substringFromIndex:11];
+        NSDictionary *meta = [self readMetaForSessionID:sessionID];
+        if (meta == nil) {
+            SendJSONError(fd, 404, @"Session not found.");
+            return;
+        }
+        NSURL *thumbURL = [self ensureThumbnailForSessionID:sessionID meta:meta];
+        if (thumbURL == nil) {
+            SendJSONError(fd, 404, @"Thumbnail unavailable.");
+            return;
+        }
+        NSData *thumbData = [NSData dataWithContentsOfURL:thumbURL];
+        SendResponse(fd, 200, MimeTypeForExtension(thumbURL.pathExtension), thumbData, headOnly, @{
+            @"Cache-Control": @"private, max-age=300"
+        });
+        return;
+    }
+
     // Studio editor page
     if ([path hasPrefix:@"/studio/"]) {
         NSString *sessionID = [path substringFromIndex:8];
@@ -967,6 +1199,17 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
                 SendJSON(fd, 200, [self enrichedSessionJSON:meta], headOnly);
                 return;
             }
+            if ([method isEqualToString:@"DELETE"]) {
+                @synchronized(self) {
+                    NSString *tok = meta[@"shareToken"];
+                    if (tok != nil) {
+                        [_tokenToSessionID removeObjectForKey:tok];
+                    }
+                    [[NSFileManager defaultManager] removeItemAtURL:[self sessionDirForID:sessionID] error:nil];
+                }
+                SendJSON(fd, 200, @{@"ok": @YES}, NO);
+                return;
+            }
             if ([method isEqualToString:@"PATCH"]) {
                 NSDictionary *patch = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
                 if (![patch isKindOfClass:[NSDictionary class]]) {
@@ -975,7 +1218,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
                 }
                 @synchronized(self) {
                     meta = [self readMetaForSessionID:sessionID];
-                    for (NSString *key in @[@"title", @"chapters", @"transcript", @"overlays"]) {
+                    for (NSString *key in @[@"title", @"chapters", @"transcript", @"overlays", @"studioState"]) {
                         if (patch[key] != nil) {
                             meta[key] = patch[key];
                         }
@@ -986,6 +1229,11 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
                 return;
             }
             SendJSONError(fd, 405, @"Method not allowed.");
+            return;
+        }
+
+        if ([action isEqualToString:@"duplicate"] && [method isEqualToString:@"POST"]) {
+            [self handleDuplicateSessionID:sessionID meta:meta fd:fd];
             return;
         }
 
@@ -1277,20 +1525,23 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     if (![allowedExpiry containsObject:expiry]) expiry = @"24h";
 
     if (IsTestMode()) {
-        NSString *mockURL = [meta[@"kind"] isEqualToString:@"video"]
-            ? @"https://litterbox.catbox.moe/mock-test.mp4"
-            : @"https://litterbox.catbox.moe/mock-test.png";
+        NSString *mockDirectURL = [meta[@"kind"] isEqualToString:@"video"]
+            ? @"https://litter.catbox.moe/mock-test.mp4"
+            : @"https://litter.catbox.moe/mock-test.png";
         NSString *expiresISO = [[[NSISO8601DateFormatter alloc] init] stringFromDate:[NSDate dateWithTimeIntervalSinceNow:24 * 3600]];
+        NSString *watchURL = BuildPublicWatchURL(mockDirectURL, meta, expiresISO, @"litterbox");
         @synchronized(self) {
             NSMutableDictionary *fresh = [self readMetaForSessionID:sessionID] ?: meta;
-            fresh[@"publicURL"] = mockURL;
+            fresh[@"publicURL"] = watchURL;
+            fresh[@"publicDirectURL"] = mockDirectURL;
             fresh[@"publicExpiresAt"] = expiresISO;
             fresh[@"publicProvider"] = @"litterbox";
             [self writeMeta:fresh forSessionID:sessionID];
         }
         SendJSON(fd, 200, @{
             @"ok": @YES,
-            @"url": mockURL,
+            @"url": watchURL,
+            @"directURL": mockDirectURL,
             @"provider": @"litterbox",
             @"expiresIn": expiry,
             @"expiresAt": expiresISO
@@ -1314,7 +1565,35 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
             SendJSONError(fd, 404, @"No media available to upload.");
             return;
         }
-        uploadData = [NSData dataWithContentsOfURL:mediaURL];
+        // Mix multi-track recordings (e.g. mic + system audio) into one web-compatible MP4 track
+        // and guarantee fast-start moov placement for instant online streaming.
+        if ([meta[@"kind"] isEqualToString:@"video"]) {
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:mediaURL options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
+            if ([asset tracksWithMediaType:AVMediaTypeAudio].count >= 2) {
+                NSURL *mixedURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
+                                   URLByAppendingPathComponent:[NSString stringWithFormat:@"choxieshoot-mix-%@.mp4", [NSUUID.UUID.UUIDString substringToIndex:8]]];
+                dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                __block BOOL mixOK = NO;
+                [VideoEditorEngine exportVideoAtURL:mediaURL
+                                               edit:[[CSVideoEdit alloc] init]
+                                      toDestination:mixedURL
+                                           progress:nil
+                                         completion:^(BOOL success, NSError *err) {
+                    mixOK = success;
+                    dispatch_semaphore_signal(sem);
+                }];
+                dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(180 * NSEC_PER_SEC)));
+                if (mixOK) {
+                    uploadData = [NSData dataWithContentsOfURL:mixedURL];
+                    ext = @"mp4";
+                    mime = @"video/mp4";
+                }
+                [[NSFileManager defaultManager] removeItemAtURL:mixedURL error:nil];
+            }
+        }
+        if (uploadData.length == 0) {
+            uploadData = [NSData dataWithContentsOfURL:mediaURL];
+        }
     }
     if (uploadData.length == 0) {
         SendJSONError(fd, 400, @"Upload file is empty.");
@@ -1326,7 +1605,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     NSString *uploadedURL = [self uploadToLitterbox:uploadData fileName:fileName mimeType:mime ?: @"application/octet-stream" expiry:expiry];
     NSString *provider = @"litterbox";
 
-    // 2. Fallback: tmpfiles.org
+    // 2. Fallback: tmpfiles.org (rewritten to /dl/ for direct inline streaming)
     if (uploadedURL.length == 0) {
         uploadedURL = [self uploadToTmpfiles:uploadData fileName:fileName mimeType:mime ?: @"application/octet-stream"];
         provider = @"tmpfiles";
@@ -1337,16 +1616,20 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     }
     double hours = [expiry isEqualToString:@"1h"] ? 1 : ([expiry isEqualToString:@"12h"] ? 12 : ([expiry isEqualToString:@"72h"] ? 72 : 24));
     NSString *expiresISO = [[[NSISO8601DateFormatter alloc] init] stringFromDate:[NSDate dateWithTimeIntervalSinceNow:hours * 3600]];
+    NSString *watchURL = nil;
     @synchronized(self) {
         NSMutableDictionary *fresh = [self readMetaForSessionID:sessionID] ?: meta;
-        fresh[@"publicURL"] = uploadedURL;
+        watchURL = BuildPublicWatchURL(uploadedURL, fresh, expiresISO, provider);
+        fresh[@"publicURL"] = watchURL;
+        fresh[@"publicDirectURL"] = uploadedURL;
         fresh[@"publicExpiresAt"] = expiresISO;
         fresh[@"publicProvider"] = provider;
         [self writeMeta:fresh forSessionID:sessionID];
     }
     SendJSON(fd, 200, @{
         @"ok": @YES,
-        @"url": uploadedURL,
+        @"url": watchURL,
+        @"directURL": uploadedURL,
         @"provider": provider,
         @"expiresIn": expiry,
         @"expiresAt": expiresISO
@@ -1394,13 +1677,136 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
             NSDictionary *json = [NSJSONSerialization JSONObjectWithData:resp options:0 error:nil];
             NSString *url = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"][@"url"] : nil;
             if ([url isKindOfClass:[NSString class]] && [url hasPrefix:@"http"]) {
-                resultURL = [url stringByReplacingOccurrencesOfString:@"http://" withString:@"https://"];
+                resultURL = RewriteTmpfilesToDirectURL(url);
             }
         }
         dispatch_semaphore_signal(sem);
     }] resume];
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(65 * NSEC_PER_SEC)));
     return resultURL;
+}
+
+- (void)handleDuplicateSessionID:(NSString *)sourceID meta:(NSDictionary *)sourceMeta fd:(int)fd {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *newID = [[NSUUID UUID].UUIDString substringToIndex:12].lowercaseString;
+    NSString *newToken = RandomToken(16);
+    NSURL *srcDir = [self sessionDirForID:sourceID];
+    NSURL *dstDir = [self sessionDirForID:newID];
+    NSError *err = nil;
+    if (![fm createDirectoryAtURL:dstDir withIntermediateDirectories:YES attributes:nil error:&err]) {
+        SendJSONError(fd, 500, err.localizedDescription ?: @"Could not duplicate session.");
+        return;
+    }
+    NSString *mediaFile = sourceMeta[@"mediaFile"] ?: @"source.png";
+    NSURL *srcMedia = [srcDir URLByAppendingPathComponent:mediaFile];
+    NSURL *dstMedia = [dstDir URLByAppendingPathComponent:mediaFile];
+    if (![fm linkItemAtURL:srcMedia toURL:dstMedia error:nil]) {
+        if (![fm copyItemAtURL:srcMedia toURL:dstMedia error:&err]) {
+            [fm removeItemAtURL:dstDir error:nil];
+            SendJSONError(fd, 500, err.localizedDescription ?: @"Could not copy media.");
+            return;
+        }
+    }
+    NSURL *srcThumb = [srcDir URLByAppendingPathComponent:@"thumb.jpg"];
+    if ([fm fileExistsAtPath:srcThumb.path]) {
+        [fm copyItemAtURL:srcThumb toURL:[dstDir URLByAppendingPathComponent:@"thumb.jpg"] error:nil];
+    }
+    NSMutableDictionary *newMeta = [sourceMeta mutableCopy];
+    newMeta[@"id"] = newID;
+    newMeta[@"shareToken"] = newToken;
+    NSString *origTitle = [sourceMeta[@"title"] isKindOfClass:[NSString class]] ? sourceMeta[@"title"] : @"Untitled";
+    newMeta[@"title"] = [NSString stringWithFormat:@"%@ (Copy)", origTitle];
+    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+    newMeta[@"createdAt"] = [iso stringFromDate:[NSDate date]];
+    [newMeta removeObjectForKey:@"latestExportFile"];
+    @synchronized(self) {
+        if (![self writeMeta:newMeta forSessionID:newID]) {
+            [fm removeItemAtURL:dstDir error:nil];
+            SendJSONError(fd, 500, @"Could not write duplicated metadata.");
+            return;
+        }
+        _tokenToSessionID[newToken] = newID;
+    }
+    SendJSON(fd, 200, [self enrichedSessionJSON:newMeta], NO);
+}
+
+- (void)handleImportMedia:(NSData *)body query:(NSDictionary<NSString *, NSString *> *)query fd:(int)fd {
+    if (body.length == 0) {
+        SendJSONError(fd, 400, @"No file data received.");
+        return;
+    }
+    NSString *kind = [query[@"kind"] lowercaseString] ?: @"photo";
+    BOOL isVideo = [kind isEqualToString:@"video"];
+    NSString *ext = [query[@"ext"] lowercaseString];
+    if (ext.length == 0 || ext.length > 5 || [ext rangeOfCharacterFromSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]].location != NSNotFound) {
+        ext = isVideo ? @"mp4" : @"png";
+    }
+    NSString *title = query[@"title"].length > 0 ? query[@"title"] : (isVideo ? @"Imported Video" : @"Imported Photo");
+    NSString *sessionID = [[NSUUID UUID].UUIDString substringToIndex:12].lowercaseString;
+    NSString *shareToken = RandomToken(16);
+    NSURL *dir = [self sessionDirForID:sessionID];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSError *err = nil;
+    if (![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&err]) {
+        SendJSONError(fd, 500, err.localizedDescription ?: @"Could not create session folder.");
+        return;
+    }
+    NSString *mediaFile = [NSString stringWithFormat:@"source.%@", ext];
+    NSURL *destURL = [dir URLByAppendingPathComponent:mediaFile];
+    if (![body writeToURL:destURL options:NSDataWritingAtomic error:&err]) {
+        [fm removeItemAtURL:dir error:nil];
+        SendJSONError(fd, 500, err.localizedDescription ?: @"Could not save imported file.");
+        return;
+    }
+
+    NSUInteger w = 0, h = 0;
+    double dur = 0.0;
+    if (isVideo) {
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:destURL options:nil];
+        CGSize sz = [VideoEditorEngine displaySizeOfAsset:asset];
+        w = (NSUInteger)MAX(0, round(sz.width));
+        h = (NSUInteger)MAX(0, round(sz.height));
+        double d = CMTimeGetSeconds(asset.duration);
+        dur = isfinite(d) && d > 0 ? d : 0.0;
+    } else {
+        NSImage *img = [[NSImage alloc] initWithData:body];
+        if (img == nil) {
+            [fm removeItemAtURL:dir error:nil];
+            SendJSONError(fd, 400, @"Could not decode image file.");
+            return;
+        }
+        CGImageRef cg = [img CGImageForProposedRect:NULL context:nil hints:nil];
+        w = cg ? CGImageGetWidth(cg) : (NSUInteger)round(img.size.width);
+        h = cg ? CGImageGetHeight(cg) : (NSUInteger)round(img.size.height);
+    }
+
+    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+    NSDictionary *meta = @{
+        @"id": sessionID,
+        @"kind": isVideo ? @"video" : @"photo",
+        @"title": title,
+        @"shareToken": shareToken,
+        @"mediaFile": mediaFile,
+        @"mediaMime": MimeTypeForExtension(ext),
+        @"width": @(w),
+        @"height": @(h),
+        @"duration": @(dur),
+        @"createdAt": [iso stringFromDate:[NSDate date]],
+        @"chapters": @[],
+        @"transcript": @[],
+        @"overlays": @[],
+        @"initialEdit": [NSNull null]
+    };
+    @synchronized(self) {
+        if (![self writeMeta:meta forSessionID:sessionID]) {
+            [fm removeItemAtURL:dir error:nil];
+            SendJSONError(fd, 500, @"Could not save metadata.");
+            return;
+        }
+        _tokenToSessionID[shareToken] = sessionID;
+    }
+    [self ensureThumbnailForSessionID:sessionID meta:meta];
+    SendJSON(fd, 200, [self enrichedSessionJSON:meta], NO);
 }
 
 - (void)handleCreatePhotoFromFrame:(NSData *)body query:(NSDictionary<NSString *, NSString *> *)query fd:(int)fd {

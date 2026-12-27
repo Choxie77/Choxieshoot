@@ -3,9 +3,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, CSButtonKind) {
-    CSButtonKindPlain = 0,   ///< Neutral fill
+    CSButtonKindPlain = 0,   ///< Neutral machined fill
     CSButtonKindPrimary,     ///< Accent fill. One per window.
-    CSButtonKindGhost        ///< No fill until hovered
+    CSButtonKindGhost,       ///< No fill until hovered
+    CSButtonKindStudio       ///< High-contrast bordered accent CTA for Browser Studio
 };
 
 /// Flat push button: optional symbol, optional title, optional shortcut hint.

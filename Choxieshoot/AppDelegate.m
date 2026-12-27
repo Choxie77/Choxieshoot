@@ -284,6 +284,19 @@ static BOOL WasOpenedAtLogin(void) {
     NSMenuItem *open = [self item:@"Edit a Video…" action:@selector(openVideo:) key:@""];
     open.image = [CSTheme symbol:@"film" size:13.0 weight:NSFontWeightRegular];
     [menu addItem:open];
+    NSMenuItem *studio = [self item:@"Open Studio Library…" action:@selector(openStudioLibrary:) key:@""];
+    studio.image = [CSTheme symbol:@"square.grid.2x2" size:13.0 weight:NSFontWeightRegular];
+    [menu addItem:studio];
+}
+
+- (void)openStudioLibrary:(nullable id)sender {
+    NSError *error = nil;
+    CSStudioServer *server = [CSStudioServer sharedServer];
+    if (![server ensureStartedWithError:&error] || server.baseURL == nil) {
+        [CSNotice showMessage:error.localizedDescription ?: @"Could not start Browser Studio."];
+        return;
+    }
+    [[NSWorkspace sharedWorkspace] openURL:server.baseURL];
 }
 
 /// Built when opened, so shortcuts and the delay are always current.

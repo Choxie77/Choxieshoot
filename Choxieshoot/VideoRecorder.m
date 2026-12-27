@@ -204,6 +204,7 @@ static void ApplyMotionBlurToPixelBuffer(
 // That is what keeps the voice in step with the picture.
 @implementation VideoRecorder {
     dispatch_queue_t _queue;
+    dispatch_queue_t _micControlQueue;
     CGRect _captureRect;
     NSInteger _width, _height;
 
@@ -220,6 +221,7 @@ static void ApplyMotionBlurToPixelBuffer(
     BOOL _hasZero;
     CMTime _pausedTotal;
     CMTime _pauseStarted;
+    CMTime _resumeHostTime;
     CMTime _lastVideoTime;
     CMTime _lastMicTime, _lastSystemTime;
     CVPixelBufferRef _lastFrame;
@@ -269,8 +271,11 @@ static void ApplyMotionBlurToPixelBuffer(
         _options = options;
         _faceCamWindowID = options.faceCamWindowID;
         _captureRect = CGRectForScreenRect(screenRect);
-        _queue = dispatch_queue_create("com.choxieshoot.recorder", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+        _queue = dispatch_queue_create("com.choxieshoot.recorder", attr);
+        _micControlQueue = dispatch_queue_create("com.choxieshoot.recorder.mic-ctrl", DISPATCH_QUEUE_SERIAL);
         _lastVideoTime = _lastMicTime = _lastSystemTime = kCMTimeInvalid;
+        _resumeHostTime = kCMTimeInvalid;
         _pausedTotal = kCMTimeZero;
     }
     return self;
@@ -325,6 +330,7 @@ static CMTime HostNow(void) {
     if (writer == nil) {
         return NO;
     }
+    writer.shouldOptimizeForNetworkUse = YES;
 
     NSInteger fps = self.options.framesPerSecond;
     BOOL hevc = self.options.usesHEVC;
@@ -390,7 +396,25 @@ static CMTime HostNow(void) {
 
     if (_micSession != nil) {
         AVCaptureSession *session = _micSession;
-        dispatch_async(_queue, ^{ [session startRunning]; });
+        dispatch_async(_micControlQueue, ^{
+            // Warm up CoreAudio hardware off `_queue` so frame delivery is never stalled.
+            [session startRunning];
+            if (!testMode) {
+                dispatch_async(self->_queue, ^{
+                    if (!self.isRecording) {
+                        return;
+                    }
+                    if (@available(macOS 12.3, *)) {
+                        [self startStream];
+                        return;
+                    }
+                    [self startFrameTimer];
+                });
+            }
+        });
+        if (!testMode) {
+            return YES;
+        }
     }
     if (!testMode) {
         if (@available(macOS 12.3, *)) {
@@ -606,8 +630,13 @@ static CMTime HostNow(void) {
     if (!self.isRecording || self.isPaused || _writer.status != AVAssetWriterStatusWriting || !CMSampleBufferDataIsReady(sample)) {
         return;
     }
+    if (@available(macOS 13.0, *)) {
+        if (type == SCStreamOutputTypeAudio) {
+            [self appendAudio:sample hostTime:CMSampleBufferGetPresentationTimeStamp(sample) to:_systemInput last:&_lastSystemTime];
+            return;
+        }
+    }
     if (type != SCStreamOutputTypeScreen) {
-        [self appendAudio:sample hostTime:CMSampleBufferGetPresentationTimeStamp(sample) to:_systemInput last:&_lastSystemTime];
         return;
     }
     // Nil when nothing on screen changed. The gap is fine: the previous frame simply lasts longer.
@@ -702,39 +731,111 @@ static CMTime HostNow(void) {
         return;
     }
     CMTime time = CMSampleBufferGetPresentationTimeStamp(sample);
-    CMClockRef clock = _micSession.masterClock;
+    CMClockRef clock = NULL;
+    if (@available(macOS 12.3, *)) {
+        clock = _micSession.synchronizationClock;
+    } else {
+        clock = _micSession.masterClock;
+    }
     if (clock != NULL) {
         time = CMSyncConvertTime(time, clock, CMClockGetHostTimeClock());
     }
     [self appendAudio:sample hostTime:time to:_micInput last:&_lastMicTime];
 }
 
-- (void)appendAudio:(CMSampleBufferRef)sample hostTime:(CMTime)host to:(AVAssetWriterInput *)input last:(CMTime *)last {
-    CMTime time = [self fileTimeForHostTime:host];
-    if (input == nil || CMTIME_IS_INVALID(time) || !input.isReadyForMoreMediaData ||
-        (CMTIME_IS_VALID(*last) && CMTimeCompare(time, *last) < 0)) {
-        return;
+- (BOOL)appendAudio:(CMSampleBufferRef)sample hostTime:(CMTime)host to:(AVAssetWriterInput *)input last:(CMTime *)last {
+    if (input == nil || !_hasZero || !input.isReadyForMoreMediaData) {
+        return NO;
     }
+    if (CMTIME_IS_VALID(_resumeHostTime) && CMTimeCompare(host, _resumeHostTime) < 0) {
+        return NO;
+    }
+
+    CMTime rawRel = CMTimeSubtract(CMTimeSubtract(host, _zero), _pausedTotal);
+    double relSec = CMTimeGetSeconds(rawRel);
+
+    CMTime dur = CMSampleBufferGetDuration(sample);
+    if (!CMTIME_IS_VALID(dur) || CMTIME_IS_INDEFINITE(dur) || CMTimeGetSeconds(dur) <= 0.0) {
+        CMItemCount numSamples = CMSampleBufferGetNumSamples(sample);
+        double sampleRate = 48000.0;
+        CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample);
+        if (fmt != NULL) {
+            const AudioStreamBasicDescription *asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt);
+            if (asbd != NULL && asbd->mSampleRate > 0.0) {
+                sampleRate = asbd->mSampleRate;
+            }
+        }
+        CMTimeScale fallbackScale = (CMTimeScale)llround(sampleRate);
+        if (fallbackScale <= 0 || fallbackScale > 192000) fallbackScale = 48000;
+        dur = CMTimeMake((int64_t)numSamples, fallbackScale);
+    }
+    double durSec = CMTimeGetSeconds(dur);
+    if (durSec <= 0.0) {
+        return NO;
+    }
+
+    // Use the audio buffer's own sample-rate timescale (e.g. 44100 or 48000) to avoid sub-sample rounding drift.
+    CMTimeScale targetScale = (dur.timescale > 0 && dur.timescale <= 192000) ? dur.timescale : 48000;
+
+    // First-packet straddle handling: do not drop an opening packet that starts slightly before t=0.
+    if (relSec < 0.0) {
+        if (relSec + durSec <= 0.002) {
+            return NO;
+        }
+        if (CMTIME_IS_INVALID(*last) && relSec >= -0.015) {
+            relSec = 0.0;
+        } else {
+            return NO;
+        }
+    }
+
+    CMTime time = CMTimeMakeWithSeconds(relSec, targetScale);
+    dur = CMTimeConvertScale(dur, targetScale, kCMTimeRoundingMethod_Default);
+
+    // Jitter-proof continuity: snap tiny clock conversion overlaps/gaps (<= 25 ms) to *last so contiguous
+    // packets are never silently dropped while long-term drift remains strictly bounded.
+    if (CMTIME_IS_VALID(*last)) {
+        double gapSec = CMTimeGetSeconds(CMTimeSubtract(time, *last));
+        if (gapSec + durSec <= 0.001) {
+            return NO;
+        }
+        if (fabs(gapSec) <= 0.025) {
+            time = *last;
+        } else if (gapSec < -0.025) {
+            if (gapSec + durSec > 0.005) {
+                time = *last;
+            } else {
+                return NO;
+            }
+        }
+    }
+
     CMItemCount count = 0;
     CMSampleBufferGetSampleTimingInfoArray(sample, 0, NULL, &count);
     if (count < 1) {
-        return;
+        return NO;
     }
     CMSampleTimingInfo *timing = calloc((size_t)count, sizeof(CMSampleTimingInfo));
     CMSampleBufferGetSampleTimingInfoArray(sample, count, timing, &count);
-    CMTime shift = CMTimeSubtract(time, timing[0].presentationTimeStamp);
-    for (CMItemCount i = 0; i < count; i++) {
-        timing[i].presentationTimeStamp = CMTimeAdd(timing[i].presentationTimeStamp, shift);
+    CMTime origFirst = timing[0].presentationTimeStamp;
+    timing[0].presentationTimeStamp = time;
+    timing[0].decodeTimeStamp = kCMTimeInvalid;
+    for (CMItemCount i = 1; i < count; i++) {
+        CMTime offset = CMTimeSubtract(timing[i].presentationTimeStamp, origFirst);
+        timing[i].presentationTimeStamp = CMTimeAdd(time, CMTimeConvertScale(offset, time.timescale, kCMTimeRoundingMethod_Default));
         timing[i].decodeTimeStamp = kCMTimeInvalid;
     }
+    BOOL appended = NO;
     CMSampleBufferRef moved = NULL;
     if (CMSampleBufferCreateCopyWithNewTiming(NULL, sample, count, timing, &moved) == noErr && moved != NULL) {
         if ([input appendSampleBuffer:moved]) {
-            *last = CMTimeAdd(time, CMSampleBufferGetDuration(sample));
+            *last = CMTimeAdd(time, dur);
+            appended = YES;
         }
         CFRelease(moved);
     }
     free(timing);
+    return appended;
 }
 
 #pragma mark - Pause, stop, cancel
@@ -751,10 +852,12 @@ static CMTime HostNow(void) {
 - (void)resumeRecording {
     dispatch_sync(_queue, ^{
         if (self.isRecording && self.isPaused) {
+            CMTime now = HostNow();
             // Before the first frame there is nothing to take the pause out of.
             if (self->_hasZero) {
-                self->_pausedTotal = CMTimeAdd(self->_pausedTotal, CMTimeSubtract(HostNow(), self->_pauseStarted));
+                self->_pausedTotal = CMTimeAdd(self->_pausedTotal, CMTimeSubtract(now, self->_pauseStarted));
             }
+            self->_resumeHostTime = now;
             self.isPaused = NO;
         }
     });
@@ -766,17 +869,30 @@ static CMTime HostNow(void) {
         dispatch_source_cancel(_frameTimer);
         _frameTimer = nil;
     }
-    [_micSession stopRunning];
-    _micSession = nil;
+    dispatch_group_t group = dispatch_group_create();
+    if (_micSession != nil) {
+        AVCaptureSession *mic = _micSession;
+        _micSession = nil;
+        dispatch_group_enter(group);
+        dispatch_async(_micControlQueue, ^{
+            // `self.isRecording` is already NO, so any in-flight sample callback returns immediately.
+            [mic stopRunning];
+            dispatch_group_leave(group);
+        });
+    }
     if (_stream != nil) {
         if (@available(macOS 12.3, *)) {
             SCStream *stream = _stream;
             _stream = nil;
-            [stream stopCaptureWithCompletionHandler:^(NSError *error) { dispatch_async(self->_queue, block); }];
-            return;
+            dispatch_group_enter(group);
+            [stream stopCaptureWithCompletionHandler:^(NSError *error) {
+                dispatch_group_leave(group);
+            }];
+        } else {
+            _stream = nil;
         }
     }
-    block();
+    dispatch_group_notify(group, _queue, block);
 }
 
 - (void)releaseWriter {
@@ -848,6 +964,229 @@ static CMTime HostNow(void) {
             }
         }];
     });
+}
+
+#pragma mark - Synthetic A-V sync verification helper
+
++ (nullable NSURL *)runSyntheticAVSyncTestWithSampleRate:(double)sampleRate
+                                           appendedCount:(NSInteger *)outAppended
+                                           expectedCount:(NSInteger *)outExpected
+                                                   error:(NSError * _Nullable * _Nullable)error {
+    NSInteger width = 320, height = 240, fps = 30;
+    NSString *name = [NSString stringWithFormat:@"Choxieshoot-SyncTest-%d-%@.mp4",
+                      (int)llround(sampleRate), [NSUUID.UUID.UUIDString substringToIndex:6]];
+    NSURL *outURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] removeItemAtURL:outURL error:nil];
+
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:outURL fileType:AVFileTypeMPEG4 error:error];
+    if (writer == nil) {
+        return nil;
+    }
+    writer.shouldOptimizeForNetworkUse = YES;
+
+    AVAssetWriterInput *vIn = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: AVVideoCodecTypeH264,
+        AVVideoWidthKey: @(width),
+        AVVideoHeightKey: @(height)
+    }];
+    vIn.expectsMediaDataInRealTime = NO;
+    AVAssetWriterInputPixelBufferAdaptor *adaptor =
+        [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:vIn
+                                                                        sourcePixelBufferAttributes:nil];
+
+    AVAssetWriterInput *aIn = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
+        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: @(sampleRate),
+        AVNumberOfChannelsKey: @1,
+        AVEncoderBitRateKey: @96000
+    }];
+    aIn.expectsMediaDataInRealTime = NO;
+
+    if (![writer canAddInput:vIn] || ![writer canAddInput:aIn]) {
+        if (error) *error = RecorderError(190, @"Cannot add synthetic test inputs.");
+        return nil;
+    }
+    [writer addInput:vIn];
+    [writer addInput:aIn];
+    if (![writer startWriting]) {
+        if (error) *error = writer.error;
+        return nil;
+    }
+    [writer startSessionAtSourceTime:kCMTimeZero];
+
+    CSRecordingOptions *opts = [[CSRecordingOptions alloc] init];
+    opts.framesPerSecond = fps;
+    VideoRecorder *rec = [[VideoRecorder alloc] initWithScreenRect:NSMakeRect(0, 0, width, height) options:opts];
+    rec->_width = width;
+    rec->_height = height;
+    rec->_writer = writer;
+    rec->_videoInput = vIn;
+    rec->_adaptor = adaptor;
+    rec->_micInput = aIn;
+    rec.isRecording = YES;
+
+    // Create one reusable pixel buffer.
+    CVPixelBufferRef pb = NULL;
+    NSDictionary *pbAttrs = @{(id)kCVPixelBufferCGImageCompatibilityKey: @YES,
+                              (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES};
+    CVPixelBufferCreate(NULL, (size_t)width, (size_t)height, kCVPixelFormatType_32BGRA,
+                        (__bridge CFDictionaryRef)pbAttrs, &pb);
+    CVPixelBufferLockBaseAddress(pb, 0);
+    memset(CVPixelBufferGetBaseAddress(pb), 0x40, CVPixelBufferGetBytesPerRow(pb) * (size_t)height);
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+
+    // Create LPCM format description.
+    AudioStreamBasicDescription asbd = {0};
+    asbd.mSampleRate = sampleRate;
+    asbd.mFormatID = kAudioFormatLinearPCM;
+    asbd.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    asbd.mBitsPerChannel = 16;
+    asbd.mChannelsPerFrame = 1;
+    asbd.mBytesPerFrame = 2;
+    asbd.mFramesPerPacket = 1;
+    asbd.mBytesPerPacket = 2;
+    CMAudioFormatDescriptionRef fmt = NULL;
+    CMAudioFormatDescriptionCreate(NULL, &asbd, 0, NULL, 0, NULL, NULL, &fmt);
+
+    const CMTimeScale srScale = (CMTimeScale)llround(sampleRate);
+    const CMTime baseHost = CMTimeMakeWithSeconds(100.0, 60000);
+    const double seg1Sec = 1.0;
+    const double pauseSec = 0.6;
+    const double seg2Sec = 1.0;
+    const int framesPerAudioBuf = 1024;
+    const double bufDurSec = (double)framesPerAudioBuf / sampleRate;
+
+    // Per-sample duration for LPCM CMSampleBufferCreateReady (1 sample = 1 / sampleRate).
+    CMSampleBufferRef (^makeAudioBuf)(double hostSec, int idx) = ^CMSampleBufferRef(double hostSec, int idx) {
+        size_t byteLen = (size_t)framesPerAudioBuf * 2;
+        CMBlockBufferRef block = NULL;
+        CMBlockBufferCreateWithMemoryBlock(NULL, NULL, byteLen, NULL, NULL, 0, byteLen, kCMBlockBufferAssureMemoryNowFlag, &block);
+        int16_t *pcm = calloc((size_t)framesPerAudioBuf, sizeof(int16_t));
+        for (int s = 0; s < framesPerAudioBuf; s++) {
+            double t = ((double)idx * framesPerAudioBuf + s) / sampleRate;
+            pcm[s] = (int16_t)(sin(2.0 * M_PI * 440.0 * t) * 8000.0);
+        }
+        CMBlockBufferReplaceDataBytes(pcm, block, 0, byteLen);
+        free(pcm);
+
+        CMSampleTimingInfo ti;
+        ti.duration = CMTimeMake(1, srScale);
+        ti.presentationTimeStamp = CMTimeMakeWithSeconds(hostSec, srScale);
+        ti.decodeTimeStamp = kCMTimeInvalid;
+        size_t sampleSize = 2;
+        CMSampleBufferRef sb = NULL;
+        CMSampleBufferCreateReady(NULL, block, fmt, framesPerAudioBuf, 1, &ti, 1, &sampleSize, &sb);
+        CFRelease(block);
+        return sb;
+    };
+
+    // Interleave video and audio in time order (since expectsMediaDataInRealTime = NO requires interleaving).
+    BOOL (^waitReady)(AVAssetWriterInput *) = ^BOOL(AVAssetWriterInput *inp) {
+        for (int tries = 0; tries < 500; tries++) {
+            if (writer.status != AVAssetWriterStatusWriting) return NO;
+            if (inp.isReadyForMoreMediaData) return YES;
+            usleep(2000);
+        }
+        return NO;
+    };
+
+    const double jitterPattern[] = { -0.0020, 0.0018, -0.0015, 0.0020, -0.0019, 0.0007, -0.0012, 0.0016 };
+    NSInteger appended = 0, expected = 0;
+    int bufIdx = 0;
+
+    // Segment 1: 0.0 -> 1.0s interleaved
+    int seg1Frames = (int)(seg1Sec * fps);
+    int vIdx1 = 0;
+    double aTime1 = -0.002;
+    while (vIdx1 < seg1Frames || aTime1 < seg1Sec - bufDurSec * 0.5) {
+        double nextV = (vIdx1 < seg1Frames) ? (double)vIdx1 / fps : 1e9;
+        double nextA = (aTime1 < seg1Sec - bufDurSec * 0.5) ? aTime1 : 1e9;
+        if (vIdx1 == 0 || nextV <= nextA) {
+            if (!waitReady(vIn)) break;
+            [rec appendFrame:pb hostTime:CMTimeAdd(baseHost, CMTimeMakeWithSeconds(nextV, 60000))];
+            vIdx1++;
+        } else {
+            double jitter = jitterPattern[bufIdx % 8];
+            double hostSec = 100.0 + aTime1 + (bufIdx == 0 ? 0.0 : jitter);
+            CMSampleBufferRef sb = makeAudioBuf(hostSec, bufIdx++);
+            if (!waitReady(aIn)) { CFRelease(sb); break; }
+            if ([rec appendAudio:sb hostTime:CMTimeMakeWithSeconds(hostSec, 60000) to:aIn last:&rec->_lastMicTime]) {
+                appended++;
+            }
+            expected++;
+            CFRelease(sb);
+            aTime1 += bufDurSec;
+        }
+    }
+
+    // Simulate pause at t = 1.0s for 0.6s
+    rec->_pausedTotal = CMTimeAdd(rec->_pausedTotal, CMTimeMakeWithSeconds(pauseSec, 60000));
+    rec->_resumeHostTime = CMTimeMakeWithSeconds(100.0 + seg1Sec + pauseSec, 60000);
+
+    // One stale pre-resume audio buffer must be rejected without counting as dropped.
+    CMSampleBufferRef stale = makeAudioBuf(100.0 + seg1Sec + pauseSec - 0.05, bufIdx);
+    if (waitReady(aIn)) {
+        BOOL staleAppended = [rec appendAudio:stale hostTime:CMTimeMakeWithSeconds(100.0 + seg1Sec + pauseSec - 0.05, 60000)
+                                           to:aIn last:&rec->_lastMicTime];
+        if (staleAppended) {
+            appended++;
+        }
+    }
+    CFRelease(stale);
+
+    // Segment 2: 1.0 -> 2.0s interleaved (host time 101.6 -> 102.6)
+    int seg2Frames = (int)(seg2Sec * fps);
+    int vIdx2 = 0;
+    double aTime2 = 0.0;
+    while (vIdx2 < seg2Frames || aTime2 < seg2Sec - bufDurSec * 0.5) {
+        double nextV = (vIdx2 < seg2Frames) ? (double)vIdx2 / fps : 1e9;
+        double nextA = (aTime2 < seg2Sec - bufDurSec * 0.5) ? aTime2 : 1e9;
+        if (nextV <= nextA) {
+            if (!waitReady(vIn)) break;
+            double hostSec = 100.0 + seg1Sec + pauseSec + nextV;
+            [rec appendFrame:pb hostTime:CMTimeMakeWithSeconds(hostSec, 60000)];
+            vIdx2++;
+        } else {
+            double jitter = jitterPattern[bufIdx % 8];
+            double hostSec = 100.0 + seg1Sec + pauseSec + aTime2 + (aTime2 == 0.0 ? 0.0 : jitter);
+            CMSampleBufferRef sb = makeAudioBuf(hostSec, bufIdx++);
+            if (!waitReady(aIn)) { CFRelease(sb); break; }
+            if ([rec appendAudio:sb hostTime:CMTimeMakeWithSeconds(hostSec, 60000) to:aIn last:&rec->_lastMicTime]) {
+                appended++;
+            }
+            expected++;
+            CFRelease(sb);
+            aTime2 += bufDurSec;
+        }
+    }
+
+    // Final video frame marking end of 2.0s recording.
+    double endHostSec = 100.0 + seg1Sec + pauseSec + seg2Sec;
+    if (waitReady(vIn)) {
+        [rec appendFrame:pb hostTime:CMTimeMakeWithSeconds(endHostSec, 60000)];
+    }
+
+    [vIn markAsFinished];
+    [aIn markAsFinished];
+    [writer endSessionAtSourceTime:CMTimeMakeWithSeconds(seg1Sec + seg2Sec, 60000)];
+
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+
+    if (fmt != NULL) CFRelease(fmt);
+    if (pb != NULL) CVPixelBufferRelease(pb);
+    [rec releaseWriter];
+
+    if (outAppended) *outAppended = appended;
+    if (outExpected) *outExpected = expected;
+    if (writer.status != AVAssetWriterStatusCompleted) {
+        if (error) *error = writer.error ?: RecorderError(191, @"Synthetic writer failed.");
+        return nil;
+    }
+    return outURL;
 }
 
 @end

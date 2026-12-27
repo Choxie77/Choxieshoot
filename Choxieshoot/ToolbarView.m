@@ -10,7 +10,7 @@ static const CGFloat kActionSpacing = 4.0;
 static const CGFloat kMargin = 10.0;
 static const CGFloat kSwatchSize = 14.0;
 static const CGFloat kSwatchSpacing = 3.0;
-static const CGFloat kCompactThreshold = 1130.0;
+static const CGFloat kCompactThreshold = 1230.0;
 
 #pragma mark - Live Stroke Preview View
 
@@ -323,6 +323,7 @@ static const CGFloat kCompactThreshold = 1130.0;
 @property (nonatomic, strong) CSIconButton *ocrButton;
 @property (nonatomic, strong) CSOCRLoadingView *ocrLoadingView;
 @property (nonatomic, strong) CSIconButton *captureButton;
+@property (nonatomic, strong) CSButton *studioButton;
 @property (nonatomic, strong) CSButton *duplicateButton;
 @property (nonatomic, strong) CSButton *saveButton;
 @property (nonatomic, strong) CSIconButton *shareButton;
@@ -717,7 +718,7 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
 
 /// Left to right.
 - (NSArray<NSButton *> *)actionButtons {
-    return @[self.undoButton, self.redoButton, self.captureButton, self.shareButton, self.ocrButton, self.saveButton, self.duplicateButton];
+    return @[self.undoButton, self.redoButton, self.captureButton, self.shareButton, self.ocrButton, self.studioButton, self.saveButton, self.duplicateButton];
 }
 
 - (CGFloat)widthOfAction:(NSButton *)button {
@@ -755,6 +756,11 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     self.ocrIdleImage = self.ocrButton.image;
     self.ocrIdleTooltip = self.ocrButton.toolTip;
     self.shareButton = [self iconButtonWithSymbol:@"square.and.arrow.up" tooltip:@"Share…" action:@selector(shareClicked:)];
+    self.studioButton = [CSButton buttonWithTitle:@"Studio" symbol:@"slider.horizontal.3" kind:CSButtonKindStudio target:self action:@selector(studioClicked:)];
+    self.studioButton.accentColor = [CSTheme accent];
+    self.studioButton.hint = @"⌘B";
+    self.studioButton.symbolSize = 12.0;
+    [self.studioButton setAccessibilityLabel:@"Open in Browser Studio"];
     self.saveButton = [CSButton buttonWithTitle:@"Save" symbol:nil kind:CSButtonKindPlain target:self action:@selector(saveClicked:)];
     self.duplicateButton = [CSButton buttonWithTitle:@"Copy" symbol:@"doc.on.doc" kind:CSButtonKindPrimary target:self action:@selector(copyClicked:)];
 
@@ -777,6 +783,10 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
                  title:@"Copy Text & QR (OCR)"
               shortcut:@"⇧⌘C"
            explanation:@"Recognize text and QR/barcodes on the screenshot so you can select blocks and copy them."];
+    [tips registerView:self.studioButton
+                 title:@"Open in Browser Studio"
+              shortcut:@"⌘B"
+           explanation:@"Opens advanced color grading, tone curve, mockup frames, loupe, layers, library, and share links in your browser."];
     [tips registerView:self.duplicateButton
                  title:@"Copy Image"
               shortcut:@"⌘C"
@@ -1084,6 +1094,12 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
 
 - (void)shareClicked:(id)sender {
     [self.delegate toolbarViewDidRequestShare:self];
+}
+
+- (void)studioClicked:(id)sender {
+    if ([self.delegate respondsToSelector:@selector(toolbarViewDidRequestStudio:)]) {
+        [self.delegate toolbarViewDidRequestStudio:self];
+    }
 }
 
 @end

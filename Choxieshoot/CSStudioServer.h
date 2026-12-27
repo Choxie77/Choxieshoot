@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL isRunning;
 @property (nonatomic, readonly) uint16_t port;
 @property (nonatomic, readonly, nullable) NSURL *baseURL;
+@property (nonatomic, readonly, nullable) NSURL *libraryURL;
 @property (nonatomic, readonly, nullable) NSString *localNetworkIP;
 
 - (BOOL)ensureStartedWithError:(NSError * _Nullable * _Nullable)error;

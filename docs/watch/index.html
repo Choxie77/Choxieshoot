@@ -1,0 +1,1119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Watch or view a temporary capture shared from Choxieshoot right in your browser — no download required.">
+  <title>Choxieshoot Watch</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-stage: #070909;
+      --bg-surface: #0c0f0f;
+      --bg-panel: #111515;
+      --bg-chrome: rgba(16, 20, 20, 0.84);
+      --bg-media-frame: #050707;
+      --bg-control: #1c2222;
+      --bg-hover: #242c2c;
+      --bg-active: #2c3635;
+      --bg-stage-glow: rgba(32, 203, 179, 0.045);
+
+      --border-specular: rgba(255, 255, 255, 0.085);
+      --border-subtle: rgba(255, 255, 255, 0.075);
+      --border-default: rgba(255, 255, 255, 0.13);
+      --border-strong: rgba(255, 255, 255, 0.22);
+
+      --text-primary: #f2f6f5;
+      --text-secondary: #a6b4b1;
+      --text-muted: #768582;
+
+      --accent: #20cbb3;
+      --accent-hover: #36dbbf;
+      --accent-soft: rgba(32, 203, 179, 0.14);
+      --accent-border: rgba(32, 203, 179, 0.44);
+      --on-accent: #031d19;
+      --time-jump: #56dec9;
+
+      --warning: #f0b145;
+      --warning-soft: rgba(240, 177, 69, 0.14);
+      --warning-border: rgba(240, 177, 69, 0.36);
+
+      --danger: #f2555a;
+      --danger-soft: rgba(242, 85, 90, 0.14);
+      --danger-border: rgba(242, 85, 90, 0.38);
+
+      --shadow-primary: 0 1px 2px rgba(5, 7, 7, 0.25), inset 0 1px 0 rgba(242, 246, 245, 0.22);
+      --shadow-stage: 0 26px 70px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      --shadow-thumb: 0 1px 4px rgba(5, 7, 7, 0.45);
+      --bg-thumb: #f5f8f7;
+
+      --font-sans: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono", monospace;
+
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 20px;
+      --space-6: 24px;
+      --space-8: 32px;
+
+      --radius-sm: 7px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-pill: 999px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 160ms;
+      --dur-press: 120ms;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg-stage: #f4f6f5;
+      --bg-surface: #ffffff;
+      --bg-panel: #fbfcfc;
+      --bg-chrome: rgba(255, 255, 255, 0.86);
+      --bg-media-frame: #e9eded;
+      --bg-control: #eef1f0;
+      --bg-hover: #e3e8e6;
+      --bg-active: #d7dfdd;
+      --bg-stage-glow: rgba(15, 138, 121, 0.06);
+
+      --border-specular: rgba(255, 255, 255, 0.85);
+      --border-subtle: rgba(15, 23, 22, 0.08);
+      --border-default: rgba(15, 23, 22, 0.13);
+      --border-strong: rgba(15, 23, 22, 0.22);
+
+      --text-primary: #111817;
+      --text-secondary: #4a5956;
+      --text-muted: #697875;
+
+      --accent: #0f8f7d;
+      --accent-hover: #0c7868;
+      --accent-soft: rgba(15, 143, 125, 0.12);
+      --accent-border: rgba(15, 143, 125, 0.38);
+      --on-accent: #f4fbfa;
+      --time-jump: #0b7365;
+
+      --warning: #a86b08;
+      --warning-soft: rgba(240, 177, 69, 0.18);
+      --warning-border: rgba(168, 107, 8, 0.30);
+
+      --danger: #c63137;
+      --danger-soft: rgba(242, 85, 90, 0.12);
+      --danger-border: rgba(198, 49, 55, 0.30);
+
+      --shadow-primary: 0 1px 2px rgba(15, 23, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      --shadow-stage: 0 18px 48px rgba(15, 23, 22, 0.10), 0 0 0 1px rgba(15, 23, 22, 0.07);
+      --shadow-thumb: 0 1px 4px rgba(15, 23, 22, 0.24);
+      --bg-thumb: #ffffff;
+    }
+
+    :root[data-mode="video"] {
+      --accent: #ff6b4a;
+      --accent-hover: #ff8366;
+      --accent-soft: rgba(255, 107, 74, 0.14);
+      --accent-border: rgba(255, 107, 74, 0.44);
+      --on-accent: #2b0a02;
+      --time-jump: #ff8f74;
+    }
+
+    :root[data-theme="light"][data-mode="video"] {
+      --accent: #d94828;
+      --accent-hover: #be3b1e;
+      --accent-soft: rgba(217, 72, 40, 0.12);
+      --accent-border: rgba(217, 72, 40, 0.36);
+      --on-accent: #fff6f3;
+      --time-jump: #bc3a1d;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      min-height: 100dvh;
+      background-color: var(--bg-stage);
+      background-image: radial-gradient(ellipse 900px 420px at 50% -140px, var(--bg-stage-glow), transparent 72%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .theme-switching *, .theme-switching *::before, .theme-switching *::after {
+      transition: none !important;
+    }
+
+    .watch-page {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .watch-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 56px;
+      background-color: var(--bg-chrome);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 var(--border-specular);
+    }
+
+    .watch-header-inner {
+      max-width: 1320px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 var(--space-5);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+
+    .header-group {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      padding: var(--space-1) var(--space-2);
+      border-radius: var(--radius-sm);
+      transition: background-color var(--dur-fast) var(--ease-out);
+    }
+    .brand-mark svg { color: var(--accent); flex-shrink: 0; }
+    @media (hover: hover) and (pointer: fine) {
+      .brand-mark:hover { background-color: var(--bg-hover); }
+    }
+
+    .expiry-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-control);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .expiry-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: var(--accent);
+      flex-shrink: 0;
+    }
+    .expiry-pill.is-soon {
+      background-color: var(--warning-soft);
+      border-color: var(--warning-border);
+      color: var(--warning);
+    }
+    .expiry-pill.is-soon .expiry-dot { background-color: var(--warning); }
+    .expiry-pill.is-expired {
+      background-color: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+    .expiry-pill.is-expired .expiry-dot { background-color: var(--danger); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 var(--space-3);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background-color: var(--bg-control);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+    @media (hover: hover) and (pointer: fine) {
+      .btn:hover { background-color: var(--bg-hover); border-color: var(--border-strong); }
+    }
+    .btn-sm { height: 28px; padding: 0 10px; font-size: 11px; }
+    .btn-icon { width: 32px; padding: 0; }
+    .btn-ghost { background-color: transparent; border-color: transparent; color: var(--text-secondary); }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-ghost:hover { background-color: var(--bg-hover); border-color: transparent; color: var(--text-primary); }
+    }
+    .btn-primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+      font-weight: 600;
+      box-shadow: var(--shadow-primary);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-primary:hover { background-color: var(--accent-hover); border-color: var(--accent-hover); }
+    }
+    .btn.is-active {
+      background-color: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--text-primary);
+    }
+    .btn[disabled] { opacity: 0.48; pointer-events: none; }
+
+    .watch-main {
+      width: 100%;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: var(--space-6) var(--space-5) var(--space-8);
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-6);
+      align-items: start;
+    }
+    .watch-main.has-sidebar {
+      grid-template-columns: minmax(0, 1fr) 340px;
+    }
+
+    .watch-media-card {
+      position: relative;
+      width: 100%;
+      border-radius: var(--radius-lg);
+      background-color: var(--bg-media-frame);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-stage);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 220px;
+    }
+    .watch-media-card video {
+      width: 100%;
+      max-height: 74dvh;
+      display: block;
+      background-color: #050707;
+      outline: none;
+    }
+    .watch-media-card img {
+      max-width: 100%;
+      max-height: 78dvh;
+      display: block;
+      cursor: zoom-in;
+      user-select: none;
+    }
+    .watch-media-card.is-zoomed {
+      overflow: auto;
+      display: block;
+      max-height: 78dvh;
+    }
+    .watch-media-card.is-zoomed img {
+      max-width: none;
+      max-height: none;
+      cursor: zoom-out;
+    }
+
+    .watch-controls-bar {
+      margin-top: var(--space-3);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-md);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 var(--border-specular);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+
+    .controls-cluster {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .volume-group {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+    }
+    .control-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+    .control-value {
+      min-width: 34px;
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 96px;
+      height: 4px;
+      border-radius: var(--radius-pill);
+      background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--pct, 100%), var(--bg-active) var(--pct, 100%), var(--bg-active) 100%);
+      outline: none;
+      cursor: pointer;
+    }
+    .slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background-color: var(--bg-thumb);
+      box-shadow: var(--shadow-thumb);
+      border: 1px solid var(--border-default);
+      transition: transform var(--dur-press) var(--ease-out);
+    }
+    .slider::-webkit-slider-thumb:hover { transform: scale(1.1); }
+    .slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background-color: var(--bg-thumb);
+      box-shadow: var(--shadow-thumb);
+      border: 1px solid var(--border-default);
+    }
+
+    .watch-info {
+      margin-top: var(--space-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+    .watch-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+      word-break: break-word;
+    }
+    .watch-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .meta-sep { color: var(--text-muted); }
+
+    .watch-sidebar {
+      border-radius: var(--radius-lg);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 var(--border-specular);
+      padding: var(--space-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      max-height: calc(100dvh - 104px);
+      overflow-y: auto;
+      position: sticky;
+      top: 76px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.004em;
+      color: var(--text-secondary);
+    }
+    .side-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .watch-side-btn {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr);
+      gap: var(--space-2);
+      align-items: baseline;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background-color: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.4;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .watch-side-btn:hover { background-color: var(--bg-hover); }
+    }
+    .watch-side-btn.is-active {
+      background-color: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+    .time-jump {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--time-jump);
+      font-variant-numeric: tabular-nums;
+    }
+    .side-divider {
+      height: 1px;
+      background-color: var(--border-subtle);
+      margin: 4px 0;
+    }
+
+    .state-card {
+      max-width: 520px;
+      margin: 64px auto;
+      padding: var(--space-6);
+      border-radius: var(--radius-lg);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-stage);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--space-3);
+    }
+    .state-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      background-color: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .state-badge.is-danger {
+      background-color: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+    .state-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .state-desc {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .state-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      margin-top: var(--space-1);
+    }
+
+    .watch-footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: var(--space-4) var(--space-5);
+    }
+    .watch-footer-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      color: var(--text-muted);
+      font-size: 11.5px;
+    }
+    .watch-footer a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+    .watch-footer a:hover { color: var(--text-primary); text-decoration: underline; }
+
+    .toast {
+      position: fixed;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      padding: 7px 14px;
+      border-radius: var(--radius-pill);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+      z-index: 40;
+    }
+    .toast.is-open { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 920px) {
+      .watch-main.has-sidebar { grid-template-columns: minmax(0, 1fr); }
+      .watch-sidebar { position: static; max-height: none; }
+      .watch-header-inner { padding: 0 var(--space-3); }
+      .watch-main { padding: var(--space-4) var(--space-3) var(--space-6); }
+      .brand-label { display: none; }
+    }
+    @media (max-width: 520px) {
+      .expiry-pill { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="watch-page">
+    <header class="watch-header">
+      <div class="watch-header-inner">
+        <div class="header-group">
+          <a class="brand-mark" href="https://github.com/Choxie77/Choxieshoot" target="_blank" rel="noopener">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M14.31 8l5.74 9.94M9.69 8h11.48M7.38 12l5.74-9.94M9.69 16L3.95 6.06M14.31 16H2.83M16.62 12l-5.74 9.94"></path>
+            </svg>
+            <span class="brand-label">Choxieshoot</span>
+          </a>
+          <span class="expiry-pill" id="expiry-pill" hidden>
+            <span class="expiry-dot" aria-hidden="true"></span>
+            <span id="expiry-text">Temporary link</span>
+          </span>
+        </div>
+        <div class="header-group">
+          <button type="button" class="btn btn-ghost btn-icon" id="theme-btn" aria-label="Toggle light or dark theme" title="Toggle theme"></button>
+          <button type="button" class="btn" id="copy-btn">Copy link</button>
+          <a class="btn btn-primary" id="download-btn" href="#" target="_blank" rel="noopener" download hidden>Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="watch-main" id="watch-main">
+      <section id="content-section"></section>
+      <aside class="watch-sidebar" id="watch-sidebar" hidden></aside>
+    </main>
+
+    <footer class="watch-footer">
+      <div class="watch-footer-inner">
+        <span>Shared privately via URL fragment — link metadata never leaves your browser.</span>
+        <a href="https://github.com/Choxie77/Choxieshoot" target="_blank" rel="noopener">Get Choxieshoot for Mac</a>
+      </div>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      window.addEventListener("hashchange", () => location.reload());
+      const ALLOWED_HOSTS = new Set(["litter.catbox.moe", "files.catbox.moe", "tmpfiles.org"]);
+      const IS_LOCAL_HOST = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+
+      const ICONS = {
+        sun: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',
+        moon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      };
+
+      const savedTheme = localStorage.getItem("cs-watch-theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      }
+
+      const themeBtn = document.getElementById("theme-btn");
+      function syncThemeIcon() {
+        themeBtn.innerHTML = document.documentElement.getAttribute("data-theme") === "light" ? ICONS.moon : ICONS.sun;
+      }
+      syncThemeIcon();
+      themeBtn.addEventListener("click", () => {
+        document.documentElement.classList.add("theme-switching");
+        const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", next);
+        localStorage.setItem("cs-watch-theme", next);
+        syncThemeIcon();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          document.documentElement.classList.remove("theme-switching");
+        }));
+      });
+
+      const toastEl = document.getElementById("toast");
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("is-open");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("is-open"), 2200);
+      }
+
+      async function copyText(text, label) {
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast(label || "Copied");
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          showToast(label || "Copied");
+        }
+      }
+      document.getElementById("copy-btn").addEventListener("click", () => copyText(location.href, "Watch link copied"));
+
+      function el(tag, attrs, children) {
+        const node = document.createElement(tag);
+        if (attrs) {
+          for (const key of Object.keys(attrs)) {
+            const val = attrs[key];
+            if (val == null || val === false) continue;
+            if (key === "class") node.className = val;
+            else if (key === "text") node.textContent = String(val);
+            else if (key.startsWith("on") && typeof val === "function") node.addEventListener(key.slice(2).toLowerCase(), val);
+            else node.setAttribute(key, val === true ? "" : String(val));
+          }
+        }
+        if (children) {
+          for (const child of Array.isArray(children) ? children : [children]) {
+            if (child == null || child === false) continue;
+            node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+        }
+        return node;
+      }
+
+      function formatClock(sec) {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        const m = Math.floor(s / 60);
+        return `${m}:${String(s % 60).padStart(2, "0")}`;
+      }
+
+      function formatRemaining(ms) {
+        if (ms <= 0) return "Expired";
+        const totalMin = Math.ceil(ms / 60000);
+        if (totalMin < 60) return `Expires in ${totalMin}m`;
+        const h = Math.floor(totalMin / 60);
+        const m = totalMin % 60;
+        if (h >= 24) {
+          const d = Math.floor(h / 24);
+          const remH = h % 24;
+          return remH > 0 ? `Expires in ${d}d ${remH}h` : `Expires in ${d}d`;
+        }
+        return m > 0 ? `Expires in ${h}h ${m}m` : `Expires in ${h}h`;
+      }
+
+      function base64UrlToBytes(str) {
+        const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (str.length % 4)) % 4);
+        const bin = atob(padded);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+
+      function validateMediaURL(raw) {
+        if (typeof raw !== "string" || !raw.trim()) return null;
+        if (IS_LOCAL_HOST && /^\/api\/media\/[a-zA-Z0-9_-]+$/.test(raw)) {
+          return raw;
+        }
+        let parsed;
+        try { parsed = new URL(raw); } catch { return null; }
+        if (parsed.protocol === "https:" && ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
+          return parsed.href;
+        }
+        if (IS_LOCAL_HOST && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+            (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+          return parsed.href;
+        }
+        return null;
+      }
+
+      function inferKind(url) {
+        return /\.(mp4|m4v|webm|mov)(\?|#|$)/i.test(url) ? "video" : "photo";
+      }
+
+      function decodePayload() {
+        const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+        if (!hash) return { empty: true };
+        if (hash.startsWith("v1.")) {
+          try {
+            const bytes = base64UrlToBytes(hash.slice(3));
+            const json = new TextDecoder().decode(bytes);
+            const obj = JSON.parse(json);
+            if (!obj || typeof obj !== "object") return { error: "Invalid link payload." };
+            const u = validateMediaURL(obj.u);
+            if (!u) return { error: "This media host is not supported." };
+            return {
+              u,
+              k: obj.k === "video" || obj.k === "photo" ? obj.k : inferKind(u),
+              t: typeof obj.t === "string" && obj.t.trim() ? obj.t.trim() : "Shared Capture",
+              e: typeof obj.e === "string" ? obj.e : null,
+              p: typeof obj.p === "string" ? obj.p : null,
+              w: Number(obj.w) > 0 ? Number(obj.w) : 0,
+              h: Number(obj.h) > 0 ? Number(obj.h) : 0,
+              d: Number(obj.d) > 0 ? Number(obj.d) : 0,
+              ch: Array.isArray(obj.ch) ? obj.ch : [],
+              tr: Array.isArray(obj.tr) ? obj.tr : []
+            };
+          } catch {
+            return { error: "Could not decode this watch link. Make sure the full URL was copied." };
+          }
+        }
+        if (hash.startsWith("u=")) {
+          try {
+            const raw = decodeURIComponent(hash.slice(2));
+            const u = validateMediaURL(raw);
+            if (!u) return { error: "This media host is not supported." };
+            return { u, k: inferKind(u), t: "Shared Capture", e: null, p: null, w: 0, h: 0, d: 0, ch: [], tr: [] };
+          } catch {
+            return { error: "Invalid watch link." };
+          }
+        }
+        return { error: "Unrecognized watch link format." };
+      }
+
+      const contentSection = document.getElementById("content-section");
+      const sidebar = document.getElementById("watch-sidebar");
+      const watchMain = document.getElementById("watch-main");
+      const downloadBtn = document.getElementById("download-btn");
+      const expiryPill = document.getElementById("expiry-pill");
+      const expiryText = document.getElementById("expiry-text");
+
+      function renderState(opts) {
+        const badge = opts.badge ? el("span", { class: opts.danger ? "state-badge is-danger" : "state-badge", text: opts.badge }) : null;
+        const actions = el("div", { class: "state-actions" });
+        if (opts.directURL) {
+          actions.appendChild(el("a", { class: "btn", href: opts.directURL, target: "_blank", rel: "noopener", text: "Try direct link" }));
+        }
+        actions.appendChild(el("a", { class: "btn btn-primary", href: "https://github.com/Choxie77/Choxieshoot", target: "_blank", rel: "noopener", text: "Choxieshoot on GitHub" }));
+        contentSection.replaceChildren(el("div", { class: "state-card" }, [
+          badge,
+          el("h1", { class: "state-title", text: opts.title }),
+          el("p", { class: "state-desc", text: opts.desc }),
+          actions
+        ]));
+      }
+
+      const data = decodePayload();
+      if (data.empty) {
+        renderState({
+          badge: "Temporary Watch Page",
+          title: "Watch Choxieshoot captures online",
+          desc: "Open a temporary public link created in Choxieshoot Studio to stream videos or view screenshots right in your browser — no download required. Link details live inside the URL fragment and are never sent to GitHub."
+        });
+        return;
+      }
+      if (data.error) {
+        renderState({ badge: "Invalid Link", danger: true, title: "This link couldn't be opened", desc: data.error });
+        return;
+      }
+
+      const isVideo = data.k === "video";
+      document.documentElement.setAttribute("data-mode", isVideo ? "video" : "photo");
+      document.title = `${data.t} — Choxieshoot`;
+
+      downloadBtn.href = data.u;
+      downloadBtn.hidden = false;
+
+      let expiryTimer = null;
+      function updateExpiry() {
+        if (!data.e) return false;
+        const expMs = Date.parse(data.e);
+        if (!Number.isFinite(expMs)) return false;
+        const rem = expMs - Date.now();
+        expiryPill.hidden = false;
+        expiryPill.classList.toggle("is-expired", rem <= 0);
+        expiryPill.classList.toggle("is-soon", rem > 0 && rem < 3600000);
+        expiryText.textContent = rem <= 0 ? "Expired" : `Temporary · ${formatRemaining(rem)}`;
+        return rem <= 0;
+      }
+
+      if (updateExpiry()) {
+        downloadBtn.hidden = true;
+        renderState({
+          badge: "Link Expired",
+          danger: true,
+          title: "This temporary link has expired",
+          desc: "Temporary Choxieshoot links automatically expire after the time chosen by the sender. Ask them for a fresh link to view it again.",
+          directURL: data.u
+        });
+        return;
+      }
+      if (data.e) {
+        expiryTimer = setInterval(() => {
+          if (updateExpiry()) clearInterval(expiryTimer);
+        }, 30000);
+      }
+
+      const mediaCard = el("div", { class: "watch-media-card" });
+      let videoEl = null;
+
+      if (isVideo) {
+        videoEl = el("video", {
+          src: data.u,
+          controls: true,
+          playsinline: true,
+          preload: "metadata"
+        });
+        videoEl.addEventListener("error", () => {
+          renderState({
+            badge: "Unavailable",
+            danger: true,
+            title: "This video could not be loaded",
+            desc: "The temporary file may have expired on the host or your browser may block this codec.",
+            directURL: data.u
+          });
+        });
+        mediaCard.appendChild(videoEl);
+      } else {
+        const img = el("img", { src: data.u, alt: data.t });
+        img.addEventListener("click", () => {
+          mediaCard.classList.toggle("is-zoomed");
+        });
+        img.addEventListener("error", () => {
+          renderState({
+            badge: "Unavailable",
+            danger: true,
+            title: "This image could not be loaded",
+            desc: "The temporary file may have expired on the host or been removed.",
+            directURL: data.u
+          });
+        });
+        mediaCard.appendChild(img);
+      }
+
+      const nodes = [mediaCard];
+
+      if (isVideo && videoEl) {
+        const speeds = [0.75, 1, 1.25, 1.5, 2];
+        const speedBtns = speeds.map((sp) => {
+          const b = el("button", {
+            type: "button",
+            class: sp === 1 ? "btn btn-sm is-active" : "btn btn-sm",
+            text: `${sp}×`,
+            onClick: () => {
+              videoEl.playbackRate = sp;
+              speedBtns.forEach((x) => x.classList.toggle("is-active", x === b));
+            }
+          });
+          return b;
+        });
+
+        const volReadout = el("span", { class: "control-value", text: "100%" });
+        const volRange = el("input", {
+          class: "slider",
+          type: "range",
+          min: 0,
+          max: 100,
+          value: 100,
+          "aria-label": "Volume",
+          onInput: (e) => {
+            const v = Number(e.target.value);
+            videoEl.volume = v / 100;
+            videoEl.muted = v === 0;
+            volRange.style.setProperty("--pct", `${v}%`);
+            volReadout.textContent = `${v}%`;
+          }
+        });
+        videoEl.addEventListener("volumechange", () => {
+          const pct = videoEl.muted ? 0 : Math.round(videoEl.volume * 100);
+          volRange.value = String(pct);
+          volRange.style.setProperty("--pct", `${pct}%`);
+          volReadout.textContent = `${pct}%`;
+        });
+
+        const rightCluster = el("div", { class: "controls-cluster" }, [
+          el("div", { class: "volume-group" }, [
+            el("span", { class: "control-label", text: "Volume" }),
+            volRange,
+            volReadout
+          ])
+        ]);
+
+        if (document.pictureInPictureEnabled) {
+          rightCluster.appendChild(el("button", {
+            type: "button",
+            class: "btn btn-sm",
+            text: "PiP",
+            onClick: async () => {
+              try {
+                if (document.pictureInPictureElement) await document.exitPictureInPicture();
+                else await videoEl.requestPictureInPicture();
+              } catch {}
+            }
+          }));
+        }
+
+        rightCluster.appendChild(el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Fullscreen",
+          onClick: () => {
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            else if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+          }
+        }));
+
+        nodes.push(el("div", { class: "watch-controls-bar" }, [
+          el("div", { class: "controls-cluster" }, speedBtns),
+          rightCluster
+        ]));
+
+        window.addEventListener("keydown", (e) => {
+          if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+          if (e.key === " ") {
+            e.preventDefault();
+            if (videoEl.paused) videoEl.play().catch(() => {});
+            else videoEl.pause();
+          } else if (e.key === "j" || e.key === "J" || e.key === "ArrowLeft") {
+            videoEl.currentTime = Math.max(0, videoEl.currentTime - 5);
+          } else if (e.key === "l" || e.key === "L" || e.key === "ArrowRight") {
+            videoEl.currentTime = Math.min(videoEl.duration || Infinity, videoEl.currentTime + 5);
+          } else if (e.key === "m" || e.key === "M") {
+            videoEl.muted = !videoEl.muted;
+          } else if (e.key === "f" || e.key === "F") {
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            else if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+          }
+        });
+      }
+
+      const metaParts = [];
+      if (data.w > 0 && data.h > 0) metaParts.push(`${data.w} × ${data.h}`);
+      if (isVideo && data.d > 0) metaParts.push(formatClock(data.d));
+      if (data.p) metaParts.push(`Hosted on ${data.p}`);
+      if (data.e && Number.isFinite(Date.parse(data.e))) {
+        metaParts.push(formatRemaining(Date.parse(data.e) - Date.now()));
+      }
+
+      const metaEl = el("div", { class: "watch-meta" });
+      metaParts.forEach((part, idx) => {
+        if (idx > 0) metaEl.appendChild(el("span", { class: "meta-sep", text: "·" }));
+        metaEl.appendChild(el("span", { text: part }));
+      });
+
+      nodes.push(el("div", { class: "watch-info" }, [
+        el("h1", { class: "watch-title", text: data.t }),
+        metaEl
+      ]));
+
+      contentSection.replaceChildren(...nodes);
+
+      // Parse compact tuples [time, title] or {time, title}
+      const chapters = data.ch.map((item) => {
+        if (Array.isArray(item)) return { time: Number(item[0]) || 0, title: String(item[1] || "Chapter") };
+        if (item && typeof item === "object") return { time: Number(item.time) || 0, title: String(item.title || "Chapter") };
+        return null;
+      }).filter(Boolean);
+
+      const transcript = data.tr.map((item) => {
+        if (Array.isArray(item)) return { start: Number(item[0]) || 0, end: Number(item[1]) || 0, text: String(item[2] || "") };
+        if (item && typeof item === "object") return { start: Number(item.start) || 0, end: Number(item.end) || 0, text: String(item.text || "") };
+        return null;
+      }).filter((x) => x && x.text);
+
+      if (isVideo && (chapters.length > 0 || transcript.length > 0)) {
+        watchMain.classList.add("has-sidebar");
+        sidebar.hidden = false;
+        const sideNodes = [];
+
+        if (chapters.length > 0) {
+          sideNodes.push(el("h2", { class: "section-title", text: "Chapters" }));
+          const list = el("div", { class: "side-list" });
+          chapters.forEach((ch) => {
+            list.appendChild(el("button", {
+              type: "button",
+              class: "watch-side-btn",
+              onClick: () => {
+                if (videoEl) {
+                  videoEl.currentTime = ch.time;
+                  videoEl.play().catch(() => {});
+                }
+              }
+            }, [
+              el("span", { class: "time-jump", text: formatClock(ch.time) }),
+              el("span", { text: ch.title })
+            ]));
+          });
+          sideNodes.push(list);
+        }
+
+        if (chapters.length > 0 && transcript.length > 0) {
+          sideNodes.push(el("div", { class: "side-divider" }));
+        }
+
+        if (transcript.length > 0) {
+          sideNodes.push(el("h2", { class: "section-title", text: "Transcript" }));
+          const list = el("div", { class: "side-list" });
+          const trBtns = transcript.map((seg) => {
+            const btn = el("button", {
+              type: "button",
+              class: "watch-side-btn",
+              onClick: () => {
+                if (videoEl) {
+                  videoEl.currentTime = seg.start;
+                  videoEl.play().catch(() => {});
+                }
+              }
+            }, [
+              el("span", { class: "time-jump", text: formatClock(seg.start) }),
+              el("span", { text: seg.text })
+            ]);
+            list.appendChild(btn);
+            return { btn, seg };
+          });
+          sideNodes.push(list);
+          if (videoEl) {
+            videoEl.addEventListener("timeupdate", () => {
+              const t = videoEl.currentTime;
+              trBtns.forEach(({ btn, seg }) => {
+                btn.classList.toggle("is-active", t >= seg.start && t <= seg.end);
+              });
+            });
+          }
+        }
+
+        sidebar.replaceChildren(...sideNodes);
+      }
+    })();
+  </script>
+</body>
+</html>

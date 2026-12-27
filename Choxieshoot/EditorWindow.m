@@ -123,7 +123,7 @@ static const CGFloat kMinContentWidth = 640.0;
 
     NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, contentHeight)];
     container.wantsLayer = YES;
-    container.layer.backgroundColor = [CSTheme surface].CGColor;
+    container.layer.backgroundColor = [CSTheme canvasBackdrop].CGColor;
     self.contentView = container;
 
     self.headerBar = [[NSView alloc] initWithFrame:NSMakeRect(0, contentHeight - kHeaderHeight, contentWidth, kHeaderHeight)];
@@ -148,14 +148,15 @@ static const CGFloat kMinContentWidth = 640.0;
     self.headerSizeLabel.textColor = [CSTheme mutedText];
     [self.headerBar addSubview:self.headerSizeLabel];
 
-    self.headerStudioButton = [CSButton buttonWithTitle:@"Studio"
-                                                 symbol:@"macwindow"
-                                                   kind:CSButtonKindPlain
+    self.headerStudioButton = [CSButton buttonWithTitle:@"Open Studio"
+                                                 symbol:@"slider.horizontal.3"
+                                                   kind:CSButtonKindStudio
                                                  target:self
                                                  action:@selector(openInBrowserStudio:)];
     self.headerStudioButton.accentColor = [CSTheme accent];
+    self.headerStudioButton.hint = @"⌘B";
     self.headerStudioButton.symbolSize = 11.5;
-    self.headerStudioButton.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    self.headerStudioButton.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
     [self.headerStudioButton setAccessibilityLabel:@"Open in Browser Studio"];
     [self.headerBar addSubview:self.headerStudioButton];
 
@@ -1311,6 +1312,10 @@ static const CGFloat kMinContentWidth = 640.0;
 
 - (void)toolbarViewDidRequestShare:(ToolbarView *)toolbar {
     [self shareImage];
+}
+
+- (void)toolbarViewDidRequestStudio:(ToolbarView *)toolbar {
+    [self openInBrowserStudio:nil];
 }
 
 #pragma mark - NSWindowDelegate & Cleanup

@@ -1,9 +1,9 @@
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 
-CGFloat const CSRadiusSmall = 5.0;
-CGFloat const CSRadiusMedium = 7.0;
-CGFloat const CSRadiusLarge = 10.0;
+CGFloat const CSRadiusSmall = 6.0;
+CGFloat const CSRadiusMedium = 8.0;
+CGFloat const CSRadiusLarge = 12.0;
 
 static BOOL gDark = YES;
 
@@ -51,27 +51,29 @@ static NSColor *Ink(CGFloat dark, CGFloat light) {
     gDark = previous;
 }
 
-+ (NSColor *)accent { return Pick(0x2BC4AE, 0x178272); }
-+ (NSColor *)onAccent { return Pick(0x04211C, 0xFFFFFF); }
-+ (NSColor *)videoAccent { return Pick(0xFF7A59, 0xCF4526); }
-+ (NSColor *)onVideoAccent { return Pick(0x2B0D04, 0xFFFFFF); }
++ (NSColor *)accent { return Pick(0x20CBB3, 0x0E8473); }
++ (NSColor *)onAccent { return Pick(0x031D19, 0xFFFFFF); }
++ (NSColor *)videoAccent { return Pick(0xFF6B4A, 0xD44221); }
++ (NSColor *)onVideoAccent { return Pick(0x2B0A02, 0xFFFFFF); }
 + (NSColor *)danger { return Pick(0xF2555A, 0xC9303A); }
 + (NSColor *)success { return [self accent]; }
 + (NSColor *)warning { return Pick(0xF0B145, 0xA96F06); }
 
-+ (NSColor *)surface { return Pick(0x0F1413, 0xF4F7F6); }
-+ (NSColor *)controlSurface { return Pick(0x151B1A, 0xFFFFFF); }
-+ (NSColor *)elevatedSurface { return Pick(0x1C2422, 0xFFFFFF); }
-+ (NSColor *)pillSurface { return Ink(0.07, 0.055); }
-+ (NSColor *)hoverBackground { return Ink(0.12, 0.095); }
-+ (NSColor *)border { return Ink(0.13, 0.14); }
-+ (NSColor *)subtleBorder { return Ink(0.07, 0.08); }
-+ (NSColor *)text { return Pick(0xEFF4F3, 0x101615); }
-+ (NSColor *)mutedText { return Pick(0x9AA8A5, 0x55625F); }
-+ (NSColor *)selectedToolBackground { return [[self accent] colorWithAlphaComponent:gDark ? 0.18 : 0.13]; }
++ (NSColor *)surface { return Pick(0x0B0E0E, 0xF3F6F6); }
++ (NSColor *)canvasBackdrop { return Pick(0x070909, 0xE5EAE9); }
++ (NSColor *)controlSurface { return Pick(0x111515, 0xFFFFFF); }
++ (NSColor *)elevatedSurface { return Pick(0x171C1C, 0xFFFFFF); }
++ (NSColor *)pillSurface { return Ink(0.065, 0.05); }
++ (NSColor *)hoverBackground { return Ink(0.115, 0.088); }
++ (NSColor *)border { return Ink(0.135, 0.14); }
++ (NSColor *)subtleBorder { return Ink(0.075, 0.085); }
++ (NSColor *)specularHighlight { return Ink(0.09, 0.85); }
++ (NSColor *)text { return Pick(0xF2F6F5, 0x0E1413); }
++ (NSColor *)mutedText { return Pick(0x96A4A1, 0x52605D); }
++ (NSColor *)selectedToolBackground { return [[self accent] colorWithAlphaComponent:gDark ? 0.2 : 0.13]; }
 
-+ (NSColor *)hudSurface { return [Hex(0x121817) colorWithAlphaComponent:0.97]; }
-+ (NSColor *)hudBorder { return [NSColor colorWithWhite:1.0 alpha:0.14]; }
++ (NSColor *)hudSurface { return [Hex(0x0D1111) colorWithAlphaComponent:0.96]; }
++ (NSColor *)hudBorder { return [NSColor colorWithWhite:1.0 alpha:0.13]; }
 
 + (CGFloat)selectionDimAlpha { return 0.46; }
 

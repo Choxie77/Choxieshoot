@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Choxieshoot Browser Studio — photo editing, mockup framing, video transcription, timeline cuts, and shareable links.">
+  <meta name="description" content="Choxieshoot Studio — local browser editor for screenshots and screen recordings.">
   <title>Choxieshoot Studio</title>
   <link rel="stylesheet" href="/assets/tokens.css">
   <link rel="stylesheet" href="/assets/studio.css">
@@ -37,9 +37,10 @@
         document.body.appendChild(script);
       } catch (err) {
         root.innerHTML = "";
-        root.appendChild(el("div", {}, [
+        root.appendChild(el("div", { class: "empty-card" }, [
           el("h1", { class: "modal-title", text: "Session unavailable" }),
-          el("p", { class: "helper-note", text: err.message || "Could not load this Studio session." })
+          el("p", { class: "helper-note", text: err.message || "Could not load this Studio session." }),
+          el("a", { class: "btn btn-primary", href: "/", text: "Open Library" })
         ]));
       }
     })();

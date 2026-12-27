@@ -63,14 +63,25 @@ static NSTrackingArea *HoverArea(NSView *view) {
 
 - (NSColor *)accent { return self.accentColor ?: [CSTheme accent]; }
 
+- (CGFloat)hintPillWidth {
+    if (self.hint.length == 0) {
+        return 0.0;
+    }
+    NSFont *hintFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+    return ceil([self.hint sizeWithAttributes:@{NSFontAttributeName: hintFont}].width) + 10.0;
+}
+
 - (CGFloat)fittingWidth {
-    CGFloat width = 22.0;
+    CGFloat width = self.kind == CSButtonKindStudio ? 24.0 : 22.0;
     if (self.symbolName != nil) {
-        width += [CSTheme symbol:self.symbolName size:self.symbolSize weight:NSFontWeightMedium].size.width;
+        width += [CSTheme symbol:self.symbolName size:self.symbolSize weight:NSFontWeightSemibold].size.width;
     }
     if (self.title.length > 0) {
         width += [self.title sizeWithAttributes:@{NSFontAttributeName: self.font}].width;
         width += self.symbolName != nil ? 6.0 : 2.0;
+    }
+    if (self.hint.length > 0) {
+        width += [self hintPillWidth] + 7.0;
     }
     return ceil(width);
 }
@@ -78,26 +89,58 @@ static NSTrackingArea *HoverArea(NSView *view) {
 - (NSSize)intrinsicContentSize { return NSMakeSize([self fittingWidth], 28.0); }
 
 - (void)drawBackground {
+    NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:CSRadiusMedium yRadius:CSRadiusMedium];
     NSColor *fill = nil;
+    NSColor *stroke = nil;
+    CGFloat strokeW = 1.0;
+
     if (self.kind == CSButtonKindPrimary && self.isEnabled) {
         fill = [self accent];
         if (self.isHighlighted) {
             fill = [fill blendedColorWithFraction:0.18 ofColor:[NSColor blackColor]];
         } else if (self.hovered) {
-            fill = [fill blendedColorWithFraction:0.12 ofColor:[NSColor whiteColor]];
+            fill = [fill blendedColorWithFraction:0.10 ofColor:[NSColor whiteColor]];
         }
+        stroke = [[NSColor whiteColor] colorWithAlphaComponent:[CSTheme isDark] ? 0.18 : 0.22];
+    } else if (self.kind == CSButtonKindStudio && self.isEnabled) {
+        BOOL dark = [CSTheme isDark];
+        CGFloat alpha = self.isHighlighted ? (dark ? 0.36 : 0.26) : (self.hovered ? (dark ? 0.28 : 0.20) : (dark ? 0.20 : 0.14));
+        fill = [[self accent] colorWithAlphaComponent:alpha];
+        stroke = [[self accent] colorWithAlphaComponent:self.hovered ? 0.85 : 0.62];
+        strokeW = 1.25;
     } else if (self.active) {
         fill = [[self accent] colorWithAlphaComponent:self.hovered ? 0.26 : 0.18];
+        stroke = [[self accent] colorWithAlphaComponent:0.38];
     } else if (self.isHighlighted) {
         fill = [CSTheme border];
+        stroke = [CSTheme border];
     } else if (self.hovered && self.isEnabled) {
         fill = [CSTheme hoverBackground];
+        stroke = [CSTheme border];
     } else if (self.kind != CSButtonKindGhost) {
         fill = [CSTheme pillSurface];
+        stroke = [CSTheme subtleBorder];
     }
-    [fill setFill];
     if (fill != nil) {
-        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:CSRadiusMedium yRadius:CSRadiusMedium] fill];
+        [fill setFill];
+        [path fill];
+    }
+    if (fill != nil && (self.kind == CSButtonKindPlain || self.kind == CSButtonKindStudio || self.kind == CSButtonKindPrimary)) {
+        // Subtle specular top edge catching light like machined anodized aluminum.
+        NSBezierPath *topEdge = [NSBezierPath bezierPath];
+        CGFloat inset = CSRadiusMedium * 0.7;
+        CGFloat topY = self.isFlipped ? 1.5 : NSMaxY(self.bounds) - 1.5;
+        [topEdge moveToPoint:NSMakePoint(inset, topY)];
+        [topEdge lineToPoint:NSMakePoint(NSWidth(self.bounds) - inset, topY)];
+        topEdge.lineWidth = 1.0;
+        [[[NSColor whiteColor] colorWithAlphaComponent:(self.kind == CSButtonKindPrimary ? 0.28 : ([CSTheme isDark] ? 0.08 : 0.5))] setStroke];
+        [topEdge stroke];
+    }
+    if (stroke != nil) {
+        path.lineWidth = strokeW;
+        [stroke setStroke];
+        [path stroke];
     }
 }
 
@@ -105,6 +148,10 @@ static NSTrackingArea *HoverArea(NSView *view) {
     NSColor *color = [CSTheme text];
     if (self.kind == CSButtonKindPrimary && self.isEnabled) {
         color = self.onAccentColor ?: [CSTheme onAccent];
+    } else if (self.kind == CSButtonKindStudio && self.isEnabled) {
+        color = [CSTheme isDark]
+            ? [[self accent] blendedColorWithFraction:0.22 ofColor:[NSColor whiteColor]]
+            : [self accent];
     } else if (self.active) {
         color = [self accent];
     }
@@ -119,15 +166,21 @@ static NSTrackingArea *HoverArea(NSView *view) {
     [self drawBackground];
 
     NSColor *color = [self foreground];
+    NSFontWeight symWeight = (self.kind == CSButtonKindStudio) ? NSFontWeightSemibold : NSFontWeightMedium;
     NSImage *icon = self.symbolName != nil
-        ? [CSTheme tintedSymbol:self.symbolName pointSize:self.symbolSize weight:NSFontWeightMedium color:color]
+        ? [CSTheme tintedSymbol:self.symbolName pointSize:self.symbolSize weight:symWeight color:color]
         : nil;
-    NSDictionary *attributes = TextAttributes(self.font, color);
+    NSFont *drawFont = (self.kind == CSButtonKindStudio)
+        ? [NSFont systemFontOfSize:self.font.pointSize weight:NSFontWeightSemibold]
+        : self.font;
+    NSDictionary *attributes = TextAttributes(drawFont, color);
     NSSize textSize = self.title.length > 0 ? [self.title sizeWithAttributes:attributes] : NSZeroSize;
     CGFloat gap = (icon != nil && textSize.width > 0) ? 6.0 : 0.0;
+    CGFloat hintW = [self hintPillWidth];
+    CGFloat hintGap = hintW > 0.0 ? 7.0 : 0.0;
     // In a list the icons share a column, so the words line up.
     CGFloat iconWidth = (self.alignsLeft && icon != nil) ? MAX(18.0, icon.size.width) : icon.size.width;
-    CGFloat contentWidth = iconWidth + gap + textSize.width;
+    CGFloat contentWidth = iconWidth + gap + textSize.width + hintGap + hintW;
     CGFloat x = self.alignsLeft ? 11.0 : floor((NSWidth(self.bounds) - contentWidth) / 2.0);
 
     if (icon != nil) {
@@ -138,13 +191,23 @@ static NSTrackingArea *HoverArea(NSView *view) {
     if (textSize.width > 0) {
         [self.title drawAtPoint:NSMakePoint(x + iconWidth + gap, baselineY) withAttributes:attributes];
     }
-    if (self.hint.length > 0) {
-        NSColor *hintColor = self.kind == CSButtonKindPrimary ? [color colorWithAlphaComponent:0.72] : [CSTheme mutedText];
-        NSDictionary *hintAttributes = TextAttributes([NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium], hintColor);
-        NSSize hintSize = [self.hint sizeWithAttributes:hintAttributes];
-        [self.hint drawAtPoint:NSMakePoint(NSWidth(self.bounds) - hintSize.width - 11.0,
-                                           round((NSHeight(self.bounds) - hintSize.height) / 2.0))
-                withAttributes:hintAttributes];
+    if (hintW > 0.0) {
+        NSFont *hintFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+        CGFloat pillX = self.alignsLeft ? (NSWidth(self.bounds) - hintW - 9.0) : (x + iconWidth + gap + textSize.width + hintGap);
+        CGFloat pillH = 18.0;
+        NSRect pillRect = NSMakeRect(round(pillX), floor((NSHeight(self.bounds) - pillH) / 2.0), hintW, pillH);
+        NSColor *pillFill = self.kind == CSButtonKindStudio
+            ? [[self accent] colorWithAlphaComponent:[CSTheme isDark] ? 0.22 : 0.14]
+            : [CSTheme pillSurface];
+        NSColor *hintColor = self.kind == CSButtonKindPrimary
+            ? [color colorWithAlphaComponent:0.82]
+            : (self.kind == CSButtonKindStudio ? color : [CSTheme mutedText]);
+        [pillFill setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:pillRect xRadius:4.0 yRadius:4.0] fill];
+        NSSize hintSize = [self.hint sizeWithAttributes:@{NSFontAttributeName: hintFont}];
+        [self.hint drawAtPoint:NSMakePoint(round(NSMidX(pillRect) - hintSize.width / 2.0),
+                                           round(NSMidY(pillRect) - hintSize.height / 2.0))
+                withAttributes:TextAttributes(hintFont, hintColor)];
     }
 }
 
@@ -375,15 +438,26 @@ static NSTrackingArea *HoverArea(NSView *view) {
 }
 
 - (void)drawContents {
+    NSRect trackRect = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:trackRect xRadius:CSRadiusMedium yRadius:CSRadiusMedium];
     [[CSTheme pillSurface] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:CSRadiusMedium yRadius:CSRadiusMedium] fill];
+    [trackPath fill];
+    [[CSTheme subtleBorder] setStroke];
+    [trackPath stroke];
     NSColor *accent = self.accentColor ?: [CSTheme accent];
     for (NSInteger i = 0; i < (NSInteger)self.labels.count; i++) {
         NSRect rect = [self rectForIndex:i];
         BOOL selected = (i == self.selectedIndex);
         if (selected || i == _hoverIndex) {
-            [(selected ? [accent colorWithAlphaComponent:0.2] : [CSTheme pillSurface]) setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2.0, 2.0) xRadius:CSRadiusSmall yRadius:CSRadiusSmall] fill];
+            NSRect pill = NSInsetRect(rect, 2.5, 2.5);
+            NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:CSRadiusSmall yRadius:CSRadiusSmall];
+            [(selected ? [CSTheme elevatedSurface] : [[CSTheme hoverBackground] colorWithAlphaComponent:0.65]) setFill];
+            [pillPath fill];
+            if (selected) {
+                [[accent colorWithAlphaComponent:[CSTheme isDark] ? 0.35 : 0.32] setStroke];
+                pillPath.lineWidth = 1.0;
+                [pillPath stroke];
+            }
         }
         NSDictionary *attributes = TextAttributes([self font], selected ? accent : [CSTheme mutedText]);
         NSString *label = self.labels[(NSUInteger)i];
@@ -411,8 +485,9 @@ static NSTrackingArea *HoverArea(NSView *view) {
 @implementation CSToastView
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (void)drawRect:(NSRect)dirtyRect {
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
-                                                         xRadius:CSRadiusMedium yRadius:CSRadiusMedium];
+    NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
+                                                         xRadius:15.0 yRadius:15.0];
     [[CSTheme elevatedSurface] setFill];
     [path fill];
     [[CSTheme border] setStroke];
@@ -420,7 +495,7 @@ static NSTrackingArea *HoverArea(NSView *view) {
     NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
     style.alignment = NSTextAlignmentCenter;
     style.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self.message drawInRect:NSInsetRect(self.bounds, 12.0, 7.0) withAttributes:@{
+    [self.message drawInRect:NSInsetRect(self.bounds, 14.0, 7.0) withAttributes:@{
         NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
         NSForegroundColorAttributeName: [CSTheme text],
         NSParagraphStyleAttributeName: style

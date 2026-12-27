@@ -185,10 +185,10 @@ static NSString *Clock(NSTimeInterval seconds) {
     self.title = @"Video";
     self.titlebarAppearsTransparent = YES;
     self.titleVisibility = NSWindowTitleHidden;
-    self.contentMinSize = NSMakeSize(820.0, 460.0);
+    self.contentMinSize = NSMakeSize(860.0, 460.0);
     self.releasedWhenClosed = NO;
     self.movableByWindowBackground = YES;
-    self.backgroundColor = [CSTheme surface];
+    self.backgroundColor = [CSTheme canvasBackdrop];
     self.delegate = self;
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     [self buildInterface];
@@ -330,9 +330,11 @@ static NSString *Clock(NSTimeInterval seconds) {
                         about:@"New recording" shortcut:@"⌘N" explanation:@"Closes this video and picks a new area to record."];
     _openButton = [self button:@"Open…" symbol:nil kind:CSButtonKindGhost action:@selector(openVideo:)
                          about:@"Open a video" shortcut:@"⌘O" explanation:@"Edits an MP4 or MOV from your Mac. You can also drop a file on this window."];
-    _studioButton = [self button:@"Studio" symbol:@"macwindow" kind:CSButtonKindPlain action:@selector(openInBrowserStudio:)
+    _studioButton = [self button:@"Open Studio" symbol:@"slider.horizontal.3" kind:CSButtonKindStudio action:@selector(openInBrowserStudio:)
                            about:@"Open in Browser Studio" shortcut:@"⌘B"
-                     explanation:@"Opens transcription, captions, silence cuts, zoom keyframes, framing, and shareable links in your browser."];
+                     explanation:@"Opens motion-blur zooms, studio backdrops, cinematic looks, transcription, captions, silence cuts, and share links in your browser."];
+    _studioButton.hint = @"⌘B";
+    _studioButton.symbolSize = 12.0;
     _frameButton = [self button:@"Copy frame" symbol:@"camera" kind:CSButtonKindPlain action:@selector(copyFrame:)
                           about:@"Copy this frame" shortcut:@"⇧⌘C" explanation:@"Puts the frame on screen on the clipboard as an image, with crop and rotation applied."];
     _gifButton = [self button:@"GIF" symbol:nil kind:CSButtonKindPlain action:@selector(gifClicked:)

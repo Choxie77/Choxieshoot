@@ -11,13 +11,15 @@
 <body>
   <div id="watch-root" class="watch-page">
     <header class="watch-header">
-      <div class="topbar-group">
-        <span class="brand-mark" id="watch-brand">Choxieshoot</span>
-      </div>
-      <div class="topbar-group">
-        <button type="button" class="btn btn-ghost btn-icon" id="watch-theme" aria-label="Toggle theme"></button>
-        <button type="button" class="btn" id="watch-copy">Copy link</button>
-        <a class="btn btn-primary" id="watch-download" href="#" download>Download</a>
+      <div class="watch-header-inner">
+        <div class="topbar-group">
+          <span class="brand-mark" id="watch-brand">Choxieshoot</span>
+        </div>
+        <div class="topbar-group">
+          <button type="button" class="btn btn-ghost btn-icon" id="watch-theme" data-tip="Toggle light / dark" aria-label="Toggle theme"></button>
+          <button type="button" class="btn" id="watch-copy">Copy link</button>
+          <a class="btn btn-primary" id="watch-download" href="#" download>Download</a>
+        </div>
       </div>
     </header>
     <main class="watch-main" id="watch-main">
@@ -132,6 +134,9 @@
               ]));
             });
             side.appendChild(chList);
+          }
+          if (chapters.length > 0 && transcript.length > 0) {
+            side.appendChild(el("div", { class: "watch-section-divider" }));
           }
           if (transcript.length > 0) {
             side.appendChild(el("h2", { class: "section-title", text: "Transcript" }));

@@ -119,7 +119,7 @@ static void OnMain(dispatch_block_t block) {
     CSRenderPlan *plan = [[CSRenderPlan alloc] init];
     NSArray<AVAssetTrack *> *audio = edit.muted ? @[] : [asset tracksWithMediaType:AVMediaTypeAudio];
     BOOL dropsAudio = edit.muted && [asset tracksWithMediaType:AVMediaTypeAudio].count > 0;
-    CGFloat volume = MIN(MAX(edit.volume, 0.0), 1.0);
+    CGFloat volume = MIN(MAX(edit.volume, 0.0), 2.0);
     BOOL volumeChanged = !edit.muted && audio.count > 0 && fabs(volume - 1.0) >= 0.01;
     // Two audio tracks (system + microphone) must be mixed, since most players only play the first.
     plan.isUntouched = cutsNothing && cropsNothing && rotation == 0 && fabs(speed - 1.0) < 0.01 && !dropsAudio && !volumeChanged && audio.count < 2;

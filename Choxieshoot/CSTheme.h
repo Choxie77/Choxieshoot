@@ -29,12 +29,14 @@ FOUNDATION_EXPORT CGFloat const CSRadiusLarge;
 + (NSColor *)warning;           ///< Paused, or needs attention
 
 + (NSColor *)surface;           ///< Window body
++ (NSColor *)canvasBackdrop;    ///< Deep darkroom backdrop behind edited media
 + (NSColor *)controlSurface;    ///< Header and toolbar strips
 + (NSColor *)elevatedSurface;   ///< Popovers, cards, toasts
 + (NSColor *)pillSurface;       ///< Fill of a resting control
 + (NSColor *)hoverBackground;
 + (NSColor *)border;
 + (NSColor *)subtleBorder;
++ (NSColor *)specularHighlight; ///< Top inner edge catching light on machined surfaces
 + (NSColor *)text;
 + (NSColor *)mutedText;
 + (NSColor *)selectedToolBackground;

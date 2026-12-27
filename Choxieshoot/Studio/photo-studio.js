@@ -3,19 +3,24 @@
   "use strict";
 
   const {
-    Icons, el, showToast, toggleTheme, API, openShareModal, openShortcutsModal,
+    Icons, STUDIO_BACKDROPS, drawStudioBackdrop, extractDominantColors,
+    el, showToast, toggleTheme, API, openShareModal, openShortcutsModal,
     triggerDownload, createSliderRow, createSwitchRow, createSegments
   } = window.CSStudio;
 
   const COLOR_LOOKS = [
-    { id: "original", name: "Original", chip: "linear-gradient(135deg,#2d3836,#6d857f)", vals: {} },
-    { id: "crisp", name: "Crisp UI", chip: "linear-gradient(135deg,#1d2d2a,#2bc4ae)", vals: { contrast: 16, sharpen: 38, saturation: 8, exposure: 4 } },
-    { id: "matte", name: "Editorial Matte", chip: "linear-gradient(135deg,#3f3d39,#b8afa2)", vals: { contrast: -10, shadows: 22, saturation: -18, warmth: 12, grain: 14 } },
-    { id: "noir", name: "Noir Mono", chip: "linear-gradient(135deg,#141414,#a8a8a8)", vals: { saturation: -100, contrast: 28, shadows: -12, vignette: 24 } },
-    { id: "warm", name: "Warm Film", chip: "linear-gradient(135deg,#5a3a26,#f2b880)", vals: { warmth: 26, contrast: 8, saturation: 6, vignette: 18, grain: 16 } },
-    { id: "cool", name: "Cool Studio", chip: "linear-gradient(135deg,#1d2e38,#6ea8c9)", vals: { warmth: -22, contrast: 14, highlights: 10, sharpen: 20 } },
-    { id: "high", name: "High Contrast", chip: "linear-gradient(135deg,#0f1413,#eef4f2)", vals: { contrast: 42, exposure: 6, saturation: 10, sharpen: 24 } },
-    { id: "vivid", name: "Vivid", chip: "linear-gradient(135deg,#1c4d44,#ff7a59)", vals: { saturation: 34, contrast: 14, brightness: 4, sharpen: 16 } }
+    { id: "original", name: "Original", chip: "linear-gradient(135deg,#252c2b,#71807d)", vals: {} },
+    { id: "crisp", name: "Crisp UI", chip: "linear-gradient(135deg,#0f2d29,#20cbb3)", vals: { contrast: 16, sharpen: 38, clarity: 22, saturation: 8, exposure: 4 } },
+    { id: "matte", name: "Editorial", chip: "linear-gradient(135deg,#3b3935,#b8afa2)", vals: { contrast: -10, shadows: 22, fade: 28, saturation: -18, warmth: 12, grain: 14 } },
+    { id: "tealamber", name: "Teal & Amber", chip: "linear-gradient(135deg,#0e3d40,#e88d4f)", vals: { contrast: 18, saturation: 14, splitStrength: 34, splitShadow: "#0e4f54", splitHighlight: "#f0a060" } },
+    { id: "warm", name: "Warm Film", chip: "linear-gradient(135deg,#5a3a26,#f2b880)", vals: { warmth: 26, contrast: 8, fade: 14, saturation: 6, vignette: 18, grain: 16 } },
+    { id: "cool", name: "Cool Studio", chip: "linear-gradient(135deg,#1d2e38,#6ea8c9)", vals: { warmth: -22, contrast: 14, highlights: 10, clarity: 16, sharpen: 20 } },
+    { id: "noir", name: "Noir Mono", chip: "linear-gradient(135deg,#101111,#a8b0ae)", vals: { saturation: -100, contrast: 32, shadows: -12, clarity: 24, vignette: 26, grain: 14 } },
+    { id: "velvet", name: "Velvet", chip: "linear-gradient(135deg,#1b1718,#c95f44)", vals: { contrast: 28, fade: 18, highlights: -14, shadows: -8, saturation: 8, vignette: 22 } },
+    { id: "golden", name: "Golden Hour", chip: "linear-gradient(135deg,#522d14,#f7b754)", vals: { warmth: 36, exposure: 6, saturation: 20, splitStrength: 24, splitShadow: "#3b2318", splitHighlight: "#ffd28a" } },
+    { id: "duomint", name: "Seafoam Duo", chip: "linear-gradient(135deg,#0a2b29,#53dec9)", vals: { saturation: -55, contrast: 22, splitStrength: 55, splitShadow: "#092c29", splitHighlight: "#74ebd8" } },
+    { id: "portra", name: "Portra", chip: "linear-gradient(135deg,#4d3d33,#d9b498)", vals: { warmth: 12, highlights: -12, shadows: 18, fade: 16, saturation: -4, grain: 12 } },
+    { id: "highkey", name: "High Key", chip: "linear-gradient(135deg,#99a8a6,#f4f7f6)", vals: { exposure: 18, brightness: 12, contrast: 8, shadows: 24, saturation: -8 } }
   ];
 
   const BACKDROPS = [
@@ -47,7 +52,9 @@
     { id: "rect", icon: "rect", label: "Rectangle (R)" },
     { id: "ellipse", icon: "ellipse", label: "Ellipse (E)" },
     { id: "text", icon: "text", label: "Text (T)" },
+    { id: "callout", icon: "callout", label: "Speech Callout (C)" },
     { id: "step", icon: "step", label: "Numbered Step (N)" },
+    { id: "loupe", icon: "loupe", label: "Magnifier Loupe (M)" },
     { id: "redact", icon: "redact", label: "Redact Pixelate / Blur (P)" },
     { id: "spotlight", icon: "spotlight", label: "Spotlight Focus (S)" },
     { id: "crop", icon: "crop", label: "Crop (K)" },
@@ -55,12 +62,34 @@
     { id: "eraser", icon: "eraser", label: "Eraser (X)" }
   ];
 
-  const SWATCHES = ["#FF5E57", "#FF9F43", "#FECA57", "#2BC4AE", "#48DBFB", "#FFFFFF", "#101615"];
+  const SWATCHES = ["#FF6B4A", "#F0B145", "#FECA57", "#20CBB3", "#48DBFB", "#FFFFFF", "#0B0E0E"];
 
   const DEFAULT_ADJ = {
     exposure: 0, brightness: 0, contrast: 0, highlights: 0, shadows: 0,
-    saturation: 0, warmth: 0, hue: 0, sharpen: 0, vignette: 0, grain: 0, blur: 0
+    saturation: 0, warmth: 0, hue: 0, clarity: 0, fade: 0, sharpen: 0,
+    vignette: 0, grain: 0, blur: 0,
+    splitStrength: 0, splitShadow: "#0E4F54", splitHighlight: "#F0A060",
+    curve: [0, 0.25, 0.5, 0.75, 1]
   };
+
+  function buildCurveLUT(pts) {
+    const p = Array.isArray(pts) && pts.length === 5 ? pts : [0, 0.25, 0.5, 0.75, 1];
+    const lut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      const seg = Math.min(3, Math.floor(t * 4));
+      const u = t * 4 - seg;
+      const y0 = p[Math.max(0, seg - 1)];
+      const y1 = p[seg];
+      const y2 = p[seg + 1];
+      const y3 = p[Math.min(4, seg + 2)];
+      // Catmull-Rom smooth spline
+      const u2 = u * u, u3 = u2 * u;
+      const y = 0.5 * ((2 * y1) + (-y0 + y2) * u + (2 * y0 - 5 * y1 + 4 * y2 - y3) * u2 + (-y0 + 3 * y1 - 3 * y2 + y3) * u3);
+      lut[i] = Math.max(0, Math.min(255, Math.round(y * 255)));
+    }
+    return lut;
+  }
 
   function cloneState(s) {
     return JSON.parse(JSON.stringify(s));
@@ -72,21 +101,25 @@
 
   window.mountPhotoStudio = function (root, session) {
     const state = {
-      adj: { ...DEFAULT_ADJ },
+      adj: cloneState(DEFAULT_ADJ),
       look: "original",
       frame: {
-        aspect: "auto", padding: 0, radius: 0, shadow: 36,
-        chrome: "none", tiltX: 0, tiltY: 0, backdrop: "transparent", customColor: "#2BC4AE"
+        aspect: "auto", padding: 0, radius: 0, shadow: 42,
+        chrome: "none", chromeTitle: session.title || "Screenshot", chromeURL: "choxieshoot.local",
+        tiltX: 0, tiltY: 0, backdrop: "none",
+        customColor: "#20CBB3", gradA: "#0B3A35", gradB: "#20CBB3", gradAngle: 135,
+        bgBlur: 0, bgDim: 0
       },
       transform: { rotation: 0, straighten: 0, flipH: false, flipV: false, crop: null },
       layers: [],
       baseVisible: true,
       baseOpacity: 1,
       tool: "select",
-      color: "#2BC4AE",
+      color: "#20CBB3",
       strokeWidth: 4,
       fillShape: false,
       redactMode: "pixelate",
+      loupeZoom: 2.5,
       textSize: 28,
       textBold: true,
       textPill: true,
@@ -100,6 +133,9 @@
       exportQuality: 0.92,
       exportScale: 1
     };
+
+    let customBgImage = null;
+    let autoColors = ["#0B3A35", "#20CBB3"];
 
     const undoStack = [];
     const redoStack = [];
@@ -179,7 +215,7 @@
         } catch { showToast("Clipboard copy blocked — use Save instead.", true); }
       }
     });
-    const themeBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Toggle theme", "data-tip": "Switch light / dark theme", onClick: () => { toggleTheme(); syncThemeIcon(); } });
+    const themeBtn = el("button", { class: "btn btn-ghost btn-icon", "aria-label": "Toggle theme", "data-tip": "Toggle light / dark", onClick: () => { toggleTheme(); syncThemeIcon(); syncInspectorUI(); } });
     const shareBtn = el("button", { class: "btn", html: `${Icons.share}<span>Share</span>`, onClick: openShare });
     const exportBtn = el("button", { class: "btn btn-primary", html: `${Icons.save}<span>Save</span>`, onClick: () => { state.activeTab = "export"; syncTabs(); } });
 
@@ -195,7 +231,8 @@
 
     const topbar = el("header", { class: "topbar" }, [
       el("div", { class: "topbar-group" }, [
-        el("span", { class: "brand-mark", html: `${Icons.aperture}<span>Studio</span>` }),
+        el("a", { class: "nav-back-link", href: "/", html: `${Icons.arrowLeft}<span>Library</span>` }),
+        el("span", { class: "brand-mark", html: `${Icons.aperture}<span>Photo Studio</span>` }),
         el("span", { class: "bar-divider" }),
         titleInput,
         dimReadout
@@ -210,8 +247,8 @@
     // Tool Rail
     const railBtns = {};
     const rail = el("nav", { class: "tool-rail", "aria-label": "Editing tools" });
+    const sepAfter = new Set([0, 5, 9, 11]);
     TOOLS.forEach((t, idx) => {
-      if (idx === 10) rail.appendChild(el("span", { class: "rail-sep" }));
       const b = el("button", {
         type: "button",
         class: t.id === state.tool ? "rail-btn is-active" : "rail-btn",
@@ -222,6 +259,7 @@
       });
       railBtns[t.id] = b;
       rail.appendChild(b);
+      if (sepAfter.has(idx)) rail.appendChild(el("span", { class: "rail-sep" }));
     });
 
     function setTool(id) {
@@ -237,12 +275,12 @@
     const optStrip = el("div", { class: "tool-options-strip" });
     function renderToolOptions() {
       optStrip.innerHTML = "";
-      if (["brush", "highlighter", "arrow", "rect", "ellipse", "text", "step"].includes(state.tool)) {
+      if (["brush", "highlighter", "arrow", "rect", "ellipse", "text", "callout", "step"].includes(state.tool)) {
         const sw = el("div", { class: "swatch-row" });
         SWATCHES.forEach((c) => {
           sw.appendChild(el("button", {
             type: "button",
-            class: state.color.toLowerCase() === c.toLowerCase() ? "swatch is-active" : "swatch",
+            class: state.color.toLowerCase() === c.toLowerCase() ? "color-dot is-active" : "color-dot",
             style: { backgroundColor: c },
             "aria-label": `Color ${c}`,
             onClick: () => { state.color = c; renderToolOptions(); }
@@ -307,25 +345,35 @@
           optStrip.appendChild(el("button", { class: "btn btn-sm", text: "Reset crop", onClick: () => { pushHistory(); state.transform.crop = null; activeCropDraft = null; filteredDirty = true; scheduleRender(); renderToolOptions(); } }));
         }
       }
+      if (state.tool === "loupe") {
+        optStrip.appendChild(el("span", { class: "control-label", text: "Magnification" }));
+        optStrip.appendChild(createSegments([
+          { label: "2×", value: 2 },
+          { label: "2.5×", value: 2.5 },
+          { label: "3×", value: 3 }
+        ], state.loupeZoom, (v) => { state.loupeZoom = v; }));
+        optStrip.appendChild(el("span", { class: "helper-note", text: "Drag to place a magnified lens over any detail." }));
+      }
       if (state.tool === "dropper") {
         const hex = state.color.toUpperCase();
         const r = parseInt(hex.slice(1, 3), 16) || 0;
         const g = parseInt(hex.slice(3, 5), 16) || 0;
         const b = parseInt(hex.slice(5, 7), 16) || 0;
         optStrip.appendChild(el("div", { class: "eyedropper-readout" }, [
-          el("span", { class: "preset-chip", style: { background: hex } }),
-          el("span", { text: `${hex}   rgb(${r}, ${g}, ${b})` })
+          el("span", { class: "eyedropper-swatch", style: { background: hex } }),
+          el("span", { text: `${hex}  rgb(${r}, ${g}, ${b})` })
         ]));
         optStrip.appendChild(el("span", { class: "bar-divider" }));
         optStrip.appendChild(el("span", { class: "helper-note", text: "Click any pixel to copy its HEX color." }));
       }
       if (optStrip.children.length === 0) {
         const tipMap = {
-          select: "Drag layers to move. Use Arrow keys to nudge (Shift = 10px), Delete to remove.",
-          spotlight: "Drag to highlight a focus area while dimming the rest of the screenshot.",
+          select: "Drag layers to move. Arrow keys nudge (Shift = 10px), Delete removes.",
+          spotlight: "Drag to highlight a focus area while dimming the rest.",
+          callout: "Click to place a speech bubble callout with editable text.",
           eraser: "Click or drag across drawn layers to remove them."
         };
-        optStrip.appendChild(el("span", { class: "helper-note", text: tipMap[state.tool] || "Pick a tool from the left rail to edit." }));
+        optStrip.appendChild(el("span", { class: "helper-note", text: tipMap[state.tool] || "Pick a tool from the dock to edit." }));
       }
     }
 
@@ -415,22 +463,119 @@
       else buildExportTab();
     }
 
+    function buildCurveEditor() {
+      const cv = el("canvas", { class: "curve-canvas", width: 276, height: 156 });
+      const cc = cv.getContext("2d");
+      const pts = Array.isArray(state.adj.curve) && state.adj.curve.length === 5 ? state.adj.curve : [0, 0.25, 0.5, 0.75, 1];
+      state.adj.curve = pts;
+      const pad = 12;
+
+      const draw = () => {
+        const w = cv.width, h = cv.height;
+        const pw = w - pad * 2, ph = h - pad * 2;
+        const cs = getComputedStyle(document.documentElement);
+        const accentCol = (cs.getPropertyValue("--accent") || "#20CBB3").trim();
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        const gridCol = isLight ? "rgba(12,20,19,0.09)" : "rgba(255,255,255,0.07)";
+        const diagCol = isLight ? "rgba(12,20,19,0.20)" : "rgba(255,255,255,0.16)";
+        const dotFill = isLight ? "#FBFCFC" : "#FFFFFF";
+
+        cc.clearRect(0, 0, w, h);
+        cc.strokeStyle = gridCol;
+        cc.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          cc.beginPath(); cc.moveTo(pad + (pw * i) / 4, pad); cc.lineTo(pad + (pw * i) / 4, pad + ph); cc.stroke();
+          cc.beginPath(); cc.moveTo(pad, pad + (ph * i) / 4); cc.lineTo(pad + pw, pad + (ph * i) / 4); cc.stroke();
+        }
+        cc.strokeStyle = diagCol;
+        cc.setLineDash([4, 4]);
+        cc.beginPath(); cc.moveTo(pad, pad + ph); cc.lineTo(pad + pw, pad); cc.stroke();
+        cc.setLineDash([]);
+
+        const lut = buildCurveLUT(pts);
+        // Subtle area wash under spline
+        cc.beginPath();
+        cc.moveTo(pad, pad + ph);
+        for (let i = 0; i < 256; i++) {
+          cc.lineTo(pad + (i / 255) * pw, pad + ph - (lut[i] / 255) * ph);
+        }
+        cc.lineTo(pad + pw, pad + ph);
+        cc.closePath();
+        cc.fillStyle = isLight ? "rgba(14,132,115,0.10)" : "rgba(32,203,179,0.12)";
+        cc.fill();
+
+        cc.strokeStyle = accentCol;
+        cc.lineWidth = 2;
+        cc.beginPath();
+        for (let i = 0; i < 256; i++) {
+          const x = pad + (i / 255) * pw;
+          const y = pad + ph - (lut[i] / 255) * ph;
+          if (i === 0) cc.moveTo(x, y); else cc.lineTo(x, y);
+        }
+        cc.stroke();
+        for (let i = 0; i < 5; i++) {
+          const hx = pad + (i / 4) * pw;
+          const hy = pad + ph - pts[i] * ph;
+          cc.fillStyle = dotFill;
+          cc.beginPath(); cc.arc(hx, hy, 5, 0, Math.PI * 2); cc.fill();
+          cc.strokeStyle = accentCol;
+          cc.lineWidth = 2;
+          cc.stroke();
+        }
+      };
+      draw();
+
+      let dragIdx = -1;
+      const updateAt = (e) => {
+        if (dragIdx < 0) return;
+        const r = cv.getBoundingClientRect();
+        const py = (e.clientY - r.top) / Math.max(1, r.height) * cv.height;
+        const ny = Math.max(0, Math.min(1, 1 - (py - pad) / (cv.height - pad * 2)));
+        pts[dragIdx] = Number(ny.toFixed(3));
+        state.look = "custom";
+        filteredDirty = true;
+        draw();
+        scheduleRender();
+      };
+      cv.addEventListener("pointerdown", (e) => {
+        const r = cv.getBoundingClientRect();
+        const nx = (e.clientX - r.left) / Math.max(1, r.width);
+        let best = 0, bestD = 9;
+        for (let i = 0; i < 5; i++) {
+          const d = Math.abs(nx - i / 4);
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        dragIdx = best;
+        cv.setPointerCapture(e.pointerId);
+        updateAt(e);
+      });
+      cv.addEventListener("pointermove", updateAt);
+      cv.addEventListener("pointerup", () => { if (dragIdx >= 0) { dragIdx = -1; pushHistory(); } });
+      return el("div", { class: "curve-box" }, [
+        el("div", { class: "section-head" }, [
+          el("span", { class: "control-label", text: "Tone curve (5-point)" }),
+          el("button", { class: "btn btn-ghost btn-sm", text: "Reset", onClick: () => { pushHistory(); state.adj.curve = [0, 0.25, 0.5, 0.75, 1]; pts.splice(0, 5, 0, 0.25, 0.5, 0.75, 1); filteredDirty = true; draw(); scheduleRender(); } })
+        ]),
+        cv
+      ]);
+    }
+
     function buildAdjustTab() {
       const lookGrid = el("div", { class: "preset-grid" });
       COLOR_LOOKS.forEach((look) => {
         lookGrid.appendChild(el("button", {
           type: "button",
-          class: state.look === look.id ? "preset-btn is-active" : "preset-btn",
+          class: state.look === look.id ? "preset-chip is-active" : "preset-chip",
           onClick: () => {
             pushHistory();
             state.look = look.id;
-            state.adj = { ...DEFAULT_ADJ, ...look.vals };
+            state.adj = cloneState({ ...DEFAULT_ADJ, ...look.vals });
             filteredDirty = true;
             syncInspectorUI();
             scheduleRender();
           }
         }, [
-          el("span", { class: "preset-chip", style: { background: look.chip } }),
+          el("span", { class: "preset-swatch", style: { background: look.chip } }),
           el("span", { text: look.name })
         ]));
       });
@@ -439,22 +584,27 @@
           el("h3", { class: "section-title", text: "Color looks" }),
           el("button", {
             class: "btn btn-ghost btn-sm", text: "Reset all",
-            onClick: () => { pushHistory(); state.look = "original"; state.adj = { ...DEFAULT_ADJ }; filteredDirty = true; syncInspectorUI(); scheduleRender(); }
+            onClick: () => { pushHistory(); state.look = "original"; state.adj = cloneState(DEFAULT_ADJ); filteredDirty = true; syncInspectorUI(); scheduleRender(); }
           })
         ]),
         lookGrid
       ]));
 
-      const lightSec = el("div", { class: "inspector-section" }, [el("h3", { class: "section-title", text: "Light & tone" })]);
+      const lightSec = el("div", { class: "inspector-section" }, [
+        el("h3", { class: "section-title", text: "Light & tone" }),
+        buildCurveEditor()
+      ]);
       [
         ["exposure", "Exposure", -100, 100],
         ["brightness", "Brightness", -100, 100],
         ["contrast", "Contrast", -100, 100],
         ["highlights", "Highlights", -100, 100],
-        ["shadows", "Shadows", -100, 100]
+        ["shadows", "Shadows", -100, 100],
+        ["clarity", "Clarity", -50, 100],
+        ["fade", "Matte fade", 0, 100]
       ].forEach(([key, label, min, max]) => {
         lightSec.appendChild(createSliderRow({
-          label, min, max, value: state.adj[key], defaultValue: 0,
+          label, min, max, value: state.adj[key] || 0, defaultValue: 0,
           onInput: (v) => { state.adj[key] = v; state.look = "custom"; filteredDirty = true; scheduleRender(); },
           onChange: () => pushHistory()
         }));
@@ -472,11 +622,24 @@
         ["blur", "Blur", 0, 20, "px"]
       ].forEach(([key, label, min, max, unit]) => {
         colorSec.appendChild(createSliderRow({
-          label, min, max, unit, value: state.adj[key], defaultValue: 0,
+          label, min, max, unit, value: state.adj[key] || 0, defaultValue: 0,
           onInput: (v) => { state.adj[key] = v; state.look = "custom"; filteredDirty = true; scheduleRender(); },
           onChange: () => pushHistory()
         }));
       });
+      colorSec.appendChild(el("details", { class: "inspector-disclosure" }, [
+        el("summary", { text: "Split tone / Duotone" }),
+        el("div", { class: "disclosure-body" }, [
+          createSliderRow({ label: "Strength", min: 0, max: 100, unit: "%", value: state.adj.splitStrength || 0, defaultValue: 0, onInput: (v) => { state.adj.splitStrength = v; state.look = "custom"; filteredDirty = true; scheduleRender(); } }),
+          el("div", { class: "control-inline" }, [
+            el("span", { class: "control-label", text: "Shadows / Highlights" }),
+            el("div", { class: "topbar-group" }, [
+              el("input", { type: "color", value: state.adj.splitShadow || "#0E4F54", onInput: (e) => { state.adj.splitShadow = e.target.value; filteredDirty = true; scheduleRender(); } }),
+              el("input", { type: "color", value: state.adj.splitHighlight || "#F0A060", onInput: (e) => { state.adj.splitHighlight = e.target.value; filteredDirty = true; scheduleRender(); } })
+            ])
+          ])
+        ])
+      ]));
       inspectorBody.appendChild(colorSec);
     }
 
@@ -486,50 +649,124 @@
         onChange: (e) => { pushHistory(); state.frame.aspect = e.target.value; scheduleRender(); }
       }, ASPECTS.map((a) => el("option", { value: a.value, text: a.label, selected: state.frame.aspect === a.value })));
 
-      const bgGrid = el("div", { class: "backdrop-grid" });
-      BACKDROPS.forEach((b) => {
-        bgGrid.appendChild(el("button", {
-          type: "button",
-          class: state.frame.backdrop === b.id ? "backdrop-btn is-active" : "backdrop-btn",
-          style: { background: b.id === "solid" ? state.frame.customColor : b.css },
-          "aria-label": b.name,
-          "data-tip": b.name,
-          onClick: () => {
+      const bgFile = el("input", {
+        type: "file", accept: "image/*", style: { display: "none" },
+        onChange: (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          const img = new Image();
+          img.onload = () => {
+            customBgImage = img;
             pushHistory();
-            state.frame.backdrop = b.id;
-            if (b.id !== "transparent" && state.frame.padding === 0) state.frame.padding = 48;
+            state.frame.backdrop = "image";
+            if (state.frame.padding === 0) state.frame.padding = 56;
             syncInspectorUI();
             scheduleRender();
-          }
-        }));
+            showToast("Custom background loaded");
+          };
+          img.src = URL.createObjectURL(f);
+        }
       });
 
-      const customRow = state.frame.backdrop === "solid" ? el("div", { class: "control-inline" }, [
-        el("span", { class: "control-label", text: "Backdrop color" }),
-        el("input", {
-          type: "color", value: state.frame.customColor,
-          style: { width: "44px", height: "24px", border: "0", background: "transparent", cursor: "pointer" },
-          onInput: (e) => { state.frame.customColor = e.target.value; scheduleRender(); }
-        })
-      ]) : null;
+      const bgGrid = el("div", { class: "backdrop-grid" });
+      const modeRow = el("div", { class: "backdrop-mode-row" });
+      const modeLabels = { blurred: "Blur", auto: "Auto", gradient: "Grad", solid: "Solid", image: "Upload" };
+      STUDIO_BACKDROPS.forEach((b) => {
+        if (modeLabels[b.id]) {
+          modeRow.appendChild(el("button", {
+            type: "button",
+            class: state.frame.backdrop === b.id ? "backdrop-mode-btn is-active" : "backdrop-mode-btn",
+            text: modeLabels[b.id],
+            "data-tip": b.name,
+            onClick: () => {
+              if (b.id === "image" && !customBgImage) { bgFile.click(); return; }
+              pushHistory();
+              state.frame.backdrop = b.id;
+              if (state.frame.padding === 0) state.frame.padding = 56;
+              if (state.frame.radius === 0) state.frame.radius = 12;
+              syncInspectorUI();
+              scheduleRender();
+            }
+          }));
+        } else {
+          bgGrid.appendChild(el("button", {
+            type: "button",
+            class: state.frame.backdrop === b.id ? "backdrop-swatch is-active" : "backdrop-swatch",
+            style: { background: b.css },
+            "aria-label": b.name,
+            "data-tip": b.name,
+            onClick: () => {
+              pushHistory();
+              state.frame.backdrop = b.id;
+              if (b.id !== "none" && state.frame.padding === 0) state.frame.padding = 56;
+              if (b.id !== "none" && state.frame.radius === 0) state.frame.radius = 12;
+              syncInspectorUI();
+              scheduleRender();
+            }
+          }));
+        }
+      });
+
+      const customControls = [];
+      if (state.frame.backdrop === "solid") {
+        customControls.push(el("div", { class: "control-inline" }, [
+          el("span", { class: "control-label", text: "Backdrop color" }),
+          el("input", { type: "color", value: state.frame.customColor, onInput: (e) => { state.frame.customColor = e.target.value; scheduleRender(); } })
+        ]));
+      } else if (state.frame.backdrop === "gradient") {
+        customControls.push(
+          el("div", { class: "control-inline" }, [
+            el("span", { class: "control-label", text: "Gradient stops" }),
+            el("div", { class: "topbar-group" }, [
+              el("input", { type: "color", value: state.frame.gradA, onInput: (e) => { state.frame.gradA = e.target.value; scheduleRender(); } }),
+              el("input", { type: "color", value: state.frame.gradB, onInput: (e) => { state.frame.gradB = e.target.value; scheduleRender(); } })
+            ])
+          ]),
+          createSliderRow({ label: "Angle", min: 0, max: 360, unit: "°", value: state.frame.gradAngle, defaultValue: 135, onInput: (v) => { state.frame.gradAngle = v; scheduleRender(); } })
+        );
+      } else if (state.frame.backdrop === "image") {
+        customControls.push(
+          el("button", { class: "btn btn-sm btn-block", html: `${Icons.upload}<span>Replace background image</span>`, onClick: () => bgFile.click() }),
+          createSliderRow({ label: "BG blur", min: 0, max: 24, unit: "px", value: state.frame.bgBlur, defaultValue: 0, onInput: (v) => { state.frame.bgBlur = v; scheduleRender(); } }),
+          createSliderRow({ label: "BG dim", min: 0, max: 70, unit: "%", value: state.frame.bgDim, defaultValue: 0, onInput: (v) => { state.frame.bgDim = v; scheduleRender(); } })
+        );
+      }
+
+      const chromeOpts = [
+        { label: "None", value: "none" },
+        { label: "macOS", value: "macos" },
+        { label: "Light", value: "macos-light" },
+        { label: "Browser", value: "browser" },
+        { label: "Glass", value: "glass" }
+      ];
+      const chromeInput = state.frame.chrome === "browser"
+        ? el("div", { class: "control-row" }, [
+            el("span", { class: "control-label", text: "Address bar URL" }),
+            el("input", { class: "input", value: state.frame.chromeURL || "", placeholder: "example.com", onInput: (e) => { state.frame.chromeURL = e.target.value; scheduleRender(); } })
+          ])
+        : ((state.frame.chrome === "macos" || state.frame.chrome === "macos-light")
+            ? el("div", { class: "control-row" }, [
+                el("span", { class: "control-label", text: "Window title" }),
+                el("input", { class: "input", value: state.frame.chromeTitle || "", placeholder: "Window title…", onInput: (e) => { state.frame.chromeTitle = e.target.value; scheduleRender(); } })
+              ])
+            : null);
 
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
         el("h3", { class: "section-title", text: "Canvas & mockup" }),
         el("div", { class: "control-row" }, [el("span", { class: "control-label", text: "Aspect ratio" }), aspectSelect]),
-        el("span", { class: "control-label", text: "Backdrop" }),
+        el("span", { class: "control-label", text: "Studio backdrop" }),
         bgGrid,
-        customRow,
+        modeRow,
+        bgFile,
+        ...customControls,
         createSliderRow({ label: "Padding", min: 0, max: 160, unit: "px", value: state.frame.padding, defaultValue: 0, onInput: (v) => { state.frame.padding = v; scheduleRender(); }, onChange: () => pushHistory() }),
         createSliderRow({ label: "Corner radius", min: 0, max: 36, unit: "px", value: state.frame.radius, defaultValue: 0, onInput: (v) => { state.frame.radius = v; scheduleRender(); }, onChange: () => pushHistory() }),
-        createSliderRow({ label: "Shadow", min: 0, max: 100, unit: "%", value: state.frame.shadow, defaultValue: 36, onInput: (v) => { state.frame.shadow = v; scheduleRender(); }, onChange: () => pushHistory() }),
+        createSliderRow({ label: "Shadow", min: 0, max: 100, unit: "%", value: state.frame.shadow, defaultValue: 42, onInput: (v) => { state.frame.shadow = v; scheduleRender(); }, onChange: () => pushHistory() }),
         el("div", { class: "control-row" }, [
-          el("span", { class: "control-label", text: "Window frame" }),
-          createSegments([
-            { label: "None", value: "none" },
-            { label: "Hairline", value: "minimal" },
-            { label: "macOS", value: "macos" }
-          ], state.frame.chrome, (v) => { pushHistory(); state.frame.chrome = v; scheduleRender(); })
+          el("span", { class: "control-label", text: "Frame chrome" }),
+          createSegments(chromeOpts, state.frame.chrome, (v) => { pushHistory(); state.frame.chrome = v; syncInspectorUI(); scheduleRender(); })
         ]),
+        chromeInput,
         createSliderRow({ label: "3D Tilt X", min: -16, max: 16, unit: "°", value: state.frame.tiltX, defaultValue: 0, onInput: (v) => { state.frame.tiltX = v; scheduleRender(); } }),
         createSliderRow({ label: "3D Tilt Y", min: -16, max: 16, unit: "°", value: state.frame.tiltY, defaultValue: 0, onInput: (v) => { state.frame.tiltY = v; scheduleRender(); } })
       ]));
@@ -552,7 +789,8 @@
       reversed.forEach((layer) => {
         const isSel = state.selectedLayerId === layer.id;
         list.appendChild(el("div", {
-          class: `layer-item${isSel ? " is-active" : ""}${layer.visible === false ? " is-hidden" : ""}`,
+          class: `layer-row${isSel ? " is-active" : ""}`,
+          style: layer.visible === false ? { opacity: "0.5" } : null,
           onClick: () => { state.selectedLayerId = layer.id; syncInspectorUI(); scheduleRender(); }
         }, [
           el("button", {
@@ -564,27 +802,19 @@
           el("span", { class: "layer-name", text: layer.name || layer.type }),
           el("button", {
             class: "btn btn-ghost btn-icon btn-sm",
-            "aria-label": "Move up",
-            html: Icons.up,
-            onClick: (e) => { e.stopPropagation(); moveLayer(layer.id, 1); }
+            "aria-label": layer.locked ? "Unlock layer" : "Lock layer",
+            "data-tip": layer.locked ? "Unlock" : "Lock",
+            html: layer.locked ? Icons.lock : Icons.unlock,
+            onClick: (e) => { e.stopPropagation(); pushHistory(); layer.locked = !layer.locked; syncInspectorUI(); }
           }),
-          el("button", {
-            class: "btn btn-ghost btn-icon btn-sm",
-            "aria-label": "Move down",
-            html: Icons.down,
-            onClick: (e) => { e.stopPropagation(); moveLayer(layer.id, -1); }
-          }),
-          el("button", {
-            class: "btn btn-ghost btn-icon btn-sm",
-            "aria-label": "Delete layer",
-            html: Icons.trash,
-            onClick: (e) => { e.stopPropagation(); deleteLayer(layer.id); }
-          })
+          el("button", { class: "btn btn-ghost btn-icon btn-sm", "aria-label": "Move up", html: Icons.up, onClick: (e) => { e.stopPropagation(); moveLayer(layer.id, 1); } }),
+          el("button", { class: "btn btn-ghost btn-icon btn-sm", "aria-label": "Move down", html: Icons.down, onClick: (e) => { e.stopPropagation(); moveLayer(layer.id, -1); } }),
+          el("button", { class: "btn btn-ghost btn-icon btn-sm", "aria-label": "Delete layer", html: Icons.trash, onClick: (e) => { e.stopPropagation(); deleteLayer(layer.id); } })
         ]));
       });
-      // Base layer always at bottom
       list.appendChild(el("div", {
-        class: `layer-item${state.selectedLayerId === "base" ? " is-active" : ""}${!state.baseVisible ? " is-hidden" : ""}`,
+        class: `layer-row${state.selectedLayerId === "base" ? " is-active" : ""}`,
+        style: !state.baseVisible ? { opacity: "0.5" } : null,
         onClick: () => { state.selectedLayerId = "base"; syncInspectorUI(); }
       }, [
         el("button", {
@@ -609,7 +839,7 @@
         const blendSel = el("select", {
           class: "select", "aria-label": "Blend mode",
           onChange: (e) => { pushHistory(); sel.blend = e.target.value; scheduleRender(); }
-        }, ["source-over", "multiply", "screen", "overlay", "darken", "lighten"].map((m) =>
+        }, ["source-over", "multiply", "screen", "overlay", "soft-light", "darken", "lighten"].map((m) =>
           el("option", { value: m, text: m === "source-over" ? "Normal" : m[0].toUpperCase() + m.slice(1), selected: (sel.blend || "source-over") === m })
         ));
         inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
@@ -617,8 +847,8 @@
           createSliderRow({ label: "Opacity", min: 5, max: 100, unit: "%", value: Math.round((sel.opacity ?? 1) * 100), defaultValue: 100, onInput: (v) => { sel.opacity = v / 100; scheduleRender(); } }),
           el("div", { class: "control-row" }, [el("span", { class: "control-label", text: "Blend mode" }), blendSel]),
           el("div", { class: "share-row" }, [
-            el("button", { class: "btn btn-sm", style: { flex: "1" }, text: "Duplicate", onClick: () => duplicateLayer(sel.id) }),
-            el("button", { class: "btn btn-sm btn-danger", style: { flex: "1" }, text: "Delete", onClick: () => deleteLayer(sel.id) })
+            el("button", { class: "btn btn-sm", style: { flex: "1" }, html: `${Icons.duplicate}<span>Duplicate</span>`, onClick: () => duplicateLayer(sel.id) }),
+            el("button", { class: "btn btn-sm btn-danger", style: { flex: "1" }, html: `${Icons.trash}<span>Delete</span>`, onClick: () => deleteLayer(sel.id) })
           ])
         ]));
       } else {
@@ -627,12 +857,40 @@
           createSliderRow({ label: "Opacity", min: 0, max: 100, unit: "%", value: Math.round(state.baseOpacity * 100), defaultValue: 100, onInput: (v) => { state.baseOpacity = v / 100; scheduleRender(); } })
         ]));
       }
+
+      if (undoStack.length > 0) {
+        const histRows = el("div", { class: "layer-list" });
+        const recent = Math.min(8, undoStack.length);
+        for (let i = 0; i < recent; i++) {
+          const targetIdx = undoStack.length - 1 - i;
+          histRows.appendChild(el("button", {
+            type: "button", class: "layer-row",
+            text: `Step ${targetIdx + 1}`,
+            onClick: () => {
+              while (undoStack.length > targetIdx + 1) redoStack.push(undoStack.pop());
+              restoreSnapshot(undoStack.pop());
+            }
+          }));
+        }
+        inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
+          el("details", { class: "inspector-disclosure" }, [
+            el("summary", { text: `History (${undoStack.length} steps)` }),
+            el("div", { class: "disclosure-body" }, [histRows])
+          ])
+        ]));
+      }
     }
 
     function buildExportTab() {
       const folderName = session.saveFolderName || "Desktop";
+      const m = sourceImg.complete && sourceImg.naturalWidth ? computeOutputMetrics(state.exportScale) : null;
+      const outDims = m ? `${Math.round(m.outW)} × ${Math.round(m.outH)} px` : "";
+
       inspectorBody.appendChild(el("div", { class: "inspector-section" }, [
-        el("h3", { class: "section-title", text: "Export image" }),
+        el("div", { class: "section-head" }, [
+          el("h3", { class: "section-title", text: "Export image" }),
+          outDims ? el("span", { class: "meta-readout", text: outDims }) : null
+        ]),
         el("div", { class: "control-row" }, [
           el("span", { class: "control-label", text: "Format" }),
           createSegments([
@@ -649,8 +907,9 @@
           el("span", { class: "control-label", text: "Scale" }),
           createSegments([
             { label: "1×", value: 1 },
-            { label: "2×", value: 2 }
-          ], state.exportScale, (v) => { state.exportScale = v; })
+            { label: "2×", value: 2 },
+            { label: "3×", value: 3 }
+          ], state.exportScale, (v) => { state.exportScale = v; syncInspectorUI(); })
         ])
       ]));
 
@@ -666,31 +925,36 @@
             } catch (err) { showToast(err.message, true); }
           }
         }),
-        el("button", {
-          class: "btn btn-block",
-          html: `${Icons.download}<span>Download file</span>`,
-          onClick: async () => {
-            const blob = await renderExportBlob();
-            triggerDownload(blob, `${(session.title || "choxieshoot").replace(/[^\w\-]+/g, "-")}.${state.exportFormat}`);
-            showToast("Download started");
-          }
-        }),
-        el("button", {
-          class: "btn btn-block",
-          html: `${Icons.copy}<span>Copy to clipboard</span>`,
-          onClick: async () => {
-            try {
-              const blob = await renderExportBlob("png");
-              await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-              showToast("Image copied to clipboard");
-            } catch { showToast("Clipboard copy blocked by browser — use Save instead.", true); }
-          }
-        }),
-        el("button", {
-          class: "btn btn-block",
-          html: `${Icons.link}<span>Generate share link</span>`,
-          onClick: openShare
-        })
+        el("div", { class: "action-pair" }, [
+          el("button", {
+            class: "btn btn-sm",
+            html: `${Icons.download}<span>File</span>`,
+            "data-tip": "Download edited image",
+            onClick: async () => {
+              const blob = await renderExportBlob();
+              triggerDownload(blob, `${(session.title || "choxieshoot").replace(/[^\w\-]+/g, "-")}.${state.exportFormat}`);
+              showToast("Download started");
+            }
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            html: `${Icons.copy}<span>Copy</span>`,
+            "data-tip": "Copy image to clipboard",
+            onClick: async () => {
+              try {
+                const blob = await renderExportBlob("png");
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+                showToast("Image copied to clipboard");
+              } catch { showToast("Clipboard copy blocked — use Save instead.", true); }
+            }
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            html: `${Icons.link}<span>Share</span>`,
+            "data-tip": "Create shareable link",
+            onClick: openShare
+          })
+        ])
       ]));
     }
 
@@ -800,8 +1064,11 @@
       fctx.restore();
       fctx.filter = "none";
 
-      // Pixel pass only when warmth / highlights / shadows / grain / sharpen are active
-      const needPixels = state.adj.warmth !== 0 || state.adj.highlights !== 0 || state.adj.shadows !== 0 || state.adj.grain > 0 || state.adj.sharpen > 0;
+      // Pixel pass for tone curve, warmth, highlights, shadows, clarity, fade, split tone, grain, sharpen
+      const hasCurve = Array.isArray(state.adj.curve) && state.adj.curve.some((v, i) => Math.abs(v - i / 4) > 0.006);
+      const needPixels = hasCurve || state.adj.warmth !== 0 || state.adj.highlights !== 0 || state.adj.shadows !== 0 ||
+                         (state.adj.clarity || 0) !== 0 || (state.adj.fade || 0) > 0 || (state.adj.splitStrength || 0) > 0 ||
+                         state.adj.grain > 0 || state.adj.sharpen > 0;
       if (needPixels && filteredCanvas.width * filteredCanvas.height <= 12000000) {
         const imgData = fctx.getImageData(0, 0, filteredCanvas.width, filteredCanvas.height);
         const d = imgData.data;
@@ -809,25 +1076,51 @@
         const warm = state.adj.warmth * 0.45;
         const hi = state.adj.highlights * 0.4;
         const sh = state.adj.shadows * 0.4;
+        const clarity = (state.adj.clarity || 0) / 100;
+        const fade = (state.adj.fade || 0) * 0.48;
+        const splitAmt = (state.adj.splitStrength || 0) / 100;
+        const hexRGB = (hx) => [parseInt(hx.slice(1, 3), 16) || 0, parseInt(hx.slice(3, 5), 16) || 0, parseInt(hx.slice(5, 7), 16) || 0];
+        const sRGB = hexRGB(state.adj.splitShadow || "#0E4F54");
+        const hRGB = hexRGB(state.adj.splitHighlight || "#F0A060");
+        const curveLUT = hasCurve ? buildCurveLUT(state.adj.curve) : null;
         const grain = state.adj.grain * 0.5;
 
-        if (warm !== 0 || hi !== 0 || sh !== 0 || grain > 0) {
-          for (let i = 0; i < d.length; i += 4) {
-            let r = d[i], g = d[i + 1], b = d[i + 2];
-            if (warm !== 0) { r += warm; b -= warm; }
-            if (hi !== 0 || sh !== 0) {
-              const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-              const adj = hi * Math.max(0, (lum - 0.5) * 2) + sh * Math.max(0, (0.5 - lum) * 2);
-              r += adj; g += adj; b += adj;
-            }
-            if (grain > 0) {
-              const n = (Math.random() - 0.5) * grain;
-              r += n; g += n; b += n;
-            }
-            d[i] = r < 0 ? 0 : (r > 255 ? 255 : r);
-            d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
-            d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+        for (let i = 0; i < d.length; i += 4) {
+          let r = d[i], g = d[i + 1], b = d[i + 2];
+          if (curveLUT) { r = curveLUT[r]; g = curveLUT[g]; b = curveLUT[b]; }
+          if (warm !== 0) { r += warm; b -= warm; }
+          const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+          if (hi !== 0 || sh !== 0) {
+            const adj = hi * Math.max(0, (lum - 0.5) * 2) + sh * Math.max(0, (0.5 - lum) * 2);
+            r += adj; g += adj; b += adj;
           }
+          if (clarity !== 0) {
+            const mid = Math.sin(lum * Math.PI);
+            const boost = (lum - 0.5) * 90 * clarity * mid;
+            r += boost; g += boost; b += boost;
+          }
+          if (splitAmt > 0) {
+            const wSh = (1 - lum) * splitAmt * 0.55;
+            const wHi = lum * splitAmt * 0.55;
+            r = r * (1 - wSh) + sRGB[0] * wSh;
+            g = g * (1 - wSh) + sRGB[1] * wSh;
+            b = b * (1 - wSh) + sRGB[2] * wSh;
+            r = r * (1 - wHi) + hRGB[0] * wHi;
+            g = g * (1 - wHi) + hRGB[1] * wHi;
+            b = b * (1 - wHi) + hRGB[2] * wHi;
+          }
+          if (fade > 0) {
+            r = fade + r * (1 - fade / 255);
+            g = fade + g * (1 - fade / 255);
+            b = fade + b * (1 - fade / 255);
+          }
+          if (grain > 0) {
+            const n = (Math.random() - 0.5) * grain;
+            r += n; g += n; b += n;
+          }
+          d[i] = r < 0 ? 0 : (r > 255 ? 255 : r);
+          d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+          d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
         }
         if (state.adj.sharpen > 0) {
           const amount = (state.adj.sharpen / 100) * 0.85;
@@ -861,9 +1154,14 @@
 
     function computeOutputMetrics(scaleOverride) {
       const t = getTransformedDimensions();
-      const pad = state.frame.backdrop === "transparent" && state.frame.padding === 0 ? 0 : state.frame.padding;
-      const chromeH = state.frame.chrome === "macos" ? 32 : 0;
-      let innerW = t.w, innerH = t.h + chromeH;
+      const hasBackdrop = state.frame.backdrop !== "none" && state.frame.backdrop !== "transparent";
+      const pad = (!hasBackdrop && state.frame.padding === 0) ? 0 : state.frame.padding;
+      const chromeScale = Math.max(1, t.w / 1000);
+      const bezel = state.frame.chrome === "glass" ? Math.round(12 * chromeScale) : 0;
+      const chromeH = (state.frame.chrome === "macos" || state.frame.chrome === "macos-light")
+        ? Math.round(38 * chromeScale)
+        : (state.frame.chrome === "browser" ? Math.round(48 * chromeScale) : 0);
+      let innerW = t.w + bezel * 2, innerH = t.h + chromeH + bezel * 2;
       let outW = innerW + pad * 2, outH = innerH + pad * 2;
       const aspect = state.frame.aspect;
       if (aspect && aspect !== "auto") {
@@ -877,33 +1175,25 @@
         if (outW / outH < ratio) outW = Math.round(outH * ratio);
         else outH = Math.round(outW / ratio);
       }
-      const imgX = Math.round((outW - innerW) / 2);
-      const imgY = Math.round((outH - innerH) / 2) + chromeH;
+      const imgX = Math.round((outW - innerW) / 2) + bezel;
+      const imgY = Math.round((outH - innerH) / 2) + chromeH + bezel;
       const s = scaleOverride || 1;
-      return { outW: outW * s, outH: outH * s, rawW: outW, rawH: outH, imgX, imgY, imgW: t.w, imgH: t.h, chromeH, scale: s };
+      return { outW: outW * s, outH: outH * s, rawW: outW, rawH: outH, imgX, imgY, imgW: t.w, imgH: t.h, chromeH, bezel, scale: s };
     }
 
     function drawBackdrop(c, w, h) {
-      const id = state.frame.backdrop;
-      if (id === "transparent") return;
-      if (id === "slate") { c.fillStyle = "#141A19"; c.fillRect(0, 0, w, h); }
-      else if (id === "paper") { c.fillStyle = "#F2EFE9"; c.fillRect(0, 0, w, h); }
-      else if (id === "obsidian") { c.fillStyle = "#080B0A"; c.fillRect(0, 0, w, h); }
-      else if (id === "solid") { c.fillStyle = state.frame.customColor; c.fillRect(0, 0, w, h); }
-      else if (id === "mint") {
-        const g = c.createLinearGradient(0, 0, w, h);
-        g.addColorStop(0, "#0D2D28"); g.addColorStop(1, "#178272");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-      } else if (id === "coral") {
-        const g = c.createLinearGradient(0, 0, w, h);
-        g.addColorStop(0, "#3A160E"); g.addColorStop(1, "#CF4526");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-      } else if (id === "grid") {
-        c.fillStyle = "#0F1413"; c.fillRect(0, 0, w, h);
-        c.strokeStyle = "rgba(255,255,255,0.06)"; c.lineWidth = 1;
-        for (let x = 0; x < w; x += 28) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
-        for (let y = 0; y < h; y += 28) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-      }
+      if (state.frame.backdrop === "none" || state.frame.backdrop === "transparent") return;
+      drawStudioBackdrop(c, w, h, state.frame.backdrop, {
+        customColor: state.frame.customColor,
+        gradA: state.frame.gradA,
+        gradB: state.frame.gradB,
+        gradAngle: state.frame.gradAngle,
+        autoColors,
+        sourceMedia: sourceImg,
+        customBgImage,
+        bgBlur: state.frame.bgBlur,
+        bgDim: state.frame.bgDim
+      });
     }
 
     function roundedRectPath(c, x, y, w, h, r) {
@@ -1007,6 +1297,45 @@
           c.imageSmoothingEnabled = false;
           c.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
         }
+      } else if (layer.type === "callout") {
+        const font = `650 ${layer.fontSize || 22}px -apple-system, BlinkMacSystemFont, sans-serif`;
+        c.font = font;
+        c.textBaseline = "top";
+        const lines = String(layer.text || "Note").split("\n");
+        const lh = (layer.fontSize || 22) * 1.25;
+        let maxW = 0;
+        lines.forEach((ln) => { maxW = Math.max(maxW, c.measureText(ln).width); });
+        const bw = maxW + 28, bh = lines.length * lh + 16;
+        c.fillStyle = layer.color || "#20CBB3";
+        roundedRectPath(c, layer.x, layer.y, bw, bh, 12);
+        c.fill();
+        c.beginPath();
+        c.moveTo(layer.x + 18, layer.y + bh - 1);
+        c.lineTo(layer.x + 8, layer.y + bh + 14);
+        c.lineTo(layer.x + 36, layer.y + bh - 1);
+        c.closePath();
+        c.fill();
+        c.fillStyle = "#031D19";
+        lines.forEach((ln, i) => c.fillText(ln, layer.x + 14, layer.y + 8 + i * lh));
+      } else if (layer.type === "loupe") {
+        const cx = (layer.x1 + layer.x2) / 2;
+        const cy = (layer.y1 + layer.y2) / 2;
+        const rad = Math.max(36, Math.hypot(layer.x2 - layer.x1, layer.y2 - layer.y1) / 2);
+        const z = layer.zoom || 2.5;
+        c.save();
+        c.shadowColor = "rgba(0,0,0,0.55)";
+        c.shadowBlur = 22;
+        c.shadowOffsetY = 8;
+        c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2);
+        c.fillStyle = "#0B0E0E"; c.fill();
+        c.restore();
+        c.save();
+        c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.clip();
+        c.drawImage(baseSource, cx - rad / z, cy - rad / z, (rad * 2) / z, (rad * 2) / z, cx - rad, cy - rad, rad * 2, rad * 2);
+        c.restore();
+        c.strokeStyle = layer.color || "#FFFFFF";
+        c.lineWidth = Math.max(3, rad * 0.055);
+        c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke();
       } else if (layer.type === "spotlight") {
         const x = Math.min(layer.x1, layer.x2), y = Math.min(layer.y1, layer.y2);
         const w = Math.abs(layer.x2 - layer.x1), h = Math.abs(layer.y2 - layer.y1);
@@ -1015,7 +1344,7 @@
         c.rect(0, 0, baseSource.width, baseSource.height);
         c.rect(x, y, w, h);
         c.fill("evenodd");
-        c.strokeStyle = "#2BC4AE";
+        c.strokeStyle = "#20CBB3";
         c.lineWidth = 2;
         c.strokeRect(x, y, w, h);
       }
@@ -1035,22 +1364,31 @@
 
       drawBackdrop(c, m.rawW, m.rawH);
 
-      const frameX = m.imgX;
-      const frameY = m.imgY - m.chromeH;
-      const frameW = m.imgW;
-      const frameH = m.imgH + m.chromeH;
+      const frameX = m.imgX - (m.bezel || 0);
+      const frameY = m.imgY - m.chromeH - (m.bezel || 0);
+      const frameW = m.imgW + (m.bezel || 0) * 2;
+      const frameH = m.imgH + m.chromeH + (m.bezel || 0) * 2;
       const r = state.frame.radius;
 
       // Drop shadow
-      if (state.frame.shadow > 0) {
+      if (state.frame.shadow > 0 && state.frame.backdrop !== "none" && state.frame.backdrop !== "transparent") {
         c.save();
         c.shadowColor = `rgba(0,0,0,${(state.frame.shadow / 100) * 0.58})`;
-        c.shadowBlur = 12 + state.frame.shadow * 0.55;
-        c.shadowOffsetY = 4 + state.frame.shadow * 0.22;
-        c.fillStyle = "#0F1413";
+        c.shadowBlur = 16 + state.frame.shadow * 0.65;
+        c.shadowOffsetY = 6 + state.frame.shadow * 0.28;
+        c.fillStyle = "#0B0E0E";
         roundedRectPath(c, frameX, frameY, frameW, frameH, r);
         c.fill();
         c.restore();
+      }
+
+      if (state.frame.chrome === "glass") {
+        roundedRectPath(c, frameX, frameY, frameW, frameH, r);
+        c.fillStyle = "rgba(255,255,255,0.16)";
+        c.fill();
+        c.strokeStyle = "rgba(255,255,255,0.32)";
+        c.lineWidth = 1.5;
+        c.stroke();
       }
 
       // Clipped inner frame
@@ -1059,14 +1397,33 @@
       c.clip();
 
       if (m.chromeH > 0) {
-        c.fillStyle = "#1D2422";
+        const isLight = state.frame.chrome === "macos-light";
+        const cs = m.chromeH / 38;
+        c.fillStyle = isLight ? "#ECEFEF" : "#181D1D";
         c.fillRect(frameX, frameY, frameW, m.chromeH);
         ["#FF5F57", "#FEBC2E", "#28C840"].forEach((col, idx) => {
           c.fillStyle = col;
           c.beginPath();
-          c.arc(frameX + 18 + idx * 18, frameY + m.chromeH / 2, 5.5, 0, Math.PI * 2);
+          c.arc(frameX + 22 * cs + idx * 20 * cs, frameY + m.chromeH / 2, 6 * cs, 0, Math.PI * 2);
           c.fill();
         });
+        if (state.frame.chrome === "browser") {
+          const pillW = Math.min(460 * cs, Math.max(160 * cs, frameW * 0.48));
+          const pillH = m.chromeH * 0.6;
+          const px = frameX + (frameW - pillW) / 2, py = frameY + (m.chromeH - pillH) / 2;
+          c.fillStyle = "rgba(255,255,255,0.09)";
+          roundedRectPath(c, px, py, pillW, pillH, Math.max(5, 7 * cs));
+          c.fill();
+          c.fillStyle = "rgba(242,246,245,0.78)";
+          c.font = `500 ${Math.round(13.5 * cs)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+          c.textAlign = "center"; c.textBaseline = "middle";
+          c.fillText(state.frame.chromeURL || "choxieshoot.local", frameX + frameW / 2, frameY + m.chromeH / 2);
+        } else {
+          c.fillStyle = isLight ? "rgba(14,20,19,0.68)" : "rgba(242,246,245,0.74)";
+          c.font = `550 ${Math.round(13.5 * cs)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+          c.textAlign = "center"; c.textBaseline = "middle";
+          c.fillText(state.frame.chromeTitle || session.title || "Screenshot", frameX + frameW / 2, frameY + m.chromeH / 2);
+        }
       }
 
       if (state.baseVisible) {
@@ -1105,8 +1462,8 @@
       }
       c.restore();
 
-      if (state.frame.chrome === "minimal" || state.frame.chrome === "macos") {
-        c.strokeStyle = "rgba(255,255,255,0.16)";
+      if (state.frame.chrome !== "none" && state.frame.chrome !== "glass") {
+        c.strokeStyle = "rgba(255,255,255,0.14)";
         c.lineWidth = 1;
         roundedRectPath(c, frameX + 0.5, frameY + 0.5, frameW - 1, frameH - 1, r);
         c.stroke();
@@ -1155,15 +1512,16 @@
       }
 
       if (state.fitMode) {
-        const maxW = Math.max(120, viewport.clientWidth - 64);
-        const maxH = Math.max(120, viewport.clientHeight - 64);
+        const maxW = Math.max(120, viewport.clientWidth - 132);
+        const maxH = Math.max(120, viewport.clientHeight - 108);
         stageScale = Math.min(1, maxW / m.rawW, maxH / m.rawH);
         state.zoom = stageScale;
       } else {
         stageScale = state.zoom;
       }
-      canvas.style.width = `${Math.round(m.rawW * stageScale)}px`;
-      canvas.style.height = `${Math.round(m.rawH * stageScale)}px`;
+      viewport.classList.toggle("is-fit", state.fitMode);
+      canvas.style.width = `${Math.floor(m.rawW * stageScale)}px`;
+      canvas.style.height = `${Math.floor(m.rawH * stageScale)}px`;
       canvasShell.style.transform = (state.frame.tiltX || state.frame.tiltY)
         ? `perspective(1200px) rotateX(${state.frame.tiltX}deg) rotateY(${state.frame.tiltY}deg)`
         : "";
@@ -1204,12 +1562,12 @@
     function hitTestLayer(pt) {
       for (let i = state.layers.length - 1; i >= 0; i--) {
         const l = state.layers[i];
-        if (l.visible === false) continue;
-        if (l.type === "rect" || l.type === "ellipse" || l.type === "redact" || l.type === "spotlight" || l.type === "arrow") {
+        if (l.visible === false || l.locked) continue;
+        if (l.type === "rect" || l.type === "ellipse" || l.type === "redact" || l.type === "spotlight" || l.type === "arrow" || l.type === "loupe") {
           const minX = Math.min(l.x1, l.x2) - 10, maxX = Math.max(l.x1, l.x2) + 10;
           const minY = Math.min(l.y1, l.y2) - 10, maxY = Math.max(l.y1, l.y2) + 10;
           if (pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY) return l;
-        } else if (l.type === "text") {
+        } else if (l.type === "text" || l.type === "callout") {
           if (pt.x >= l.x - 12 && pt.x <= l.x + 260 && pt.y >= l.y - 10 && pt.y <= l.y + l.fontSize * 2) return l;
         } else if (l.type === "step") {
           if (Math.hypot(pt.x - l.x, pt.y - l.y) <= 20) return l;
@@ -1221,12 +1579,12 @@
     }
 
     function layerBounds(l) {
-      if (l.type === "rect" || l.type === "ellipse" || l.type === "redact" || l.type === "spotlight" || l.type === "arrow") {
+      if (l.type === "rect" || l.type === "ellipse" || l.type === "redact" || l.type === "spotlight" || l.type === "arrow" || l.type === "loupe") {
         const x = Math.min(l.x1, l.x2), y = Math.min(l.y1, l.y2);
         return { x, y, w: Math.max(12, Math.abs(l.x2 - l.x1)), h: Math.max(12, Math.abs(l.y2 - l.y1)) };
       }
       if (l.type === "step") return { x: l.x - 16, y: l.y - 16, w: 32, h: 32 };
-      if (l.type === "text") {
+      if (l.type === "text" || l.type === "callout") {
         const lines = String(l.text || "").split("\n");
         const maxLen = Math.max(1, ...lines.map((s) => s.length));
         return { x: l.x - 8, y: l.y - 6, w: maxLen * l.fontSize * 0.62 + 16, h: lines.length * l.fontSize * 1.25 + 12 };
@@ -1240,14 +1598,14 @@
     }
 
     let activeTextEditor = null;
-    function openInlineTextEditor(pt, clientEvent) {
+    function openInlineTextEditor(pt, clientEvent, asCallout) {
       if (activeTextEditor) { activeTextEditor.remove(); activeTextEditor = null; }
       const shellRect = canvasShell.getBoundingClientRect();
       const left = Math.max(8, Math.min(shellRect.width - 160, clientEvent.clientX - shellRect.left));
       const top = Math.max(8, Math.min(shellRect.height - 48, clientEvent.clientY - shellRect.top));
       const ed = el("textarea", {
         class: "inline-text-editor",
-        placeholder: "Type text… (Enter to place)",
+        placeholder: asCallout ? "Callout note… (Enter)" : "Type text… (Enter)",
         style: { left: `${left}px`, top: `${top}px`, fontSize: `${Math.max(13, Math.round(state.textSize * Math.max(0.5, stageScale)))}px`, fontWeight: state.textBold ? "700" : "500" }
       });
       canvasShell.appendChild(ed);
@@ -1262,7 +1620,7 @@
         if (commit && val) {
           pushHistory();
           const layer = {
-            id: makeId(), type: "text", name: `Text: ${val.slice(0, 18)}`,
+            id: makeId(), type: asCallout ? "callout" : "text", name: `${asCallout ? "Callout" : "Text"}: ${val.slice(0, 16)}`,
             text: val, x: pt.x, y: pt.y,
             color: state.color, fontSize: state.textSize, bold: state.textBold, pill: state.textPill,
             opacity: 1, blend: "source-over", visible: true
@@ -1336,8 +1694,9 @@
         return;
       }
 
-      if (state.tool === "text") {
-        openInlineTextEditor(pt, e);
+      if (state.tool === "text" || state.tool === "callout") {
+        const asCallout = state.tool === "callout";
+        openInlineTextEditor(pt, e, asCallout);
         return;
       }
 
@@ -1372,11 +1731,11 @@
           points: [pt], opacity: 1, blend: "source-over", visible: true
         };
       } else {
-        const names = { arrow: "Arrow", rect: "Rectangle", ellipse: "Ellipse", redact: "Redaction", spotlight: "Spotlight" };
+        const names = { arrow: "Arrow", rect: "Rectangle", ellipse: "Ellipse", redact: "Redaction", spotlight: "Spotlight", loupe: "Magnifier Loupe" };
         layer = {
           id: makeId(), type: state.tool, name: names[state.tool] || state.tool,
           x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y,
-          color: state.color, width: state.strokeWidth, filled: state.fillShape, mode: state.redactMode,
+          color: state.color, width: state.strokeWidth, filled: state.fillShape, mode: state.redactMode, zoom: state.loupeZoom,
           opacity: 1, blend: "source-over", visible: true
         };
       }
@@ -1440,11 +1799,12 @@
       }
       if (e.key === "0") { state.fitMode = true; scheduleRender(); return; }
       if (e.key === "1") { state.fitMode = false; state.zoom = 1; scheduleRender(); return; }
-      const map = { v: "select", b: "brush", h: "highlighter", a: "arrow", r: "rect", e: "ellipse", t: "text", n: "step", p: "redact", s: "spotlight", k: "crop", i: "dropper", x: "eraser" };
+      const map = { v: "select", b: "brush", h: "highlighter", a: "arrow", r: "rect", e: "ellipse", t: "text", c: "callout", m: "loupe", n: "step", p: "redact", s: "spotlight", k: "crop", i: "dropper", x: "eraser" };
       if (!mod && map[e.key.toLowerCase()]) setTool(map[e.key.toLowerCase()]);
     });
 
     sourceImg.onload = () => {
+      autoColors = extractDominantColors(sourceImg);
       dimReadout.textContent = `${sourceImg.naturalWidth} × ${sourceImg.naturalHeight}`;
       filteredDirty = true;
       scheduleRender();

@@ -28,6 +28,38 @@
 #import "VideoPreviewWindow.h"
 #import "VideoRecorder.h"
 
+@interface VideoRecorder (Testing)
++ (nullable NSURL *)runSyntheticAVSyncTestWithSampleRate:(double)sampleRate
+                                           appendedCount:(NSInteger *)outAppended
+                                           expectedCount:(NSInteger *)outExpected
+                                                   error:(NSError * _Nullable * _Nullable)error;
+@end
+
+static BOOL MP4MoovBeforeMdat(NSURL *url) {
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (data.length < 16) return NO;
+    const uint8_t *bytes = data.bytes;
+    size_t offset = 0, moovPos = SIZE_MAX, mdatPos = SIZE_MAX;
+    while (offset + 8 <= data.length) {
+        uint32_t size32 = ((uint32_t)bytes[offset] << 24) | ((uint32_t)bytes[offset + 1] << 16) |
+                          ((uint32_t)bytes[offset + 2] << 8) | (uint32_t)bytes[offset + 3];
+        char type[5] = { (char)bytes[offset + 4], (char)bytes[offset + 5], (char)bytes[offset + 6], (char)bytes[offset + 7], 0 };
+        uint64_t atomSize = size32;
+        if (size32 == 1 && offset + 16 <= data.length) {
+            atomSize = 0;
+            for (int i = 0; i < 8; i++) atomSize = (atomSize << 8) | bytes[offset + 8 + i];
+        } else if (size32 == 0) {
+            atomSize = data.length - offset;
+        }
+        if (atomSize < 8) break;
+        if (strcmp(type, "moov") == 0 && moovPos == SIZE_MAX) moovPos = offset;
+        if (strcmp(type, "mdat") == 0 && mdatPos == SIZE_MAX) mdatPos = offset;
+        if (moovPos != SIZE_MAX && mdatPos != SIZE_MAX) break;
+        offset += (size_t)atomSize;
+    }
+    return moovPos != SIZE_MAX && mdatPos != SIZE_MAX && moovPos < mdatPos;
+}
+
 static int gFailures = 0;
 #define CHECK(condition, ...) do { \
     if (!(condition)) { gFailures++; printf("  FAIL %s:%d  ", __FILE_NAME__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
@@ -935,8 +967,8 @@ static int RunExportTest(void) {
     CHECK(middle > 165, "just after the cut, brightness %d", middle);
 
     cut.speed = 2.0;
-    cut.volume = 0.5;
-    CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed + volume halves it, got %.2f", Length(out));
+    cut.volume = 1.6;
+    CHECK(Export(source, out, cut) && fabs(Length(out) - 3.0) < 0.1, "double speed + volume boost halves it, got %.2f", Length(out));
 
     __block BOOL done = NO, ok = NO;
     NSURL *gif = TempURL(@"out.gif");
@@ -1079,6 +1111,34 @@ static int RunRecorderTest(void) {
     [cancelled cancelRecording];
     Spin(0.5);
     CHECK(![[NSFileManager defaultManager] fileExistsAtPath:file.path], "discarding deletes the file");
+
+    // Synthetic A-V sync check at both 44.1 kHz and 48 kHz under +/- 2 ms jitter + pause/resume.
+    double sampleRates[2] = { 44100.0, 48000.0 };
+    for (int i = 0; i < 2; i++) {
+        double sr = sampleRates[i];
+        NSInteger appended = 0, expected = 0;
+        NSError *syncErr = nil;
+        NSURL *syncURL = [VideoRecorder runSyntheticAVSyncTestWithSampleRate:sr
+                                                             appendedCount:&appended
+                                                             expectedCount:&expected
+                                                                     error:&syncErr];
+        CHECK(syncURL != nil, "synthetic %.0f Hz sync recording works: %s", sr, syncErr.localizedDescription.UTF8String);
+        CHECK(expected > 0 && appended == expected,
+              "%.0f Hz zero audio packets dropped under +/-2ms jitter (got %ld / %ld)", sr, (long)appended, (long)expected);
+        if (syncURL != nil) {
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:syncURL options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
+            AVAssetTrack *vTrack = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+            AVAssetTrack *aTrack = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+            CHECK(vTrack != nil && aTrack != nil, "%.0f Hz output contains both video and audio tracks", sr);
+            double vDur = CMTimeGetSeconds(vTrack.timeRange.duration);
+            double aDur = CMTimeGetSeconds(aTrack.timeRange.duration);
+            double aStart = CMTimeGetSeconds(aTrack.timeRange.start);
+            CHECK(fabs(aStart) < 0.03, "%.0f Hz audio starts at ~0.0s (got %.3fs)", sr, aStart);
+            CHECK(fabs(aDur - vDur) < 0.08, "%.0f Hz A/V durations aligned (video %.3fs, audio %.3fs)", sr, vDur, aDur);
+            CHECK(MP4MoovBeforeMdat(syncURL), "%.0f Hz MP4 has fast-start moov atom before mdat", sr);
+            [[NSFileManager defaultManager] removeItemAtURL:syncURL error:nil];
+        }
+    }
     return 0;
 }
 
@@ -1520,11 +1580,29 @@ static int RunStudioTest(void) {
     CHECK(status == 200 && [saveJSON[@"ok"] boolValue] && [[NSFileManager defaultManager] fileExistsAtPath:saveJSON[@"path"]],
           "save endpoint writes PNG to save folder");
 
-    // 6. Public share mock in test mode
+    // 6. Public share mock in test mode returns temporary watch page URL + directURL
     NSData *shareResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/share-public?expiry=24h&ext=png", base, photoID],
                                            @"POST", nil, png, &status, &headers);
     NSDictionary *shareJSON = shareResp ? [NSJSONSerialization JSONObjectWithData:shareResp options:0 error:nil] : nil;
-    CHECK(status == 200 && [shareJSON[@"ok"] boolValue] && [shareJSON[@"url"] hasPrefix:@"https://"], "share-public mock returns https link");
+    NSString *watchURL = shareJSON[@"url"];
+    NSString *directURL = shareJSON[@"directURL"];
+    CHECK(status == 200 && [shareJSON[@"ok"] boolValue] &&
+          [watchURL hasPrefix:@"https://choxie77.github.io/Choxieshoot/watch/#v1."] &&
+          [directURL hasPrefix:@"https://litter.catbox.moe/"],
+          "share-public mock returns watch page URL + directURL (got %s / %s)",
+          watchURL.UTF8String, directURL.UTF8String);
+    if ([watchURL hasPrefix:@"https://choxie77.github.io/Choxieshoot/watch/#v1."]) {
+        NSString *b64 = [watchURL substringFromIndex:[@"https://choxie77.github.io/Choxieshoot/watch/#v1." length]];
+        b64 = [[b64 stringByReplacingOccurrencesOfString:@"-" withString:@"+"] stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+        while (b64.length % 4 != 0) b64 = [b64 stringByAppendingString:@"="];
+        NSData *decoded = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+        NSDictionary *payload = decoded ? [NSJSONSerialization JSONObjectWithData:decoded options:0 error:nil] : nil;
+        CHECK([payload[@"u"] isEqualToString:directURL] &&
+              [payload[@"k"] isEqualToString:@"photo"] &&
+              [payload[@"t"] isKindOfClass:[NSString class]] &&
+              [payload[@"e"] isKindOfClass:[NSString class]],
+              "watch URL fragment decodes valid u, k, t, e payload");
+    }
 
     // 7. Read-only /view/<token> and /api/shared/<token>
     (void)SyncHTTP([NSString stringWithFormat:@"%@/view/%@", base, videoToken], @"GET", nil, nil, &status, &headers);
@@ -1533,7 +1611,38 @@ static int RunStudioTest(void) {
     NSDictionary *sharedJSON = sharedResp ? [NSJSONSerialization JSONObjectWithData:sharedResp options:0 error:nil] : nil;
     CHECK(status == 200 && [sharedJSON[@"title"] isEqualToString:@"Updated Clip"], "shared metadata endpoint matches");
 
-    // 8. Native EditorWindow & VideoPreviewWindow Studio buttons
+    // 8. Library Home, list sessions, thumbnails, duplicate, import & delete
+    NSData *libHTML = (NSData *)SyncHTTP([base stringByAppendingString:@"/"], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && libHTML.length > 100, "library home HTML 200 (got %ld)", (long)status);
+
+    NSData *listData = (NSData *)SyncHTTP([base stringByAppendingString:@"/api/sessions"], @"GET", nil, nil, &status, &headers);
+    NSDictionary *listJSON = listData ? [NSJSONSerialization JSONObjectWithData:listData options:0 error:nil] : nil;
+    CHECK(status == 200 && [listJSON[@"sessions"] count] >= 2, "GET /api/sessions lists created sessions");
+
+    NSData *photoThumb = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/thumb/%@", base, photoID], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && photoThumb.length > 100, "photo thumbnail endpoint 200");
+
+    NSData *videoThumb = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/thumb/%@", base, videoID], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200 && videoThumb.length > 100, "video thumbnail endpoint 200");
+
+    NSData *dupData = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/duplicate", base, photoID], @"POST", nil, nil, &status, &headers);
+    NSDictionary *dupJSON = dupData ? [NSJSONSerialization JSONObjectWithData:dupData options:0 error:nil] : nil;
+    NSString *dupID = dupJSON[@"id"];
+    CHECK(status == 200 && dupID.length > 0 && ![dupID isEqualToString:photoID] && [dupJSON[@"title"] hasSuffix:@"(Copy)"],
+          "duplicate creates new session with (Copy) title");
+
+    NSData *impData = (NSData *)SyncHTTP([base stringByAppendingString:@"/api/sessions/import?kind=photo&title=ImportedShot&ext=png"],
+                                         @"POST", nil, png, &status, &headers);
+    NSDictionary *impJSON = impData ? [NSJSONSerialization JSONObjectWithData:impData options:0 error:nil] : nil;
+    NSString *impID = impJSON[@"id"];
+    CHECK(status == 200 && impID.length > 0 && [impJSON[@"title"] isEqualToString:@"ImportedShot"], "import endpoint creates photo session");
+
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, dupID], @"DELETE", nil, nil, &status, &headers);
+    CHECK(status == 200, "DELETE removes duplicated session");
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, dupID], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 404, "deleted session returns 404");
+
+    // 9. Native EditorWindow & VideoPreviewWindow Studio buttons
     EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 300) image:SampleImage(500, 300)];
     [editor openInBrowserStudio:nil];
     [editor close];
@@ -1577,6 +1686,7 @@ static int RunStudioDemo(void) {
     } options:0 error:nil];
     (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, videoID], @"PATCH", @{@"Content-Type": @"application/json"}, patch, &st, nil);
 
+    printf("STUDIO_LIBRARY_URL=%s/\n", base.UTF8String);
     printf("STUDIO_PHOTO_URL=%s\n", photoURL.absoluteString.UTF8String);
     printf("STUDIO_VIDEO_URL=%s\n", videoURL.absoluteString.UTF8String);
     printf("VIEW_VIDEO_URL=%s/view/%s\n", base.UTF8String, [server shareTokenForSessionID:videoID].UTF8String);

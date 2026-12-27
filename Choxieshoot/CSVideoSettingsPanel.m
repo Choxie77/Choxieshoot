@@ -115,7 +115,7 @@ static const CGFloat kRowHeight = 32.0;
     // Helpers
     void (^addSectionHeader)(NSString *) = ^(NSString *text) {
         y -= 22.0;
-        NSTextField *hdr = [CSControls labelWithString:text.uppercaseString size:10.5 weight:NSFontWeightSemibold color:[CSTheme mutedText]];
+        NSTextField *hdr = [CSControls labelWithString:text size:11.5 weight:NSFontWeightSemibold color:[CSTheme mutedText]];
         hdr.frame = NSMakeRect(kPad, y + 4.0, kPanelWidth - kPad * 2.0, 14.0);
         [root addSubview:hdr];
     };

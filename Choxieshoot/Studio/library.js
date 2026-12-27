@@ -1,0 +1,440 @@
+/* Choxieshoot Browser Studio — Library Home (all local videos & screenshots) */
+(function () {
+  "use strict";
+
+  const {
+    Icons, el, formatClock, showToast, installTooltips,
+    toggleTheme, API, copyText
+  } = window.CSStudio;
+
+  function formatRelative(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const diff = (Date.now() - d.getTime()) / 1000;
+    if (isNaN(diff)) return "";
+    if (diff < 60) return "Just now";
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function formatBytes(n) {
+    const b = Number(n) || 0;
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  async function mountLibrary() {
+    installTooltips();
+    const root = document.getElementById("library-root");
+    document.documentElement.setAttribute("data-mode", "photo");
+
+    const state = {
+      sessions: [],
+      filter: "all",
+      query: "",
+      sort: "newest",
+      loading: true
+    };
+
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/*,video/mp4,video/quicktime,video/webm",
+      multiple: true,
+      style: { display: "none" }
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files && fileInput.files.length) handleImportFiles(fileInput.files);
+      fileInput.value = "";
+    });
+    document.body.appendChild(fileInput);
+
+    // Topbar
+    const themeBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-icon",
+      "data-tip": "Toggle light / dark",
+      "aria-label": "Toggle theme",
+      html: document.documentElement.getAttribute("data-theme") === "light" ? Icons.moon : Icons.sun,
+      onClick: () => {
+        const next = toggleTheme();
+        themeBtn.innerHTML = next === "light" ? Icons.moon : Icons.sun;
+      }
+    });
+
+    const importBtn = el("button", {
+      type: "button",
+      class: "btn btn-primary",
+      html: `${Icons.upload}<span>Import media</span>`,
+      onClick: () => fileInput.click()
+    });
+
+    const topbar = el("header", { class: "library-topbar" }, [
+      el("div", { class: "library-topbar-inner" }, [
+        el("div", { class: "topbar-group" }, [
+          el("a", { class: "brand-mark", href: "/", html: `${Icons.aperture}<span>Choxieshoot</span>` }),
+          el("span", { class: "bar-divider" }),
+          el("span", { class: "meta-readout", text: "Local Studio" })
+        ]),
+        el("div", { class: "topbar-group" }, [themeBtn, importBtn])
+      ])
+    ]);
+
+    // Filter header
+    const countNode = el("span", { class: "library-count", text: "" });
+    const searchInput = el("input", {
+      type: "search",
+      class: "library-search",
+      placeholder: "Search titles or transcripts…",
+      "aria-label": "Search library",
+      onInput: (e) => { state.query = e.target.value.trim().toLowerCase(); renderGrid(); }
+    });
+
+    const filterBtns = [
+      { id: "all", label: "All" },
+      { id: "video", label: "Videos" },
+      { id: "photo", label: "Screenshots" }
+    ].map((opt) => el("button", {
+      type: "button",
+      class: opt.id === state.filter ? "seg-btn is-active" : "seg-btn",
+      text: opt.label,
+      onClick: () => {
+        state.filter = opt.id;
+        filterBtns.forEach((b, idx) => b.classList.toggle("is-active", ["all", "video", "photo"][idx] === opt.id));
+        renderGrid();
+      }
+    }));
+
+    const sortSelect = el("select", {
+      class: "select library-sort",
+      "aria-label": "Sort captures",
+      onChange: (e) => { state.sort = e.target.value; renderGrid(); }
+    }, [
+      el("option", { value: "newest", text: "Newest first" }),
+      el("option", { value: "oldest", text: "Oldest first" }),
+      el("option", { value: "title", text: "Title A–Z" }),
+      el("option", { value: "size", text: "Largest first" })
+    ]);
+
+    const mainHeader = el("div", { class: "library-header" }, [
+      el("div", { class: "library-heading-group" }, [
+        el("h1", { class: "library-title", text: "Library" }),
+        countNode
+      ]),
+      el("div", { class: "library-controls" }, [
+        el("div", { class: "library-search-wrap" }, [
+          el("span", { class: "library-search-icon", html: Icons.search }),
+          searchInput
+        ]),
+        el("div", { class: "segments", role: "tablist" }, filterBtns),
+        sortSelect
+      ])
+    ]);
+
+    const gridWrap = el("div", { class: "library-grid-wrap" });
+    const main = el("main", { class: "library-main" }, [mainHeader, gridWrap]);
+
+    const dropOverlay = el("div", { class: "drop-overlay" }, [
+      el("div", { class: "drop-card" }, [
+        el("div", { class: "drop-icon", html: Icons.upload }),
+        el("p", { class: "modal-title", text: "Drop to open in Studio" }),
+        el("p", { class: "helper-note", text: "PNG, JPEG, WebP, MP4, MOV, or WebM" })
+      ])
+    ]);
+
+    root.innerHTML = "";
+    root.appendChild(topbar);
+    root.appendChild(main);
+    document.body.appendChild(dropOverlay);
+
+    // Drag-and-drop import anywhere on the page
+    let dragDepth = 0;
+    window.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      dragDepth++;
+      dropOverlay.classList.add("is-active");
+    });
+    window.addEventListener("dragover", (e) => {
+      if (dragDepth > 0) e.preventDefault();
+    });
+    window.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) dropOverlay.classList.remove("is-active");
+    });
+    window.addEventListener("drop", (e) => {
+      dragDepth = 0;
+      dropOverlay.classList.remove("is-active");
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      handleImportFiles(e.dataTransfer.files);
+    });
+
+    async function handleImportFiles(fileList) {
+      const files = Array.from(fileList);
+      let opened = null;
+      for (const file of files) {
+        try {
+          showToast(`Importing ${file.name}…`);
+          const created = await API.importMedia(file);
+          state.sessions.unshift(created);
+          opened = created;
+        } catch (err) {
+          showToast(err.message || `Could not import ${file.name}`, true);
+        }
+      }
+      renderGrid();
+      if (files.length === 1 && opened && opened.studioURL) {
+        location.href = opened.studioURL;
+      } else if (opened) {
+        showToast(`Imported ${files.length} items`);
+      }
+    }
+
+    function filteredSessions() {
+      let list = state.sessions.slice();
+      if (state.filter !== "all") {
+        list = list.filter((s) => s.kind === state.filter);
+      }
+      if (state.query) {
+        list = list.filter((s) => {
+          const hay = `${s.title || ""} ${s.transcriptText || ""}`.toLowerCase();
+          return hay.includes(state.query);
+        });
+      }
+      if (state.sort === "oldest") {
+        list.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+      } else if (state.sort === "title") {
+        list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+      } else if (state.sort === "size") {
+        list.sort((a, b) => (Number(b.fileSize) || 0) - (Number(a.fileSize) || 0));
+      } else {
+        list.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      }
+      return list;
+    }
+
+    function renderGrid() {
+      gridWrap.innerHTML = "";
+      const list = filteredSessions();
+      const totalV = state.sessions.filter((s) => s.kind === "video").length;
+      const totalP = state.sessions.filter((s) => s.kind === "photo").length;
+      countNode.innerHTML = "";
+      if (state.loading) {
+        countNode.textContent = "Loading…";
+      } else {
+        countNode.appendChild(el("span", { text: `${state.sessions.length} total` }));
+        countNode.appendChild(el("span", { text: `${totalV} video${totalV === 1 ? "" : "s"}` }));
+        countNode.appendChild(el("span", { text: `${totalP} screenshot${totalP === 1 ? "" : "s"}` }));
+      }
+
+      if (state.loading) {
+        gridWrap.appendChild(el("div", { class: "library-empty" }, [
+          el("p", { class: "helper-note", text: "Loading your captures…" })
+        ]));
+        return;
+      }
+
+      if (list.length === 0) {
+        const isFiltered = state.sessions.length > 0;
+        gridWrap.appendChild(el("div", { class: "library-empty" }, [
+          el("h2", { class: "modal-title", text: isFiltered ? "No matching captures" : "Your Studio library is empty" }),
+          el("p", {
+            class: "helper-note",
+            text: isFiltered
+              ? "Try a different search or filter."
+              : "Press Shift+Command+2 on your Mac to capture, then click Studio — or drop an image or video here."
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-primary",
+            html: `${Icons.upload}<span>Import image or video</span>`,
+            onClick: () => fileInput.click()
+          })
+        ]));
+        return;
+      }
+
+      const grid = el("div", { class: "library-grid" });
+      list.forEach((s) => grid.appendChild(buildCard(s)));
+      gridWrap.appendChild(grid);
+    }
+
+    function buildCard(s) {
+      const isVideo = s.kind === "video";
+      const thumbImg = el("img", {
+        class: "media-thumb-img",
+        src: s.thumbURL || s.mediaURL,
+        alt: s.title || "Capture thumbnail",
+        loading: "lazy"
+      });
+      const thumbStage = el("a", {
+        class: isVideo ? "media-thumb is-video" : "media-thumb",
+        href: s.studioURL || `/studio/${s.id}`,
+        "aria-label": `Open ${s.title || "capture"} in Studio`
+      }, [thumbImg]);
+
+      // Lazy video preview on hover (zero decode cost at rest)
+      let hoverVideo = null;
+      if (isVideo) {
+        thumbStage.addEventListener("pointerenter", () => {
+          if (hoverVideo) return;
+          hoverVideo = el("video", {
+            class: "media-hover-video",
+            src: s.mediaURL,
+            muted: true,
+            loop: true,
+            playsinline: true,
+            autoplay: true
+          });
+          thumbStage.appendChild(hoverVideo);
+          hoverVideo.play().catch(() => {});
+        });
+        thumbStage.addEventListener("pointerleave", () => {
+          if (!hoverVideo) return;
+          hoverVideo.pause();
+          hoverVideo.removeAttribute("src");
+          hoverVideo.remove();
+          hoverVideo = null;
+        });
+      }
+
+      const badgeText = isVideo && s.duration > 0
+        ? formatClock(s.duration)
+        : (s.width && s.height ? `${s.width} × ${s.height}` : (isVideo ? "Video" : "Photo"));
+      thumbStage.appendChild(el("span", { class: "media-duration-badge", text: badgeText }));
+      thumbStage.appendChild(el("span", { class: isVideo ? "media-kind-badge is-video" : "media-kind-badge", text: isVideo ? "Video" : "Screenshot" }));
+
+      // Quick actions on hover
+      let armedDelete = false;
+      let armTimer = null;
+      const delBtn = el("button", {
+        type: "button",
+        class: "btn btn-sm card-action-btn",
+        "data-tip": "Delete session",
+        "aria-label": "Delete",
+        html: Icons.trash,
+        onClick: async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!armedDelete) {
+            armedDelete = true;
+            delBtn.classList.add("is-armed");
+            delBtn.setAttribute("data-tip", "Click again to delete");
+            delBtn.innerHTML = `<span>Delete?</span>`;
+            clearTimeout(armTimer);
+            armTimer = setTimeout(() => {
+              armedDelete = false;
+              delBtn.classList.remove("is-armed");
+              delBtn.setAttribute("data-tip", "Delete session");
+              delBtn.innerHTML = Icons.trash;
+            }, 3000);
+            return;
+          }
+          try {
+            await API.deleteSession(s.id);
+            state.sessions = state.sessions.filter((x) => x.id !== s.id);
+            renderGrid();
+            showToast("Removed from Library");
+          } catch (err) {
+            showToast(err.message || "Delete failed", true);
+          }
+        }
+      });
+
+      const dupBtn = el("button", {
+        type: "button",
+        class: "btn btn-sm card-action-btn",
+        "data-tip": "Duplicate",
+        "aria-label": "Duplicate",
+        html: Icons.duplicate,
+        onClick: async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            const copy = await API.duplicateSession(s.id);
+            state.sessions.unshift(copy);
+            renderGrid();
+            showToast("Duplicated in Library");
+          } catch (err) {
+            showToast(err.message || "Duplicate failed", true);
+          }
+        }
+      });
+
+      const linkBtn = el("button", {
+        type: "button",
+        class: "btn btn-sm card-action-btn",
+        "data-tip": "Copy watch link",
+        "aria-label": "Copy watch link",
+        html: Icons.link,
+        onClick: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          copyText(s.lanURL || s.localViewURL, "Watch link copied");
+        }
+      });
+
+      const actionOverlay = el("div", { class: "media-card-actions" }, [linkBtn, dupBtn, delBtn]);
+      thumbStage.appendChild(actionOverlay);
+
+      // Inline editable title
+      const titleNode = el("a", {
+        class: "media-card-title",
+        href: s.studioURL || `/studio/${s.id}`,
+        text: s.title || (isVideo ? "Recording" : "Screenshot")
+      });
+      titleNode.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        const inp = el("input", { class: "media-rename-input", value: s.title || "" });
+        titleNode.replaceWith(inp);
+        inp.focus();
+        inp.select();
+        const commit = async () => {
+          const val = inp.value.trim();
+          if (val && val !== s.title) {
+            try {
+              await API.patchSession(s.id, { title: val });
+              s.title = val;
+              titleNode.textContent = val;
+              showToast("Renamed");
+            } catch {
+              showToast("Rename failed", true);
+            }
+          }
+          inp.replaceWith(titleNode);
+        };
+        inp.addEventListener("blur", commit);
+        inp.addEventListener("keydown", (ke) => {
+          if (ke.key === "Enter") inp.blur();
+          if (ke.key === "Escape") { inp.value = s.title || ""; inp.blur(); }
+        });
+      });
+
+      const metaParts = [formatRelative(s.createdAt), formatBytes(s.fileSize)];
+      if (isVideo && s.chapterCount > 0) metaParts.push(`${s.chapterCount} ch`);
+
+      const body = el("div", { class: "media-card-body" }, [
+        titleNode,
+        el("div", { class: "media-card-meta" }, metaParts.filter(Boolean).map((m) => el("span", { text: m })))
+      ]);
+
+      return el("article", { class: isVideo ? "media-card is-video" : "media-card" }, [thumbStage, body]);
+    }
+
+    // Fetch sessions
+    try {
+      const res = await API.listSessions();
+      state.sessions = Array.isArray(res.sessions) ? res.sessions : [];
+    } catch (err) {
+      showToast(err.message || "Could not load Library", true);
+    } finally {
+      state.loading = false;
+      renderGrid();
+    }
+  }
+
+  mountLibrary();
+})();
