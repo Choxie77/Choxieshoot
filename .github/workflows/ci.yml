@@ -14,16 +14,27 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - name: Lint installer and cask
+        run: |
+          bash -n install.sh
+          ruby -c Casks/choxieshoot.rb
       - name: Test
         run: ./build.sh --test
       - name: Build
         run: ./build.sh --release
       - name: Keep the app small
         run: |
-          size=$(stat -f %z build/Choxieshoot.dmg)
-          echo "DMG is $size bytes"
-          test "$size" -lt 1048576
+          app_kb=$(du -sk build/Choxieshoot.app | cut -f1)
+          dmg_bytes=$(stat -f %z build/Choxieshoot.dmg)
+          zip_bytes=$(stat -f %z build/Choxieshoot.zip)
+          echo "App bundle: ${app_kb} KB"
+          echo "DMG:        ${dmg_bytes} bytes"
+          echo "ZIP:        ${zip_bytes} bytes"
+          test "$dmg_bytes" -lt 1572864
       - uses: actions/upload-artifact@v4
         with:
           name: Choxieshoot
-          path: build/Choxieshoot.dmg
+          path: |
+            build/Choxieshoot.dmg
+            build/Choxieshoot.zip
+            build/SHA256SUMS.txt

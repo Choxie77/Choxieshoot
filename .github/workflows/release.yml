@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v3.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Determine version and verify tag
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Choxieshoot/Info.plist)
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [ "$VERSION" != "$PLIST_VERSION" ]; then
+            echo "Error: tag ${TAG} does not match Info.plist version ${PLIST_VERSION}" >&2
+            exit 1
+          fi
+      - name: Lint installer and cask
+        run: |
+          bash -n install.sh
+          ruby -c Casks/choxieshoot.rb
+      - name: Test
+        run: ./build.sh --test
+      - name: Build
+        run: ./build.sh --release
+      - name: Keep the app small
+        run: |
+          app_kb=$(du -sk build/Choxieshoot.app | cut -f1)
+          dmg_bytes=$(stat -f %z build/Choxieshoot.dmg)
+          zip_bytes=$(stat -f %z build/Choxieshoot.zip)
+          echo "App bundle: ${app_kb} KB"
+          echo "DMG:        ${dmg_bytes} bytes"
+          echo "ZIP:        ${zip_bytes} bytes"
+          test "$dmg_bytes" -lt 1572864
+      - name: Prepare release notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          SECTION="$(awk -v ver="$VERSION" '
+            $0 ~ "^## " ver "($| )" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)"
+          {
+            if [ -n "$SECTION" ]; then
+              printf '%s\n\n' "$SECTION"
+            else
+              printf 'Choxieshoot %s for macOS 11+ (Apple silicon & Intel).\n\n' "$VERSION"
+            fi
+            printf '%s\n' \
+              '---' \
+              '' \
+              '### Install (recommended — skips macOS Gatekeeper warning)' \
+              '```bash' \
+              'curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash' \
+              '```' \
+              '' \
+              '### Or download manually' \
+              '1. Download **Choxieshoot.dmg** below and drag `Choxieshoot.app` into **Applications**.' \
+              '2. Open it. If macOS says it cannot verify the app (no paid Apple Developer ID), go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.' \
+              '3. Allow **Screen Recording** permission when asked, then restart the app.' \
+              '' \
+              "Checksums are included in **SHA256SUMS.txt**. Full history in [CHANGELOG.md](https://github.com/Choxie77/Choxieshoot/blob/${TAG}/CHANGELOG.md)."
+          } > build/RELEASE_NOTES.md
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "Choxieshoot ${VERSION}" --notes-file build/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" \
+              build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt \
+              --title "Choxieshoot ${VERSION}" \
+              --notes-file build/RELEASE_NOTES.md \
+              --generate-notes=false
+          fi
