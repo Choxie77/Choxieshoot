@@ -1,5 +1,8 @@
 #import <Cocoa/Cocoa.h>
 
+@class CSVideoSettingsPanel;
+@class FaceCamBubbleWindow;
+
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, CSCaptureMode) {
@@ -14,6 +17,8 @@ typedef NS_ENUM(NSInteger, CSCaptureMode) {
 @property (nonatomic) NSRect screenRect;
 /// The captured pixels. Nil for video, or when Screen Recording is not allowed.
 @property (nonatomic, strong, nullable) NSImage *image;
+/// Live face cam bubble handed off from the Video overlay to the recorder.
+@property (nonatomic, strong, nullable) FaceCamBubbleWindow *faceCamWindow;
 @end
 
 /// Dims every screen and lets the user drag an area, click a window, or take the whole screen.
@@ -33,8 +38,11 @@ typedef NS_ENUM(NSInteger, CSCaptureMode) {
 - (void)cancel;
 /// Finishes with this area, as if the user had dragged it.
 - (void)finishWithScreenRect:(NSRect)screenRect;
+- (void)toggleVideoSettings;
 
 @property (nonatomic, readonly) NSArray<NSWindow *> *windows;
+@property (nonatomic, readonly, nullable) CSVideoSettingsPanel *videoSettingsPanel;
+@property (nonatomic, readonly, nullable) FaceCamBubbleWindow *faceCamWindow;
 
 @end
 

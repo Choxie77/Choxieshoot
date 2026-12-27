@@ -1,5 +1,6 @@
 #import "PreferencesWindow.h"
 #import "CSControls.h"
+#import "CSMediaDevices.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import "ScreenPermission.h"
@@ -123,7 +124,7 @@ static NSInteger gLastTab = 0;
         [rows addObject:[self row:@"Open at login" detail:@"Starts quietly in the menu bar" control:login]];
     }
     [rows addObject:[self row:@"Show in the menu bar" detail:nil toggle:CSShowMenuBarIconKey then:changed]];
-    [rows addObject:[self row:@"Show in the Dock" detail:nil toggle:CSShowDockIconKey then:changed]];
+    [rows addObject:[self row:@"Show in the Dock" detail:@"Also shown automatically if the menu bar is full" toggle:CSShowDockIconKey then:changed]];
     [rows addObject:[self row:@"Show the start window when opened" detail:nil toggle:CSShowLauncherKey then:nil]];
     [rows addObject:[self grouped:[self row:@"Appearance" detail:nil choices:@[@"Dark", @"Match macOS", @"Light"] width:150.0
                                    selected:[CSPrefs integerForKey:CSAppearanceKey] onSelect:^(NSInteger index) {
@@ -184,11 +185,64 @@ static NSInteger gLastTab = 0;
 
 - (NSArray<CSSettingRow *> *)videoRows {
     NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
-    [rows addObject:[self row:@"Record the microphone" detail:nil toggle:CSRecordMicrophoneKey then:nil]];
+    [rows addObject:[self row:@"Face cam" detail:@"Shows a circular camera bubble over recordings" toggle:CSRecordCameraKey then:nil]];
+
+    NSArray<CSMediaDevice *> *cameras = [CSMediaDevices videoInputDevices];
+    NSMutableArray<NSString *> *camItems = [NSMutableArray arrayWithObject:@"Default Camera"];
+    NSString *savedCam = [CSPrefs stringForKey:CSCameraDeviceIDKey] ?: @"";
+    NSInteger camSelected = 0;
+    for (NSUInteger i = 0; i < cameras.count; i++) {
+        [camItems addObject:cameras[i].name];
+        if (savedCam.length > 0 && [cameras[i].uniqueID isEqualToString:savedCam]) {
+            camSelected = (NSInteger)i + 1;
+        }
+    }
+    [rows addObject:[self row:@"Camera" detail:nil choices:camItems width:180.0 selected:camSelected onSelect:^(NSInteger index) {
+        NSString *uid = (index > 0 && (NSUInteger)(index - 1) < cameras.count) ? cameras[(NSUInteger)(index - 1)].uniqueID : @"";
+        [CSPrefs setString:uid forKey:CSCameraDeviceIDKey];
+    }]];
+
+    [rows addObject:[self grouped:[self row:@"Record the microphone" detail:nil toggle:CSRecordMicrophoneKey then:nil]]];
+
+    NSArray<CSMediaDevice *> *mics = [CSMediaDevices audioInputDevices];
+    NSMutableArray<NSString *> *micItems = [NSMutableArray arrayWithObject:@"System Default"];
+    NSString *savedMic = [CSPrefs stringForKey:CSMicrophoneDeviceIDKey] ?: @"";
+    NSInteger micSelected = 0;
+    for (NSUInteger i = 0; i < mics.count; i++) {
+        [micItems addObject:mics[i].name];
+        if (savedMic.length > 0 && [mics[i].uniqueID isEqualToString:savedMic]) {
+            micSelected = (NSInteger)i + 1;
+        }
+    }
+    [rows addObject:[self row:@"Microphone input" detail:nil choices:micItems width:180.0 selected:micSelected onSelect:^(NSInteger index) {
+        NSString *uid = (index > 0 && (NSUInteger)(index - 1) < mics.count) ? mics[(NSUInteger)(index - 1)].uniqueID : @"";
+        [CSPrefs setString:uid forKey:CSMicrophoneDeviceIDKey];
+    }]];
+
     if (@available(macOS 13.0, *)) {
         [rows addObject:[self row:@"Record this Mac's sound" detail:nil toggle:CSRecordSystemAudioKey then:nil]];
     }
-    [rows addObject:[self row:@"Show the pointer" detail:nil toggle:CSVideoRecordCursorKey then:nil]];
+
+    NSArray<CSMediaDevice *> *outputs = [CSMediaDevices audioOutputDevices];
+    NSMutableArray<NSString *> *outItems = [NSMutableArray array];
+    NSInteger outSelected = 0;
+    if (outputs.count > 0) {
+        for (NSUInteger i = 0; i < outputs.count; i++) {
+            [outItems addObject:outputs[i].name];
+            if (outputs[i].isDefault) {
+                outSelected = (NSInteger)i;
+            }
+        }
+    } else {
+        [outItems addObject:@"System Default"];
+    }
+    [rows addObject:[self row:@"Audio output" detail:nil choices:outItems width:180.0 selected:outSelected onSelect:^(NSInteger index) {
+        if (index >= 0 && (NSUInteger)index < outputs.count) {
+            [CSMediaDevices setDefaultAudioOutputDeviceWithUID:outputs[(NSUInteger)index].uniqueID];
+        }
+    }]];
+
+    [rows addObject:[self grouped:[self row:@"Show the pointer" detail:nil toggle:CSVideoRecordCursorKey then:nil]]];
     NSArray<NSNumber *> *countdowns = @[@0, @3, @5];
     NSUInteger countdown = [countdowns indexOfObject:@([CSPrefs integerForKey:CSVideoCountdownKey])];
     [rows addObject:[self row:@"Countdown" detail:nil choices:@[@"None", @"3 seconds", @"5 seconds"] width:120.0

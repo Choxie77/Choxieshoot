@@ -1,8 +1,12 @@
 #import "CaptureOverlay.h"
 #import "CSControls.h"
 #import "CSHoverTooltip.h"
+#import "CSMediaDevices.h"
+#import "CSNotice.h"
 #import "CSTheme.h"
+#import "CSVideoSettingsPanel.h"
 #import "ChoxieshootPreferences.h"
+#import "FaceCamBubbleWindow.h"
 #import "ScreenshotCapture.h"
 #import <Carbon/Carbon.h>
 #import <malloc/malloc.h>
@@ -35,8 +39,14 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 @interface CaptureOverlay ()
 @property (nonatomic, strong) CSSnapshots *snapshots;
 @property (nonatomic, copy) NSArray<NSValue *> *windowFrames;  // front to back, AppKit coordinates
+@property (nonatomic) BOOL dragging;
+@property (nonatomic, strong, readwrite, nullable) CSVideoSettingsPanel *videoSettingsPanel;
+@property (nonatomic, strong, readwrite, nullable) FaceCamBubbleWindow *faceCamWindow;
 - (void)refreshViews;
 - (void)finishFullScreen;
+- (void)hideVideoSettings;
+- (BOOL)isVideoSettingsVisible;
+- (void)syncFaceCamPreview;
 @end
 
 @interface CSOverlayPanel : NSPanel
@@ -56,7 +66,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
 @implementation CSOverlayBar {
     CSSegments *_modes;
-    CSButton *_mic, *_sound, *_full, *_close;
+    CSButton *_cam, *_mic, *_sound, *_devices, *_full, *_close;
 }
 
 - (instancetype)initWithOverlay:(CaptureOverlay *)overlay {
@@ -75,10 +85,14 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         _modes.onSelect = ^(NSInteger index) { weakSelf.overlay.mode = (CSCaptureMode)index; };
         [self addSubview:_modes];
 
+        _cam = [self button:nil symbol:@"video.slash" action:@selector(toggleCam:) title:@"Face cam" shortcut:@"C"
+                explanation:@"Shows a circular camera bubble over your recording."];
         _mic = [self button:nil symbol:@"mic.fill" action:@selector(toggleMic:) title:@"Microphone" shortcut:@"M"
                 explanation:@"Records your voice along with the screen."];
         _sound = [self button:nil symbol:@"speaker.wave.2.fill" action:@selector(toggleSound:) title:@"Mac sound" shortcut:@"A"
                   explanation:@"Records what is playing on this Mac. Needs macOS 13 or later."];
+        _devices = [self button:@"Devices" symbol:@"slider.horizontal.3" action:@selector(openDevices:) title:@"Video & devices" shortcut:@","
+                    explanation:@"Pick your camera, microphone, audio output, and face cam style."];
         _full = [self button:@"Full screen" symbol:nil action:@selector(fullScreen:) title:@"Full screen" shortcut:@"↩"
                  explanation:@"Takes the whole screen the pointer is on."];
         _close = [self button:nil symbol:@"xmark" action:@selector(close:) title:@"Cancel" shortcut:@"Esc"
@@ -105,17 +119,22 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _modes.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
     BOOL canRecordSound = NO;
     if (@available(macOS 13.0, *)) { canRecordSound = YES; }
+    _cam.hidden = !video;
     _mic.hidden = !video;
     _sound.hidden = !video || !canRecordSound;
+    _devices.hidden = !video;
+    _cam.active = [CSPrefs boolForKey:CSRecordCameraKey];
+    _cam.symbolName = _cam.active ? @"video.fill" : @"video.slash";
     _mic.active = [CSPrefs boolForKey:CSRecordMicrophoneKey];
     _mic.symbolName = _mic.active ? @"mic.fill" : @"mic.slash";
     _sound.active = [CSPrefs boolForKey:CSRecordSystemAudioKey];
     _sound.symbolName = _sound.active ? @"speaker.wave.2.fill" : @"speaker.slash";
+    _devices.active = [self.overlay isVideoSettingsVisible];
 
     CGFloat x = 6.0;
     _modes.frame = NSMakeRect(x, 6.0, [_modes fittingWidth], 32.0);
     x = NSMaxX(_modes.frame) + 6.0;
-    for (CSButton *button in @[_mic, _sound, _full, _close]) {
+    for (CSButton *button in @[_cam, _mic, _sound, _devices, _full, _close]) {
         if (button.hidden) {
             continue;
         }
@@ -126,14 +145,29 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     [self setFrameSize:NSMakeSize(x, 44.0)];
 }
 
+- (void)toggleCam:(id)sender {
+    [CSPrefs setBool:![CSPrefs boolForKey:CSRecordCameraKey] forKey:CSRecordCameraKey];
+    [self.overlay syncFaceCamPreview];
+    [self.overlay refreshViews];
+    if ([self.overlay isVideoSettingsVisible]) {
+        [self.overlay.videoSettingsPanel reloadDevicesAndState];
+    }
+}
 - (void)toggleMic:(id)sender {
     [CSPrefs setBool:!_mic.active forKey:CSRecordMicrophoneKey];
     [self.overlay refreshViews];
+    if ([self.overlay isVideoSettingsVisible]) {
+        [self.overlay.videoSettingsPanel reloadDevicesAndState];
+    }
 }
 - (void)toggleSound:(id)sender {
     [CSPrefs setBool:!_sound.active forKey:CSRecordSystemAudioKey];
     [self.overlay refreshViews];
+    if ([self.overlay isVideoSettingsVisible]) {
+        [self.overlay.videoSettingsPanel reloadDevicesAndState];
+    }
 }
+- (void)openDevices:(id)sender { [self.overlay toggleVideoSettings]; }
 - (void)fullScreen:(id)sender { [self.overlay finishFullScreen]; }
 - (void)close:(id)sender { [self.overlay cancel]; }
 
@@ -176,9 +210,12 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 /// Built from a handful of solid layers rather than one screen-sized bitmap, which keeps memory flat.
 @interface CSOverlayView : NSView
 @property (nonatomic, weak) CaptureOverlay *overlay;
+- (void)markBarNeedsRefresh;
 - (void)refresh;
+- (void)resetDragState;
 - (void)updateHoveredWindow;
 - (void)setBackdrop:(nullable id)image;
+- (NSRect)barScreenFrame;
 @end
 
 @implementation CSOverlayView {
@@ -190,6 +227,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     CSOverlayLabel *_size;
 
     BOOL _pressed, _dragged;
+    BOOL _barNeedsRefresh;
     NSPoint _anchor, _last;
     NSRect _selection;
     NSRect _hoveredWindow;
@@ -198,11 +236,13 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 - (instancetype)initWithFrame:(NSRect)frame overlay:(CaptureOverlay *)overlay {
     if ((self = [super initWithFrame:frame])) {
         _overlay = overlay;
+        _barNeedsRefresh = YES;
         self.wantsLayer = YES;
         self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
         _backdrop = [CALayer layer];
         _backdrop.frame = self.bounds;
         _backdrop.contentsGravity = kCAGravityResize;
+        _backdrop.backgroundColor = nil;
         [self.layer addSublayer:_backdrop];
         CGColorRef dim = [NSColor colorWithWhite:0.0 alpha:[CSTheme selectionDimAlpha]].CGColor;
         for (int i = 0; i < 4; i++) {
@@ -229,6 +269,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)cursorUpdate:(NSEvent *)event { [[NSCursor crosshairCursor] set]; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:[NSCursor crosshairCursor]]; }
@@ -237,8 +278,22 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _backdrop.contents = image;
+    _backdrop.backgroundColor = nil;
     [CATransaction commit];
 }
+
+- (void)resetDragState {
+    _pressed = NO;
+    _dragged = NO;
+    _selection = NSZeroRect;
+    self.overlay.dragging = NO;
+}
+
+- (NSRect)barScreenFrame {
+    return [self screenRectFor:_bar.frame];
+}
+
+- (void)markBarNeedsRefresh { _barNeedsRefresh = YES; }
 
 - (NSRect)screenRectFor:(NSRect)rect { return [self.window convertRectToScreen:[self convertRect:rect toView:nil]]; }
 
@@ -247,6 +302,12 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     NSPoint mouse = [NSEvent mouseLocation];
     NSPoint local = [self convertPoint:[self.window convertPointFromScreen:mouse] fromView:nil];
     if (!NSPointInRect(mouse, self.window.frame) || NSPointInRect(local, _bar.frame)) {
+        return;
+    }
+    if (self.overlay.isVideoSettingsVisible && NSPointInRect(mouse, self.overlay.videoSettingsPanel.frame)) {
+        return;
+    }
+    if (self.overlay.faceCamWindow.isVisible && NSPointInRect(mouse, self.overlay.faceCamWindow.frame)) {
         return;
     }
     for (NSValue *value in self.overlay.windowFrames) {
@@ -276,17 +337,23 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _outline.borderColor = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]).CGColor;
     [CATransaction commit];
 
-    [_bar refresh];
-    CGFloat top = NSMaxY(self.window.screen.visibleFrame) - NSMinY(self.window.frame);
-    if (!(top > 100.0 && top <= h)) {
-        top = h - 30.0;
+    BOOL hideBar = !isMouseHere || _dragged;
+    _bar.hidden = hideBar;
+    _hint.hidden = hideBar;
+    if (!hideBar) {
+        if (_barNeedsRefresh) {
+            [_bar refresh];
+            _barNeedsRefresh = NO;
+        }
+        CGFloat top = NSMaxY(self.window.screen.visibleFrame) - NSMinY(self.window.frame);
+        if (!(top > 100.0 && top <= h)) {
+            top = h - 30.0;
+        }
+        [_bar setFrameOrigin:NSMakePoint(floor((w - NSWidth(_bar.frame)) / 2.0), floor(top - 64.0))];
+        _hint.text = overlay.mode == CSCaptureModeVideo ? @"Drag the area to record, or click a window"
+            : (overlay.mode == CSCaptureModeText ? @"Drag over the words to copy" : @"Drag an area, or click a window");
+        [_hint setFrameOrigin:NSMakePoint(floor((w - NSWidth(_hint.frame)) / 2.0), NSMinY(_bar.frame) - 32.0)];
     }
-    [_bar setFrameOrigin:NSMakePoint(floor((w - NSWidth(_bar.frame)) / 2.0), floor(top - 64.0))];
-    _bar.hidden = !isMouseHere || _dragged;
-    _hint.text = overlay.mode == CSCaptureModeVideo ? @"Drag the area to record, or click a window"
-        : (overlay.mode == CSCaptureModeText ? @"Drag over the words to copy" : @"Drag an area, or click a window");
-    [_hint setFrameOrigin:NSMakePoint(floor((w - NSWidth(_hint.frame)) / 2.0), NSMinY(_bar.frame) - 32.0)];
-    _hint.hidden = _bar.hidden;
 
     _size.hidden = !hasBox;
     if (hasBox) {
@@ -302,11 +369,17 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
 - (void)mouseMoved:(NSEvent *)event {
     if (!_pressed) {
+        NSRect previous = _hoveredWindow;
         [self updateHoveredWindow];
-        [self refresh];
+        if (!NSEqualRects(previous, _hoveredWindow) || _bar.hidden) {
+            [self refresh];
+        }
     }
 }
 - (void)mouseEntered:(NSEvent *)event {
+    if (self.overlay.dragging) {
+        return;
+    }
     [self.window makeKeyWindow];
     [self.overlay refreshViews];
 }
@@ -323,10 +396,14 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    [self.overlay hideVideoSettings];
+    [self.window makeKeyWindow];
     _pressed = YES;
     _dragged = NO;
+    self.overlay.dragging = YES;
     _anchor = _last = [self clampedPoint:event];
     _selection = NSZeroRect;
+    [self refresh];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
@@ -361,6 +438,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         return;
     }
     _pressed = NO;
+    self.overlay.dragging = NO;
     NSRect rect = _dragged ? _selection : _hoveredWindow;
     if (NSWidth(rect) >= 4.0 && NSHeight(rect) >= 4.0) {
         [self.overlay finishWithScreenRect:[self screenRectFor:rect]];
@@ -421,11 +499,13 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         CSOverlayPanel *panel = [[CSOverlayPanel alloc] initWithContentRect:screen.frame
                                                                   styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                                                     backing:NSBackingStoreBuffered defer:NO];
-        panel.level = NSScreenSaverWindowLevel;
+        panel.level = NSPopUpMenuWindowLevel - 3;
         panel.hidesOnDeactivate = NO;
         panel.releasedWhenClosed = NO;
         panel.opaque = NO;
-        panel.backgroundColor = [NSColor clearColor];
+        panel.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.06];
+        panel.ignoresMouseEvents = NO;
+        panel.becomesKeyOnlyIfNeeded = NO;
         panel.hasShadow = NO;
         panel.animationBehavior = NSWindowAnimationBehaviorNone;
         panel.acceptsMouseMovedEvents = YES;
@@ -449,9 +529,121 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         }
     }
     [front makeKeyWindow];
+    [self syncFaceCamPreview];
     __weak typeof(self) weakSelf = self;
     _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
         return [weakSelf handleKey:event] ? nil : event;
+    }];
+}
+
+- (BOOL)isVideoSettingsVisible {
+    return _videoSettingsPanel != nil && _videoSettingsPanel.isVisible;
+}
+
+- (void)hideVideoSettings {
+    if (_videoSettingsPanel != nil && _videoSettingsPanel.isVisible) {
+        [_videoSettingsPanel hidePanel];
+        [self refreshViews];
+    }
+}
+
+- (void)toggleVideoSettings {
+    if (self.mode != CSCaptureModeVideo) {
+        return;
+    }
+    if ([self isVideoSettingsVisible]) {
+        [self hideVideoSettings];
+        return;
+    }
+    if (_videoSettingsPanel == nil) {
+        _videoSettingsPanel = [[CSVideoSettingsPanel alloc] init];
+        __weak typeof(self) weakSelf = self;
+        _videoSettingsPanel.onChanged = ^{
+            [weakSelf syncFaceCamPreview];
+            [weakSelf.faceCamWindow reloadFromPreferences];
+            [weakSelf refreshViews];
+        };
+        _videoSettingsPanel.onClose = ^{
+            [weakSelf refreshViews];
+        };
+    }
+    CSOverlayPanel *targetPanel = _panels.firstObject;
+    for (CSOverlayPanel *panel in _panels) {
+        if (NSPointInRect([NSEvent mouseLocation], panel.frame)) {
+            targetPanel = panel;
+            break;
+        }
+    }
+    CSOverlayView *view = (CSOverlayView *)targetPanel.contentView;
+    NSRect anchor = view != nil ? [view barScreenFrame] : targetPanel.frame;
+    if (NSIsEmptyRect(anchor) || NSWidth(anchor) < 40.0) {
+        anchor = NSMakeRect(NSMidX(targetPanel.frame) - 180.0, NSMaxY(targetPanel.screen.visibleFrame) - 96.0, 360.0, 44.0);
+    }
+    [_videoSettingsPanel showBelowScreenRect:anchor onScreen:targetPanel.screen ?: [NSScreen mainScreen]];
+    [self refreshViews];
+}
+
+- (void)showFaceCamWindowNow {
+    if (_faceCamWindow != nil) {
+        [_faceCamWindow reloadFromPreferences];
+        [_faceCamWindow setOverlayPresentation:YES];
+        [_faceCamWindow orderFrontRegardless];
+        [_faceCamWindow startCamera];
+        return;
+    }
+    FaceCamBubbleWindow *bubble = [[FaceCamBubbleWindow alloc] init];
+    [bubble setOverlayPresentation:YES];
+    __weak typeof(self) weakSelf = self;
+    bubble.onRequestClose = ^{
+        [CSPrefs setBool:NO forKey:CSRecordCameraKey];
+        [weakSelf syncFaceCamPreview];
+        [weakSelf refreshViews];
+        if ([weakSelf isVideoSettingsVisible]) {
+            [weakSelf.videoSettingsPanel reloadDevicesAndState];
+        }
+    };
+    bubble.onAppearanceChanged = ^{
+        if ([weakSelf isVideoSettingsVisible]) {
+            [weakSelf.videoSettingsPanel reloadDevicesAndState];
+        }
+    };
+    _faceCamWindow = bubble;
+    [bubble orderFrontRegardless];
+    [bubble startCamera];
+}
+
+- (void)syncFaceCamPreview {
+    if (_completion == nil || self.mode != CSCaptureModeVideo || ![CSPrefs boolForKey:CSRecordCameraKey]) {
+        if (_faceCamWindow != nil) {
+            [_faceCamWindow dismissAll];
+            _faceCamWindow = nil;
+        }
+        return;
+    }
+    if (getenv("CS_TEST_MODE") != NULL) {
+        [self showFaceCamWindowNow];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [CSMediaDevices requestCameraAccessIfNeeded:^(BOOL granted) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil || self->_completion == nil || self.mode != CSCaptureModeVideo || ![CSPrefs boolForKey:CSRecordCameraKey]) {
+            return;
+        }
+        if (granted) {
+            [self showFaceCamWindowNow];
+        } else {
+            [CSPrefs setBool:NO forKey:CSRecordCameraKey];
+            if (self->_faceCamWindow != nil) {
+                [self->_faceCamWindow dismissAll];
+                self->_faceCamWindow = nil;
+            }
+            [self refreshViews];
+            if ([self isVideoSettingsVisible]) {
+                [self->_videoSettingsPanel reloadDevicesAndState];
+            }
+            [CSNotice showMessage:@"Camera access denied. Allow Choxieshoot in System Settings."];
+        }
     }];
 }
 
@@ -460,22 +652,34 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         CSOverlayView *view = (CSOverlayView *)panel.contentView;
         id image = self.mode == CSCaptureModeVideo ? nil : self.snapshots[[NSValue valueWithRect:panel.frame]];
         [view setBackdrop:image];
+        [view markBarNeedsRefresh];
         [view refresh];
     }
 }
 
 - (void)setMode:(CSCaptureMode)mode {
     _mode = mode;
-    if (mode != CSCaptureModeVideo && self.snapshots.count == 0) {
-        self.snapshots = FreezeScreens();
+    for (CSOverlayPanel *panel in _panels) {
+        [(CSOverlayView *)panel.contentView resetDragState];
     }
+    if (mode != CSCaptureModeVideo) {
+        [self hideVideoSettings];
+        if (self.snapshots.count == 0) {
+            self.snapshots = FreezeScreens();
+        }
+    }
+    [self syncFaceCamPreview];
     [self refreshViews];
 }
 
 - (BOOL)handleKey:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (event.keyCode == kVK_Escape) {
-        [self cancel];
+        if ([self isVideoSettingsVisible]) {
+            [self hideVideoSettings];
+        } else {
+            [self cancel];
+        }
     } else if (event.keyCode == kVK_Tab) {
         self.mode = (CSCaptureMode)((self.mode + 1) % 3);
     } else if (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter || [key isEqualToString:@"f"]) {
@@ -488,10 +692,22 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         self.mode = CSCaptureModeText;
     } else if ([key isEqualToString:@"r"] && !NSIsEmptyRect(self.lastArea)) {
         [self finishWithScreenRect:self.lastArea];
+    } else if ([key isEqualToString:@"c"] && self.mode == CSCaptureModeVideo) {
+        [CSPrefs setBool:![CSPrefs boolForKey:CSRecordCameraKey] forKey:CSRecordCameraKey];
+        [self syncFaceCamPreview];
+        [self refreshViews];
+        if ([self isVideoSettingsVisible]) {
+            [_videoSettingsPanel reloadDevicesAndState];
+        }
+    } else if ([key isEqualToString:@","] && self.mode == CSCaptureModeVideo) {
+        [self toggleVideoSettings];
     } else if (([key isEqualToString:@"m"] || [key isEqualToString:@"a"]) && self.mode == CSCaptureModeVideo) {
         NSString *setting = [key isEqualToString:@"m"] ? CSRecordMicrophoneKey : CSRecordSystemAudioKey;
         [CSPrefs setBool:![CSPrefs boolForKey:setting] forKey:setting];
         [self refreshViews];
+        if ([self isVideoSettingsVisible]) {
+            [_videoSettingsPanel reloadDevicesAndState];
+        }
     }
     return YES;  // Nothing typed here should reach the app underneath.
 }
@@ -512,6 +728,9 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     result.screenRect = screenRect;
     if (self.mode != CSCaptureModeVideo) {
         result.image = CropTightNSImageFromFrozenImages(self.snapshots, screenRect);
+    } else if (_faceCamWindow != nil) {
+        result.faceCamWindow = _faceCamWindow;
+        _faceCamWindow = nil;
     }
     [self endWithResult:result];
 }
@@ -528,6 +747,15 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     if (_keyMonitor != nil) {
         [NSEvent removeMonitor:_keyMonitor];
         _keyMonitor = nil;
+    }
+    if (_videoSettingsPanel != nil) {
+        [_videoSettingsPanel hidePanel];
+        [_videoSettingsPanel close];
+        _videoSettingsPanel = nil;
+    }
+    if (_faceCamWindow != nil) {
+        [_faceCamWindow dismissAll];
+        _faceCamWindow = nil;
     }
     self.snapshots = @{};
     NSArray<CSOverlayPanel *> *panels = _panels;
@@ -548,6 +776,13 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 - (void)dealloc {
     if (_keyMonitor != nil) {
         [NSEvent removeMonitor:_keyMonitor];
+    }
+    if (_videoSettingsPanel != nil) {
+        [_videoSettingsPanel hidePanel];
+        [_videoSettingsPanel close];
+    }
+    if (_faceCamWindow != nil) {
+        [_faceCamWindow dismissAll];
     }
 }
 

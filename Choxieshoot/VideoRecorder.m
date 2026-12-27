@@ -180,7 +180,9 @@ static void ApplyMotionBlurToPixelBuffer(
 + (instancetype)optionsFromPreferences {
     CSRecordingOptions *options = [[self alloc] init];
     options.microphone = [CSPrefs boolForKey:CSRecordMicrophoneKey];
+    options.microphoneDeviceID = [CSPrefs stringForKey:CSMicrophoneDeviceIDKey];
     options.systemAudio = [CSPrefs boolForKey:CSRecordSystemAudioKey];
+    options.faceCam = [CSPrefs boolForKey:CSRecordCameraKey];
     options.framesPerSecond = [CSPrefs integerForKey:CSVideoFPSKey] == 30 ? 30 : 60;
     options.showsCursor = [CSPrefs boolForKey:CSVideoRecordCursorKey];
     options.usesHEVC = [CSPrefs boolForKey:CSVideoHEVCKey];
@@ -225,6 +227,7 @@ static void ApplyMotionBlurToPixelBuffer(
     OSType _pixelFormat;
     uint8_t *_blurHistory;
     BOOL _hasBlurHistory;
+    CGWindowID _faceCamWindowID;
 }
 
 + (void)requestMicrophoneAccessIfNeeded:(void (^)(BOOL granted))completion {
@@ -264,6 +267,7 @@ static void ApplyMotionBlurToPixelBuffer(
     if ((self = [super init])) {
         _screenRect = screenRect;
         _options = options;
+        _faceCamWindowID = options.faceCamWindowID;
         _captureRect = CGRectForScreenRect(screenRect);
         _queue = dispatch_queue_create("com.choxieshoot.recorder", DISPATCH_QUEUE_SERIAL);
         _lastVideoTime = _lastMicTime = _lastSystemTime = kCMTimeInvalid;
@@ -358,11 +362,7 @@ static CMTime HostNow(void) {
     if (@available(macOS 12.3, *)) {} else { direct = NO; }
     _pixelFormat = direct ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
     _adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:_videoInput
-        sourcePixelBufferAttributes:@{
-            (id)kCVPixelBufferPixelFormatTypeKey: @(_pixelFormat),
-            (id)kCVPixelBufferWidthKey: @(_width),
-            (id)kCVPixelBufferHeightKey: @(_height)
-        }];
+        sourcePixelBufferAttributes:nil];
 
     if (!testMode) {
         if (self.options.microphone) {
@@ -421,7 +421,16 @@ static CMTime HostNow(void) {
     if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
         return;
     }
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+    AVCaptureDevice *device = nil;
+    if (self.options.microphoneDeviceID.length > 0) {
+        AVCaptureDevice *preferred = [AVCaptureDevice deviceWithUniqueID:self.options.microphoneDeviceID];
+        if (preferred != nil && [preferred hasMediaType:AVMediaTypeAudio]) {
+            device = preferred;
+        }
+    }
+    if (device == nil) {
+        device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+    }
     AVCaptureDeviceInput *source = device != nil ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
     AVCaptureAudioDataOutput *output = [[AVCaptureAudioDataOutput alloc] init];
@@ -451,6 +460,55 @@ static CMTime HostNow(void) {
     }];
 }
 
+- (SCContentFilter *)contentFilterForContent:(SCShareableContent *)content display:(SCDisplay *)display API_AVAILABLE(macos(12.3)) {
+    // Leave the whole app out, except the face cam bubble window when active.
+    NSMutableArray<SCRunningApplication *> *own = [NSMutableArray array];
+    for (SCRunningApplication *app in content.applications) {
+        if (app.processID == getpid()) {
+            [own addObject:app];
+        }
+    }
+    NSMutableArray<SCWindow *> *excepted = [NSMutableArray array];
+    if (_faceCamWindowID != kCGNullWindowID) {
+        for (SCWindow *win in content.windows) {
+            if (win.windowID == _faceCamWindowID) {
+                [excepted addObject:win];
+                break;
+            }
+        }
+    }
+    return [[SCContentFilter alloc] initWithDisplay:display excludingApplications:own exceptingWindows:excepted];
+}
+
+- (void)updateFaceCamWindowID:(CGWindowID)windowID {
+    dispatch_async(_queue, ^{
+        self->_faceCamWindowID = windowID;
+        if (@available(macOS 12.3, *)) {
+            SCStream *stream = self->_stream;
+            if (stream == nil || !self.isRecording) {
+                return;
+            }
+            [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
+                dispatch_async(self->_queue, ^{
+                    if (self->_stream != stream || !self.isRecording || content.displays.count == 0) {
+                        return;
+                    }
+                    CGPoint centre = CGPointMake(CGRectGetMidX(self->_captureRect), CGRectGetMidY(self->_captureRect));
+                    SCDisplay *display = content.displays.firstObject;
+                    for (SCDisplay *candidate in content.displays) {
+                        if (CGRectContainsPoint(candidate.frame, centre)) {
+                            display = candidate;
+                            break;
+                        }
+                    }
+                    SCContentFilter *filter = [self contentFilterForContent:content display:display];
+                    [stream updateContentFilter:filter completionHandler:nil];
+                });
+            }];
+        }
+    });
+}
+
 - (void)startStreamWithContent:(SCShareableContent *)content API_AVAILABLE(macos(12.3)) {
     CGPoint centre = CGPointMake(CGRectGetMidX(_captureRect), CGRectGetMidY(_captureRect));
     SCDisplay *display = content.displays.firstObject;
@@ -460,14 +518,7 @@ static CMTime HostNow(void) {
             break;
         }
     }
-    // Leave the whole app out, so windows it opens later never end up in the video.
-    NSMutableArray<SCRunningApplication *> *own = [NSMutableArray array];
-    for (SCRunningApplication *app in content.applications) {
-        if (app.processID == getpid()) {
-            [own addObject:app];
-        }
-    }
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:own exceptingWindows:@[]];
+    SCContentFilter *filter = [self contentFilterForContent:content display:display];
 
     SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
     // `sourceRect` is measured from the corner of the display being recorded, not of the main one.

@@ -10,7 +10,7 @@ static const CGFloat kFrameWidth = 2.0;
     NSArray<NSPanel *> *_frameWindows;
     NSView *_dot;
     NSTextField *_clock;
-    CSButton *_pauseButton, *_stopButton, *_discardButton;
+    CSButton *_camButton, *_pauseButton, *_stopButton, *_discardButton;
     NSTimer *_timer;
     CFTimeInterval _started, _pauseStarted, _pausedTotal;
     BOOL _paused, _running, _armedToDiscard;
@@ -18,7 +18,7 @@ static const CGFloat kFrameWidth = 2.0;
 
 - (instancetype)initWithRecordedScreenRect:(NSRect)screenRect microphone:(BOOL)microphone systemAudio:(BOOL)systemAudio {
     CGFloat soundWidth = (microphone ? 22.0 : 0.0) + (systemAudio ? 22.0 : 0.0);
-    CGFloat width = 296.0 + soundWidth;
+    CGFloat width = 332.0 + soundWidth;
     NSScreen *screen = [NSScreen mainScreen];
     for (NSScreen *candidate in [NSScreen screens]) {
         if (NSPointInRect(NSMakePoint(NSMidX(screenRect), NSMidY(screenRect)), candidate.frame)) {
@@ -48,6 +48,7 @@ static const CGFloat kFrameWidth = 2.0;
     self.backgroundColor = [NSColor clearColor];
     self.hasShadow = YES;
     self.movableByWindowBackground = YES;
+    self.sharingType = NSWindowSharingNone;
     self.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 
     NSView *bar = [CSControls fillViewWithFrame:NSMakeRect(0, 0, width, kHeight) color:[CSTheme hudSurface]];
@@ -77,11 +78,13 @@ static const CGFloat kFrameWidth = 2.0;
         iconX += 22.0;
     }
 
-    _pauseButton = [self hudButton:@"Pause" symbol:@"pause.fill" action:@selector(pauseClicked:) x:iconX width:86.0];
-    _stopButton = [self hudButton:@"Stop" symbol:@"stop.fill" action:@selector(stopClicked:) x:iconX + 90.0 width:76.0];
+    _camButton = [self hudButton:nil symbol:@"video.slash" action:@selector(faceCamClicked:) x:iconX width:32.0];
+    _pauseButton = [self hudButton:@"Pause" symbol:@"pause.fill" action:@selector(pauseClicked:) x:iconX + 36.0 width:86.0];
+    _stopButton = [self hudButton:@"Stop" symbol:@"stop.fill" action:@selector(stopClicked:) x:iconX + 126.0 width:76.0];
     _stopButton.kind = CSButtonKindPrimary;
-    _discardButton = [self hudButton:nil symbol:@"trash" action:@selector(discardClicked:) x:iconX + 170.0 width:32.0];
+    _discardButton = [self hudButton:nil symbol:@"trash" action:@selector(discardClicked:) x:iconX + 206.0 width:32.0];
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:_camButton title:@"Face cam" shortcut:nil explanation:@"Turns the circular face cam bubble on or off while recording."];
     [tips registerView:_pauseButton title:@"Pause" shortcut:nil explanation:@"Holds the recording. Carry on into the same video when you are ready."];
     [tips registerView:_stopButton title:@"Stop" shortcut:nil explanation:@"Ends the recording and opens it in the editor. Your capture shortcut stops it too."];
     [tips registerView:_discardButton title:@"Discard" shortcut:nil explanation:@"Throws the recording away. Click twice to confirm."];
@@ -119,6 +122,7 @@ static const CGFloat kFrameWidth = 2.0;
         strip.releasedWhenClosed = NO;
         strip.ignoresMouseEvents = YES;
         strip.hasShadow = NO;
+        strip.sharingType = NSWindowSharingNone;
         strip.backgroundColor = [CSTheme videoAccent];
         strip.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                    NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
@@ -188,8 +192,14 @@ static const CGFloat kFrameWidth = 2.0;
     }
 }
 
+- (void)setFaceCamEnabled:(BOOL)enabled {
+    _camButton.active = enabled;
+    _camButton.symbolName = enabled ? @"video.fill" : @"video.slash";
+}
+
 #pragma mark Actions
 
+- (void)faceCamClicked:(id)sender { if (self.onToggleFaceCam != nil) { self.onToggleFaceCam(); } }
 - (void)pauseClicked:(id)sender { if (self.onPauseResume != nil) { self.onPauseResume(); } }
 - (void)stopClicked:(id)sender { if (self.onStop != nil) { self.onStop(); } }
 
@@ -214,7 +224,7 @@ static const CGFloat kFrameWidth = 2.0;
     [[CSHoverTooltipManager sharedManager] cancelHover];
     [_timer invalidate];
     _timer = nil;
-    self.onPauseResume = self.onStop = self.onCancel = nil;
+    self.onPauseResume = self.onStop = self.onCancel = self.onToggleFaceCam = nil;
     self.onTick = nil;
     for (NSPanel *strip in _frameWindows) {
         [strip close];

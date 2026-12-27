@@ -516,7 +516,9 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
 - (void)finishedPlaying {
     // Loop, the way it would in a chat or a README.
     if (_player != nil && !_closed) {
-        [self seekTo:_timeline.cuts.firstKeptTime];
+        NSTimeInterval start = _timeline.cuts.firstKeptTime;
+        _timeline.currentTime = start;
+        [self seekTo:start];
         _player.rate = (float)_speed;
     }
 }
@@ -749,7 +751,10 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
 #pragma mark Refresh
 
 - (void)refreshTime {
-    _timeLabel.stringValue = [NSString stringWithFormat:@"%@ / %@", Clock(_timeline.currentTime), Clock(_duration)];
+    NSString *text = [NSString stringWithFormat:@"%@ / %@", Clock(_timeline.currentTime), Clock(_duration)];
+    if (![text isEqualToString:_timeLabel.stringValue]) {
+        _timeLabel.stringValue = text;
+    }
 }
 
 - (void)refresh {

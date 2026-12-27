@@ -12,10 +12,12 @@
 #import "CSControls.h"
 #import "CSShortcut.h"
 #import "CSTheme.h"
+#import "CSVideoSettingsPanel.h"
 #import "CanvasView.h"
 #import "ChoxieshootPreferences.h"
 #import "ColorInspectorView.h"
 #import "EditorWindow.h"
+#import "FaceCamBubbleWindow.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
 #import "RecordingControlWindow.h"
@@ -1156,12 +1158,179 @@ static int RunOverlayTest(void) {
     Spin(0.1);
 
     calls = 0;
+    result = nil;
+    BOOL savedCam = [CSPrefs boolForKey:CSRecordCameraKey];
+    [CSPrefs setBool:NO forKey:CSRecordCameraKey];
     overlay = [[CaptureOverlay alloc] initWithMode:CSCaptureModeVideo completion:^(CSCaptureResult *r) { calls++; result = r; }];
     [overlay show];
+    CHECK(overlay.windows.firstObject.backgroundColor.alphaComponent >= 0.05,
+          "video overlay catches clicks reliably instead of passing them through, got %.3f",
+          overlay.windows.firstObject.backgroundColor.alphaComponent);
+
+    // Toggle Video & Devices settings panel and check layout bounds & zero overlap.
+    [overlay toggleVideoSettings];
+    CSVideoSettingsPanel *settingsPanel = overlay.videoSettingsPanel;
+    CHECK(settingsPanel != nil && settingsPanel.isVisible, "video settings panel opens");
+    CHECK(settingsPanel.sharingType == NSWindowSharingNone, "video settings panel is excluded from capture");
+    NSView *panelRoot = settingsPanel.contentView;
+    NSMutableArray<NSView *> *panelViews = [NSMutableArray array];
+    for (NSView *sub in panelRoot.subviews) {
+        CHECK(NSMinX(sub.frame) >= 0 && NSMaxX(sub.frame) <= NSWidth(panelRoot.bounds) &&
+              NSMinY(sub.frame) >= 0 && NSMaxY(sub.frame) <= NSHeight(panelRoot.bounds),
+              "video settings view outside bounds: %s", NSStringFromRect(sub.frame).UTF8String);
+        for (NSView *prev in panelViews) {
+            CHECK(!NSIntersectsRect(NSInsetRect(sub.frame, 1, 1), prev.frame),
+                  "video settings view overlaps: %s vs %s",
+                  NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(prev.frame).UTF8String);
+        }
+        [panelViews addObject:sub];
+    }
+
+    // Dragging an area in Video mode dismisses the settings panel and finishes cleanly.
+    NSView *videoView = overlay.windows.firstObject.contentView;
+    Drag(videoView, NSMakePoint(120, 120), NSMakePoint(420, 320), 0);
+    CHECK(!settingsPanel.isVisible, "dragging dismisses video settings panel");
+    CHECK(calls == 1 && result != nil && result.mode == CSCaptureModeVideo &&
+          NSWidth(result.screenRect) == 300 && NSHeight(result.screenRect) == 200,
+          "video drag gives the area, got %s", NSStringFromRect(result.screenRect).UTF8String);
+    Spin(0.1);
+
+    // Face cam toggle lifecycle in Video overlay.
+    [CSPrefs setBool:YES forKey:CSRecordCameraKey];
+    calls = 0;
+    result = nil;
+    overlay = [[CaptureOverlay alloc] initWithMode:CSCaptureModeVideo completion:^(CSCaptureResult *r) { calls++; result = r; }];
+    [overlay show];
+    CHECK(overlay.faceCamWindow != nil && overlay.faceCamWindow.isVisible, "face cam shows in video mode");
+    overlay.mode = CSCaptureModeScreenshot;
+    CHECK(overlay.faceCamWindow == nil, "face cam hides when leaving video mode");
+    overlay.mode = CSCaptureModeVideo;
+    CHECK(overlay.faceCamWindow != nil && overlay.faceCamWindow.isVisible, "face cam returns in video mode");
     overlay.mode = CSCaptureModeText;
+    CHECK(overlay.faceCamWindow == nil, "face cam hides in text mode");
     [overlay cancel];
     CHECK(calls == 1 && result == nil, "cancel answers with nothing");
+    [CSPrefs setBool:savedCam forKey:CSRecordCameraKey];
     Spin(0.1);
+    return 0;
+}
+
+static int RunFaceCamTest(void) {
+    NSString *savedPos = [CSPrefs stringForKey:CSFaceCamPositionKey];
+    BOOL savedCam = [CSPrefs boolForKey:CSRecordCameraKey];
+    NSString *savedMic = [CSPrefs stringForKey:CSMicrophoneDeviceIDKey];
+    NSInteger savedSize = [CSPrefs integerForKey:CSFaceCamSizeKey];
+    NSInteger savedShape = [CSPrefs integerForKey:CSFaceCamShapeKey];
+
+    FaceCamBubbleWindow *bubble = [[FaceCamBubbleWindow alloc] init];
+    [bubble orderFrontRegardless];
+    CHECK(![bubble.contentView mouseDownCanMoveWindow], "bubble content view handles its own drag");
+    CHECK(bubble.sharingType == NSWindowSharingReadOnly, "bubble itself is capturable");
+    CHECK(bubble.controlsPanel.sharingType == NSWindowSharingNone, "bubble hover controls are excluded from capture");
+
+    // Drag moves bubble origin (simulate physical screen-coordinate pointer movement).
+    NSPoint startOrigin = bubble.frame.origin;
+    NSPoint screenStart = NSMakePoint(startOrigin.x + 50.0, startOrigin.y + 50.0);
+    NSPoint screenEnd = NSMakePoint(screenStart.x + 60.0, screenStart.y + 30.0);
+    NSEvent *(^screenMouse)(NSEventType, NSPoint) = ^NSEvent *(NSEventType type, NSPoint screenPt) {
+        return [NSEvent mouseEventWithType:type
+                                  location:[bubble convertPointFromScreen:screenPt]
+                             modifierFlags:0
+                                 timestamp:0
+                              windowNumber:bubble.windowNumber
+                                   context:nil
+                               eventNumber:0
+                                clickCount:1
+                                  pressure:1.0];
+    };
+    [bubble.contentView mouseDown:screenMouse(NSEventTypeLeftMouseDown, screenStart)];
+    for (int i = 1; i <= 4; i++) {
+        NSPoint p = NSMakePoint(screenStart.x + (screenEnd.x - screenStart.x) * i / 4.0,
+                                screenStart.y + (screenEnd.y - screenStart.y) * i / 4.0);
+        [bubble.contentView mouseDragged:screenMouse(NSEventTypeLeftMouseDragged, p)];
+    }
+    [bubble.contentView mouseUp:screenMouse(NSEventTypeLeftMouseUp, screenEnd)];
+    CHECK(fabs((bubble.frame.origin.x - startOrigin.x) - 60.0) <= 2.0 &&
+          fabs((bubble.frame.origin.y - startOrigin.y) - 30.0) <= 2.0,
+          "dragging bubble moves origin, delta=(%.1f, %.1f)",
+          bubble.frame.origin.x - startOrigin.x, bubble.frame.origin.y - startOrigin.y);
+
+    // Size presets & clamping.
+    bubble.bubbleDiameter = CSFaceCamSizeSmall;
+    CHECK(fabs(NSWidth(bubble.frame) - 140.0) <= 1.0 && fabs(NSHeight(bubble.frame) - 140.0) <= 1.0, "small preset");
+    bubble.bubbleDiameter = CSFaceCamSizeMedium;
+    CHECK(fabs(NSWidth(bubble.frame) - 200.0) <= 1.0 && fabs(NSHeight(bubble.frame) - 200.0) <= 1.0, "medium preset");
+    bubble.bubbleDiameter = CSFaceCamSizeLarge;
+    CHECK(fabs(NSWidth(bubble.frame) - 280.0) <= 1.0 && fabs(NSHeight(bubble.frame) - 280.0) <= 1.0, "large preset");
+    bubble.bubbleDiameter = 50.0;
+    CHECK(fabs(bubble.bubbleDiameter - 100.0) <= 0.1, "clamps min diameter to 100");
+    bubble.bubbleDiameter = 500.0;
+    CHECK(fabs(bubble.bubbleDiameter - 380.0) <= 0.1, "clamps max diameter to 380");
+
+    // Shape geometry.
+    bubble.bubbleDiameter = CSFaceCamSizeMedium;
+    bubble.shape = CSFaceCamShapeCircle;
+    CHECK(fabs(NSWidth(bubble.frame) - NSHeight(bubble.frame)) <= 1.0, "circle is square");
+    bubble.shape = CSFaceCamShapeRoundedSquare;
+    CHECK(fabs(NSWidth(bubble.frame) - NSHeight(bubble.frame)) <= 1.0, "rounded square is square");
+    bubble.shape = CSFaceCamShapeWide;
+    CHECK(NSWidth(bubble.frame) > NSHeight(bubble.frame) * 1.25 && NSWidth(bubble.frame) < NSHeight(bubble.frame) * 1.4,
+          "wide shape is ~4:3, got %.0fx%.0f", NSWidth(bubble.frame), NSHeight(bubble.frame));
+
+    // Constrain to recording rect moves out-of-bounds bubble inside.
+    NSRect recRect = NSMakeRect(300, 300, 500, 400);
+    [bubble setFrameOrigin:NSMakePoint(20, 20)];
+    [bubble constrainToRect:recRect animated:NO];
+    CHECK(NSContainsRect(recRect, bubble.frame), "constrained bubble sits inside recording rect: %s not in %s",
+          NSStringFromRect(bubble.frame).UTF8String, NSStringFromRect(recRect).UTF8String);
+    [bubble dismissAll];
+
+    // RecordingControlWindow exclusion, layout, and face cam toggle.
+    RecordingControlWindow *bar = [[RecordingControlWindow alloc] initWithRecordedScreenRect:recRect microphone:YES systemAudio:YES];
+    CHECK(bar.sharingType == NSWindowSharingNone, "recording bar is excluded from capture");
+    NSView *barRoot = bar.contentView;
+    NSMutableArray<NSView *> *barViews = [NSMutableArray array];
+    for (NSView *sub in barRoot.subviews) {
+        CHECK(NSMinX(sub.frame) >= 0 && NSMaxX(sub.frame) <= NSWidth(barRoot.bounds) &&
+              NSMinY(sub.frame) >= 0 && NSMaxY(sub.frame) <= NSHeight(barRoot.bounds),
+              "recording bar view outside bounds: %s", NSStringFromRect(sub.frame).UTF8String);
+        for (NSView *prev in barViews) {
+            CHECK(!NSIntersectsRect(NSInsetRect(sub.frame, 1, 1), prev.frame),
+                  "recording bar view overlaps: %s vs %s",
+                  NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(prev.frame).UTF8String);
+        }
+        [barViews addObject:sub];
+    }
+    __block BOOL toggled = NO;
+    bar.onToggleFaceCam = ^{ toggled = YES; };
+    for (NSView *sub in barRoot.subviews) {
+        if ([sub isKindOfClass:[CSButton class]] && [((CSButton *)sub).accessibilityLabel isEqualToString:@"Face cam"]) {
+            [NSApp sendAction:((CSButton *)sub).action to:((CSButton *)sub).target from:sub];
+        }
+    }
+    // Fallback if button uses selector directly instead of accessibilityLabel
+    if (!toggled) {
+        for (NSView *sub in barRoot.subviews) {
+            if ([sub isKindOfClass:[CSButton class]] && ((CSButton *)sub).action == @selector(faceCamClicked:)) {
+                [NSApp sendAction:((CSButton *)sub).action to:((CSButton *)sub).target from:sub];
+            }
+        }
+    }
+    CHECK(toggled, "recording bar face cam button invokes onToggleFaceCam");
+    [bar dismissAllOverlays];
+
+    // Options from preferences read mic device ID and face cam flag.
+    [CSPrefs setBool:YES forKey:CSRecordCameraKey];
+    [CSPrefs setString:@"test-mic-uid-123" forKey:CSMicrophoneDeviceIDKey];
+    CSRecordingOptions *options = [CSRecordingOptions optionsFromPreferences];
+    CHECK(options.faceCam == YES && [options.microphoneDeviceID isEqualToString:@"test-mic-uid-123"],
+          "recording options read faceCam and microphoneDeviceID from prefs");
+
+    [CSPrefs setString:savedPos forKey:CSFaceCamPositionKey];
+    [CSPrefs setBool:savedCam forKey:CSRecordCameraKey];
+    [CSPrefs setString:savedMic forKey:CSMicrophoneDeviceIDKey];
+    [CSPrefs setInteger:savedSize forKey:CSFaceCamSizeKey];
+    [CSPrefs setInteger:savedShape forKey:CSFaceCamShapeKey];
     return 0;
 }
 
@@ -1535,7 +1704,7 @@ int main(int argc, const char *argv[]) {
             }
             return argc == 1;
         };
-        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy");
+        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy") || wanted("facecam");
         if (touchesShared) {
             [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         }
@@ -1555,7 +1724,7 @@ int main(int argc, const char *argv[]) {
             {"draw", RunDrawTest}, {"textedit", RunTextEditTest}, {"copy", RunCopyTest}, {"save", RunSaveTest},
             {"cuts", RunCutTest}, {"export", RunExportTest}, {"videoeditor", RunVideoEditorTest}, {"recorder", RunRecorderTest},
             {"overlay", RunOverlayTest}, {"captureflow", RunCaptureFlowTest}, {"settings", RunSettingsTest},
-            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest},
+            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest},
         };
         if (argc > 1 && strcmp(argv[1], "live") == 0) {
             int code = RunLiveTest();

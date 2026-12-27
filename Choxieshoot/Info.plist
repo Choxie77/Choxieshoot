@@ -48,6 +48,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License. github.com/Choxie77/Choxieshoot</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Choxieshoot uses the camera when you enable the face cam bubble in screen video recordings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Choxieshoot uses the microphone when you enable audio in screen video recordings.</string>
 	<key>NSPrincipalClass</key>

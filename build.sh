@@ -16,7 +16,7 @@ export COPYFILE_DISABLE=1
 
 FLAGS=(-fobjc-arc -Wall -Wno-deprecated-declarations -mmacosx-version-min=11.0 -I Choxieshoot)
 LIBS=(-framework Cocoa -framework Carbon -framework QuartzCore -framework CoreImage -framework Vision
-      -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework ImageIO
+      -framework AVFoundation -framework CoreAudio -framework CoreMedia -framework CoreVideo -framework ImageIO
       -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit -weak_framework ServiceManagement)
 
 mkdir -p build
@@ -46,7 +46,7 @@ if [ "$MODE" = "--test" ]; then
   # Groups that do not get in each other's way run side by side.
   build/ChoxieshootTests export recorder cuts > "$OBJECTS/a.log" 2>&1 & A=$!
   build/ChoxieshootTests draw textedit save memory ocr > "$OBJECTS/b.log" 2>&1 & B=$!
-  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel > "$OBJECTS/c.log" 2>&1 & C=$!
+  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel facecam > "$OBJECTS/c.log" 2>&1 & C=$!
   STATUS=0
   for job in $A $B $C; do wait "$job" || STATUS=1; done
   cat "$OBJECTS"/?.log

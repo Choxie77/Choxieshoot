@@ -12,12 +12,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onPauseResume)(void);
 @property (nonatomic, copy, nullable) void (^onStop)(void);
 @property (nonatomic, copy, nullable) void (^onCancel)(void);
+@property (nonatomic, copy, nullable) void (^onToggleFaceCam)(void);
 /// Called about once a second with the text on the clock.
 @property (nonatomic, copy, nullable) void (^onTick)(NSString *clock);
 
 /// Counts down from `seconds`, then calls `completion`. Zero starts straight away.
 - (void)countDownFrom:(NSInteger)seconds completion:(dispatch_block_t)completion;
 - (void)setPaused:(BOOL)paused;
+- (void)setFaceCamEnabled:(BOOL)enabled;
 - (void)dismissAllOverlays;
 
 @end

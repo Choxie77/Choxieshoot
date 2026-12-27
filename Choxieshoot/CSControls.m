@@ -248,7 +248,7 @@ static NSTrackingArea *HoverArea(NSView *view) {
 
 - (void)drawContents {
     NSRect track = NSMakeRect(0, floor((NSHeight(self.bounds) - 20.0) / 2.0), 34.0, 20.0);
-    NSColor *fill = self.on ? [CSTheme accent] : [CSTheme border];
+    NSColor *fill = self.on ? (self.accentColor ?: [CSTheme accent]) : [CSTheme border];
     [(self.isEnabled ? fill : [fill colorWithAlphaComponent:fill.alphaComponent * 0.4]) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:10.0 yRadius:10.0] fill];
     NSRect knob = NSMakeRect(self.on ? NSMaxX(track) - 18.0 : 2.0, NSMinY(track) + 2.0, 16.0, 16.0);

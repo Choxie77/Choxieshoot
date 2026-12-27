@@ -42,6 +42,7 @@ typedef NS_ENUM(NSInteger, CSButtonKind) {
 @interface CSToggle : NSButton
 + (instancetype)toggleWithTarget:(nullable id)target action:(nullable SEL)action;
 @property (nonatomic) BOOL on;
+@property (nonatomic, strong, nullable) NSColor *accentColor;
 @end
 
 /// Checkbox in the app's accent colour.

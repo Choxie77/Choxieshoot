@@ -24,6 +24,15 @@ NSString *const CSVideoHEVCKey = @"CSVideoHEVC";
 NSString *const CSVideoMotionBlurKey = @"CSVideoMotionBlur";
 NSString *const CSVideoRecordCursorKey = @"CSVideoRecordCursor";
 NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
+NSString *const CSRecordCameraKey = @"CSRecordCamera";
+NSString *const CSCameraDeviceIDKey = @"CSCameraDeviceID";
+NSString *const CSMicrophoneDeviceIDKey = @"CSMicrophoneDeviceID";
+NSString *const CSFaceCamSizeKey = @"CSFaceCamSize";
+NSString *const CSFaceCamShapeKey = @"CSFaceCamShape";
+NSString *const CSFaceCamBorderKey = @"CSFaceCamBorder";
+NSString *const CSFaceCamMirroredKey = @"CSFaceCamMirrored";
+NSString *const CSFaceCamZoomKey = @"CSFaceCamZoom";
+NSString *const CSFaceCamPositionKey = @"CSFaceCamPosition";
 
 @implementation CSPrefs
 
@@ -51,7 +60,16 @@ NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
         CSVideoHEVCKey: @NO,
         CSVideoMotionBlurKey: @0,
         CSVideoRecordCursorKey: @YES,
-        CSVideoCursorMotionBlurKey: @YES
+        CSVideoCursorMotionBlurKey: @YES,
+        CSRecordCameraKey: @NO,
+        CSCameraDeviceIDKey: @"",
+        CSMicrophoneDeviceIDKey: @"",
+        CSFaceCamSizeKey: @200,
+        CSFaceCamShapeKey: @0,
+        CSFaceCamBorderKey: @1,
+        CSFaceCamMirroredKey: @YES,
+        CSFaceCamZoomKey: @1.0,
+        CSFaceCamPositionKey: @""
     }];
 }
 
@@ -63,12 +81,32 @@ NSString *const CSVideoCursorMotionBlurKey = @"CSVideoCursorMotionBlur";
     return [[NSUserDefaults standardUserDefaults] integerForKey:key];
 }
 
++ (double)doubleForKey:(NSString *)key {
+    return [[NSUserDefaults standardUserDefaults] doubleForKey:key];
+}
+
++ (nullable NSString *)stringForKey:(NSString *)key {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:key];
+}
+
 + (void)setBool:(BOOL)value forKey:(NSString *)key {
     [[NSUserDefaults standardUserDefaults] setBool:value forKey:key];
 }
 
 + (void)setInteger:(NSInteger)value forKey:(NSString *)key {
     [[NSUserDefaults standardUserDefaults] setInteger:value forKey:key];
+}
+
++ (void)setDouble:(double)value forKey:(NSString *)key {
+    [[NSUserDefaults standardUserDefaults] setDouble:value forKey:key];
+}
+
++ (void)setString:(nullable NSString *)value forKey:(NSString *)key {
+    if (value != nil) {
+        [[NSUserDefaults standardUserDefaults] setObject:value forKey:key];
+    } else {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    }
 }
 
 + (NSURL *)saveFolder {

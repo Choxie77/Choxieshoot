@@ -1,10 +1,12 @@
 #import "AppDelegate.h"
 #import "CSImageOutput.h"
+#import "CSMediaDevices.h"
 #import "CSNotice.h"
 #import "CSShortcut.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import "EditorWindow.h"
+#import "FaceCamBubbleWindow.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
 #import "RecordingControlWindow.h"
@@ -39,8 +41,12 @@ static OSStatus HandleHotKey(EventHandlerCallRef next, EventRef event, void *con
     NSMutableArray<NSWindow *> *_hiddenWindows;
     VideoRecorder *_recorder;
     RecordingControlWindow *_recordingBar;
+    FaceCamBubbleWindow *_faceCamWindow;
     NSTimer *_delayTimer;
     BOOL _testMode;
+    BOOL _dockFallbackActive;
+    id _statusWindowObserver;
+    id _screenObserver;
 }
 
 - (instancetype)init {
@@ -75,6 +81,16 @@ static BOOL WasOpenedAtLogin(void) {
     [self updateStatusItem];
     [self registerHotKeys];
     [self removeStaleFiles];
+    __weak typeof(self) weakSelf = self;
+    _screenObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                                        object:nil
+                                                                         queue:[NSOperationQueue mainQueue]
+                                                                    usingBlock:^(NSNotification *note) {
+        [weakSelf updateDockFallback];
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf updateDockFallback];
+    });
 
     BOOL needsPermission = ![ScreenPermission isGranted];
     if (needsPermission || (!atLogin && [CSPrefs boolForKey:CSShowLauncherKey])) {
@@ -89,8 +105,52 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)applyActivationPolicy {
-    BOOL dock = [CSPrefs boolForKey:CSShowDockIconKey];
-    [NSApp setActivationPolicy:dock ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
+    BOOL dock = [CSPrefs boolForKey:CSShowDockIconKey] || _dockFallbackActive;
+    NSApplicationActivationPolicy policy = dock ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    if (NSApp.activationPolicy != policy) {
+        [NSApp setActivationPolicy:policy];
+    }
+}
+
+- (BOOL)isStatusItemHidden {
+    if (_statusItem == nil) {
+        return YES;
+    }
+    NSWindow *window = _statusItem.button.window;
+    if (window == nil) {
+        return YES;
+    }
+    if ((window.occlusionState & NSWindowOcclusionStateVisible) == 0) {
+        return YES;
+    }
+    NSRect frame = window.frame;
+    if (NSWidth(frame) < 1.0 || NSHeight(frame) < 1.0) {
+        return YES;
+    }
+    NSScreen *screen = window.screen ?: [NSScreen mainScreen];
+    if (screen == nil) {
+        return NO;
+    }
+    if (NSMaxX(frame) <= NSMinX(screen.frame) || NSMinX(frame) >= NSMaxX(screen.frame)) {
+        return YES;
+    }
+    if (@available(macOS 12.0, *)) {
+        if (NSWidth(screen.auxiliaryTopRightArea) > 0.0 && NSMinX(frame) < NSMinX(screen.auxiliaryTopRightArea) - 1.0) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)updateDockFallback {
+    if (_testMode) {
+        return;
+    }
+    BOOL fallback = [CSPrefs boolForKey:CSShowMenuBarIconKey] && ![CSPrefs boolForKey:CSShowDockIconKey] && [self isStatusItemHidden];
+    if (_dockFallbackActive != fallback) {
+        _dockFallbackActive = fallback;
+        [self applyActivationPolicy];
+    }
 }
 
 /// Recordings that were abandoned and clipboard copies nobody can still be pasting.
@@ -149,8 +209,18 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
+    if (_statusWindowObserver != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_statusWindowObserver];
+        _statusWindowObserver = nil;
+    }
+    if (_screenObserver != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_screenObserver];
+        _screenObserver = nil;
+    }
     [_recorder cancelRecording];
     [_recordingBar dismissAllOverlays];
+    [_faceCamWindow dismissAll];
+    _faceCamWindow = nil;
 }
 
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename {
@@ -271,6 +341,10 @@ static BOOL WasOpenedAtLogin(void) {
 
 - (void)updateStatusItem {
     if (![CSPrefs boolForKey:CSShowMenuBarIconKey] && _recorder == nil) {
+        if (_statusWindowObserver != nil) {
+            [[NSNotificationCenter defaultCenter] removeObserver:_statusWindowObserver];
+            _statusWindowObserver = nil;
+        }
         if (_statusItem != nil) {
             [[NSStatusBar systemStatusBar] removeStatusItem:_statusItem];
             _statusItem = nil;
@@ -281,6 +355,15 @@ static BOOL WasOpenedAtLogin(void) {
         _statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
         _statusItem.button.imagePosition = NSImageLeading;
         _statusItem.button.font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
+        if (_statusWindowObserver == nil && _statusItem.button.window != nil) {
+            __weak typeof(self) weakSelf = self;
+            _statusWindowObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                                                                                      object:_statusItem.button.window
+                                                                                       queue:[NSOperationQueue mainQueue]
+                                                                                  usingBlock:^(NSNotification *note) {
+                [weakSelf updateDockFallback];
+            }];
+        }
     }
     NSStatusBarButton *button = _statusItem.button;
     if (_recorder != nil) {
@@ -399,10 +482,10 @@ static BOOL WasOpenedAtLogin(void) {
     }];
     overlay.lastArea = [self lastArea];
     self.overlay = overlay;
-    [overlay show];
     [CSNotice dismiss];
     [_launcher close];
     [self hideOwnWindows];
+    [overlay show];
 }
 
 /// Makes our windows see-through instead of ordering them out. Ordering them back in is what used to push
@@ -491,7 +574,7 @@ static BOOL WasOpenedAtLogin(void) {
         [[NSUserDefaults standardUserDefaults] setObject:NSStringFromRect(result.screenRect) forKey:CSLastAreaKey];
     }
     if (result.mode == CSCaptureModeVideo) {
-        [self startRecording:result.screenRect];
+        [self startRecording:result.screenRect faceCamWindow:result.faceCamWindow];
         return;
     }
     if (result.image == nil) {
@@ -599,29 +682,109 @@ static BOOL WasOpenedAtLogin(void) {
 
 #pragma mark - Video
 
-- (void)startRecording:(NSRect)rect {
+- (void)startRecording:(NSRect)rect faceCamWindow:(nullable FaceCamBubbleWindow *)faceCamWindow {
     CSRecordingOptions *options = [CSRecordingOptions optionsFromPreferences];
+    void (^checkCameraAndStart)(void) = ^{
+        if (!options.faceCam || faceCamWindow != nil) {
+            [self startRecording:rect options:options faceCamWindow:faceCamWindow];
+            return;
+        }
+        [CSMediaDevices requestCameraAccessIfNeeded:^(BOOL granted) {
+            options.faceCam = granted;
+            [self startRecording:rect options:options faceCamWindow:nil];
+            if (!granted) {
+                [CSNotice showMessage:@"Recording without the face cam. Allow Camera in System Settings."];
+            }
+        }];
+    };
     if (!options.microphone) {
-        [self startRecording:rect options:options];
+        checkCameraAndStart();
         return;
     }
     [VideoRecorder requestMicrophoneAccessIfNeeded:^(BOOL granted) {
         options.microphone = granted;
-        [self startRecording:rect options:options];
         if (!granted) {
             [CSNotice showMessage:@"Recording without the microphone. Allow it in System Settings."];
+        }
+        checkCameraAndStart();
+    }];
+}
+
+- (void)wireFaceCamCloseHandler:(FaceCamBubbleWindow *)bubble {
+    __weak typeof(self) weakSelf = self;
+    bubble.onRequestClose = ^{
+        [weakSelf toggleLiveFaceCam];
+    };
+    bubble.onAppearanceChanged = nil;
+}
+
+- (void)toggleLiveFaceCam {
+    VideoRecorder *recorder = _recorder;
+    RecordingControlWindow *bar = _recordingBar;
+    if (recorder == nil || bar == nil) {
+        return;
+    }
+    if (_faceCamWindow != nil) {
+        [_faceCamWindow dismissAll];
+        _faceCamWindow = nil;
+        [CSPrefs setBool:NO forKey:CSRecordCameraKey];
+        [bar setFaceCamEnabled:NO];
+        [recorder updateFaceCamWindowID:kCGNullWindowID];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    void (^openBubble)(void) = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil || self->_recorder != recorder) {
+            return;
+        }
+        FaceCamBubbleWindow *bubble = [[FaceCamBubbleWindow alloc] init];
+        [bubble setOverlayPresentation:NO];
+        [bubble constrainToRect:recorder.screenRect animated:NO];
+        [self wireFaceCamCloseHandler:bubble];
+        [bubble orderFrontRegardless];
+        [bubble startCamera];
+        self->_faceCamWindow = bubble;
+        [CSPrefs setBool:YES forKey:CSRecordCameraKey];
+        [bar setFaceCamEnabled:YES];
+        [recorder updateFaceCamWindowID:(CGWindowID)bubble.windowNumber];
+    };
+    if (_testMode) {
+        openBubble();
+        return;
+    }
+    [CSMediaDevices requestCameraAccessIfNeeded:^(BOOL granted) {
+        if (granted) {
+            openBubble();
+        } else {
+            [CSNotice showMessage:@"Camera access denied. Allow Choxieshoot in System Settings."];
         }
     }];
 }
 
-- (void)startRecording:(NSRect)rect options:(CSRecordingOptions *)options {
+- (void)startRecording:(NSRect)rect options:(CSRecordingOptions *)options faceCamWindow:(nullable FaceCamBubbleWindow *)faceCamWindow {
     if (_recorder != nil) {
+        [faceCamWindow dismissAll];
         return;
     }
+    if (options.faceCam) {
+        FaceCamBubbleWindow *bubble = faceCamWindow ?: [[FaceCamBubbleWindow alloc] init];
+        [bubble setOverlayPresentation:NO];
+        [bubble constrainToRect:rect animated:YES];
+        [self wireFaceCamCloseHandler:bubble];
+        [bubble orderFrontRegardless];
+        [bubble startCamera];
+        _faceCamWindow = bubble;
+        options.faceCamWindowID = (CGWindowID)bubble.windowNumber;
+    } else if (faceCamWindow != nil) {
+        [faceCamWindow dismissAll];
+    }
+
     VideoRecorder *recorder = [[VideoRecorder alloc] initWithScreenRect:rect options:options];
     RecordingControlWindow *bar = [[RecordingControlWindow alloc] initWithRecordedScreenRect:rect
                                                                                   microphone:options.microphone
                                                                                  systemAudio:options.systemAudio];
+    [bar setFaceCamEnabled:(_faceCamWindow != nil)];
     _recorder = recorder;
     _recordingBar = bar;
     __weak typeof(self) weakSelf = self;
@@ -631,6 +794,7 @@ static BOOL WasOpenedAtLogin(void) {
     bar.onStop = ^{ [weakSelf stopRecording:nil]; };
     bar.onCancel = ^{ [weakSelf discardRecording]; };
     bar.onTick = ^(NSString *clock) { [weakSelf showClock:clock]; };
+    bar.onToggleFaceCam = ^{ [weakSelf toggleLiveFaceCam]; };
     bar.onPauseResume = ^{
         BOOL pause = !weakRecorder.isPaused;
         pause ? [weakRecorder pauseRecording] : [weakRecorder resumeRecording];
@@ -658,6 +822,8 @@ static BOOL WasOpenedAtLogin(void) {
     _recorder = nil;
     [_recordingBar dismissAllOverlays];
     _recordingBar = nil;
+    [_faceCamWindow dismissAll];
+    _faceCamWindow = nil;
     [self updateStatusItem];
     return recorder;
 }
@@ -814,8 +980,13 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)preferencesChanged {
-    [self applyActivationPolicy];
     [self updateStatusItem];
+    [self updateDockFallback];
+    [self applyActivationPolicy];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf updateDockFallback];
+    });
     // Changing the Dock setting makes macOS drop focus, so take it back for the window being used.
     [NSApp activateIgnoringOtherApps:YES];
     [_preferences makeKeyAndOrderFront:nil];

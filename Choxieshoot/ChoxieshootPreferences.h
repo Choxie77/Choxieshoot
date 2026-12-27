@@ -49,14 +49,27 @@ FOUNDATION_EXPORT NSString *const CSVideoHEVCKey;
 FOUNDATION_EXPORT NSString *const CSVideoMotionBlurKey;
 FOUNDATION_EXPORT NSString *const CSVideoRecordCursorKey;
 FOUNDATION_EXPORT NSString *const CSVideoCursorMotionBlurKey;
+FOUNDATION_EXPORT NSString *const CSRecordCameraKey;
+FOUNDATION_EXPORT NSString *const CSCameraDeviceIDKey;
+FOUNDATION_EXPORT NSString *const CSMicrophoneDeviceIDKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamSizeKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamShapeKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamBorderKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamMirroredKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamZoomKey;
+FOUNDATION_EXPORT NSString *const CSFaceCamPositionKey;
 
 /// Typed access to the settings, with every default in one place.
 @interface CSPrefs : NSObject
 
 + (BOOL)boolForKey:(NSString *)key;
 + (NSInteger)integerForKey:(NSString *)key;
++ (double)doubleForKey:(NSString *)key;
++ (nullable NSString *)stringForKey:(NSString *)key;
 + (void)setBool:(BOOL)value forKey:(NSString *)key;
 + (void)setInteger:(NSInteger)value forKey:(NSString *)key;
++ (void)setDouble:(double)value forKey:(NSString *)key;
++ (void)setString:(nullable NSString *)value forKey:(NSString *)key;
 
 /// The chosen save folder, or the Desktop if none is set or it no longer exists.
 + (NSURL *)saveFolder;

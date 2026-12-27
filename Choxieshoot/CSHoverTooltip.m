@@ -299,7 +299,7 @@
         return event;
     }
 
-    if (self.isPinnedByRightClick) {
+    if (self.isPinnedByRightClick || self.registeredViews.count == 0 || [NSEvent pressedMouseButtons] != 0) {
         return event;
     }
 

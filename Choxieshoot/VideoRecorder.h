@@ -13,7 +13,10 @@ typedef void (^VideoRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSErro
 
 @interface CSRecordingOptions : NSObject
 @property (nonatomic) BOOL microphone;
+@property (nonatomic, copy, nullable) NSString *microphoneDeviceID;
 @property (nonatomic) BOOL systemAudio;          ///< macOS 13 and later
+@property (nonatomic) BOOL faceCam;
+@property (nonatomic) CGWindowID faceCamWindowID;
 @property (nonatomic) NSInteger framesPerSecond; ///< 30 or 60
 @property (nonatomic) BOOL showsCursor;
 @property (nonatomic) BOOL usesHEVC;
@@ -44,6 +47,8 @@ typedef void (^VideoRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSErro
 - (void)stopRecordingWithCompletion:(VideoRecorderCompletionBlock)completion;
 /// Stops and deletes the file.
 - (void)cancelRecording;
+/// Updates which face cam bubble window is excepted from own-app exclusion (0 hides it).
+- (void)updateFaceCamWindowID:(CGWindowID)windowID;
 
 @end
 
