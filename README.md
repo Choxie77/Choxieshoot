@@ -1,41 +1,64 @@
-# Choxieshoot
+<div align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="Choxieshoot app icon">
+  <h1>Choxieshoot</h1>
+  <p><b>Screenshots, 60 fps screen recording, Face Cam, on-device OCR, and a local Browser Studio for Mac.</b><br>
+  Native Objective-C · ~1.2 MB · ~10 MB idle RAM · Zero accounts, zero telemetry.</p>
 
-Screenshots, screen recording, face cam, and a local browser studio for Mac. The DMG is about 1.1 MB (850 KB ZIP), it uses roughly 10 MB of memory while waiting in the menu bar, and it runs locally on your computer with zero accounts or telemetry.
+  <p>
+    <a href="https://github.com/Choxie77/Choxieshoot/releases/latest"><img src="https://img.shields.io/github/v/release/Choxie77/Choxieshoot?style=flat-square&color=20CBB3&label=release" alt="Latest release"></a>
+    <a href="https://github.com/Choxie77/Choxieshoot/releases/latest"><img src="https://img.shields.io/github/downloads/Choxie77/Choxieshoot/total?style=flat-square&color=20CBB3&label=downloads" alt="Downloads"></a>
+    <a href="#install"><img src="https://img.shields.io/badge/macOS-11%2B%20Universal-20CBB3?style=flat-square" alt="macOS 11+ Universal"></a>
+    <a href="https://github.com/Choxie77/Choxieshoot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Choxie77/Choxieshoot/ci.yml?style=flat-square&color=20CBB3&label=CI" alt="CI status"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF6B4A?style=flat-square" alt="MIT license"></a>
+  </p>
 
-[![Release](https://img.shields.io/github/v/release/Choxie77/Choxieshoot?color=28A291&label=release)](https://github.com/Choxie77/Choxieshoot/releases/latest)
-[![CI](https://github.com/Choxie77/Choxieshoot/actions/workflows/ci.yml/badge.svg)](https://github.com/Choxie77/Choxieshoot/actions/workflows/ci.yml)
-[![macOS 11+](https://img.shields.io/badge/macOS-11%2B-28A291)](#install)
-[![MIT](https://img.shields.io/badge/license-MIT-28A291)](LICENSE)
+  <p>
+    <a href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg"><b>⬇ Download Mac Installer (.pkg)</b></a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg">Download Disk Image (.dmg)</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://choxie77.github.io/Choxieshoot/">Website</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#install">One-line Install</a>
+  </p>
 
-**[Download Choxieshoot.dmg](https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg)** (Apple silicon and Intel, macOS 11 or later)
+  <br>
+  <img src="docs/demo.gif" width="860" alt="Choxieshoot v3.2 tour — Command Deck, Native Editor, Browser Photo Studio, and Video Studio">
+</div>
 
-![A screenshot open in the editor, with an arrow, a note, a circled time and a pixelated email address](docs/editor.png)
+<br>
+
+| Installer size | Idle memory | Privacy | Architecture | Dependencies |
+| :---: | :---: | :---: | :---: | :---: |
+| **~1.2 MB** | **~10 MB** | **0 telemetry · 0 accounts** | **Apple silicon + Intel** | **Zero third-party libs** |
+
+---
 
 ## Install
 
-### Option 1 — One-line install (easiest)
+### Option 1 — Mac Installer (`.pkg`) · Easiest GUI
+Works like an `.exe` setup wizard on Windows — double-click, press **Continue**, and it installs straight into **Applications**:
 
-Skips the macOS Gatekeeper warning, verifies the SHA-256 checksum, installs to `/Applications`, and opens the app:
+1. Download **[Choxieshoot.pkg](https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg)** and double-click it.
+2. Because Choxieshoot is not signed with a paid Apple Developer ID, macOS may ask before opening an unsigned installer: **right-click → Open → Open**, or allow it in **System Settings → Privacy & Security → Open Anyway**.
+3. Open **Choxieshoot** from Applications and allow **Screen Recording** when prompted.
+
+### Option 2 — One-line Terminal install (zero Gatekeeper popups)
+Downloads the latest release, verifies the SHA-256 checksum, strips macOS quarantine, installs to `/Applications`, and launches:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash
 ```
 
-### Option 2 — Download the DMG
-
-1. Download **[Choxieshoot.dmg](https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg)** (or pick a release from [Releases](https://github.com/Choxie77/Choxieshoot/releases/latest)) and drag `Choxieshoot.app` into **Applications**.
-2. Open it. Because Choxieshoot is not signed with a paid Apple Developer ID, macOS may say it cannot check the app. Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
-3. Allow **Screen Recording** when asked, then click **Restart** in the app.
-
-### Option 3 — Homebrew
-
-```bash
-brew tap choxie77/choxieshoot https://github.com/Choxie77/Choxieshoot
-brew install --cask --no-quarantine choxieshoot
-```
+### Option 3 — Disk Image (`.dmg`) or Homebrew Cask
+- **DMG:** Download **[Choxieshoot.dmg](https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg)** and drag `Choxieshoot.app` into **Applications**.
+- **Homebrew:**
+  ```bash
+  brew tap choxie77/choxieshoot https://github.com/Choxie77/Choxieshoot
+  brew install --cask --no-quarantine choxieshoot
+  ```
 
 ### Option 4 — Build from source
-
 Requires only the Xcode Command Line Tools (`xcode-select --install`):
 
 ```bash
@@ -44,107 +67,130 @@ cd Choxieshoot
 ./build.sh --install
 ```
 
-After an update, macOS may ask for Screen Recording permission again. If the toggle is already on and captures still fail, click **"It is already on"** in the start window to reset it.
+<details>
+<summary><b>Troubleshooting &amp; Uninstall</b></summary>
 
-**Uninstall:**
+- After an update, macOS may ask for **Screen Recording** access again. If the toggle is already on and captures fail, click **"It is already on"** in the start window to reset it.
+- To uninstall completely:
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash -s -- --uninstall
+  ```
+</details>
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash -s -- --uninstall
-```
+---
 
-## Take a screenshot
+## Features
 
-Press <kbd>⇧⌘2</kbd> anywhere. Drag an area, or click a window to capture exactly that window. The screen freezes first, so open menus and tooltips stay in the picture.
+### Instant Capture &amp; Native Editor
+Press <kbd>⇧⌘2</kbd> anywhere. The screen freezes instantly so open menus and tooltips stay intact — drag an area, click a window, or copy text right off the screen using on-device **Apple Vision OCR**.
 
-- Hold <kbd>Space</kbd> while dragging to move the selection, <kbd>⇧</kbd> to keep it square
-- The editor floats above other windows and spaces so your capture never gets lost behind apps
-- Arrows, shapes, highlighter, text, numbered steps, spotlight, magnifier, pixelate, blur, crop
-- Pick a colour off the screen and copy it as HEX, RGB, HSB or HSL
-- Copy text straight off the screen — including from images and videos — plus QR codes, using fast on-device Vision OCR
+<p align="center">
+  <img src="docs/editor.png" width="840" alt="Choxieshoot native screenshot editor with arrow, note, circle, and pixelated email">
+</p>
 
-Press <kbd>⌘V</kbd> or <kbd>↩</kbd> to copy the picture and close the editor in one go.
+- **Command Deck launcher** for instant access to Screenshots, Video, Full screen, Timed shot, Copy text (OCR), Edit video, and Studio Library
+- Arrows, shapes, highlighter, text, numbered steps, spotlight, magnifier, pixelate, blur, and crop
+- Eyedropper color picker with one-click HEX, RGB, HSB, and HSL copy
+- Small-crop Vision OCR upscaling + QR/barcode reading straight from any region
+- Press <kbd>⌘V</kbd> or <kbd>↩</kbd> to copy and close in one keystroke
 
-## Record the screen with Face Cam
+<p align="center">
+  <img src="docs/launcher.png" width="520" alt="Choxieshoot Command Deck launcher">
+</p>
 
-![Splitting a recording twice and removing the piece in the middle](docs/cut.gif)
+---
 
-Record any area at 60 fps with your microphone, your Mac's sound, or both — plus a Loom-style **Face Cam bubble**:
+### 60 fps Screen Recording, Face Cam &amp; Timeline Trimmer
+Record any display, window, or region at 60 fps with microphone, Mac sound, or both — plus a Loom-style **Face Cam bubble** you can switch between circle, rounded, and wide shapes, drag anywhere, and resize live from its corner handle.
 
-- Toggle the floating camera bubble from the video bar and switch between circle, rounded, and wide shapes
-- Drag the bubble anywhere on screen and drag its corner handle to resize it live
-- Open the **Video & Devices** panel on the capture bar to pick your camera, microphone, and audio output device
+<p align="center">
+  <img src="docs/cut.gif" width="760" alt="Splitting a video twice on the timeline and removing the middle clip">
+</p>
 
-When you stop, the video opens in the native editor:
+- **Video &amp; Devices panel** on the recording bar to switch camera, mic, and audio output on the fly
+- Tight **A–V sync** engine with warm-started mic capture and sample-rate drift protection
+- Split anywhere, remove or restore any segment, drag to crop (`16:9`, `9:16`, `1:1`, `4:5`, `4:3`), rotate, speed adjust, **volume boost (0–200%)**, and export as MP4 or animated GIF
 
-- Split anywhere and remove any piece, including from the middle. Removed pieces can be restored
-- Drag a crop box, or pick 16:9, 9:16, 1:1, 4:5 or 4:3
-- Rotate, change speed, adjust **volume (0–200%)**, mute, or copy a single frame
-- Save as MP4, export a GIF, or copy the file and paste it into a chat
-- Undo and redo everything, one step at a time
+---
 
-You can open any MP4 or MOV in it too.
+### Local Browser Studio (`⌘B`)
+Press <kbd>⌘B</kbd> in either editor to launch a full editing studio in your browser — on demand, on `127.0.0.1`, keeping the menu bar app tiny when idle. Starts in a calm **Simple** mode with a top-bar **Simple | Advanced** toggle for power users.
 
-## Browser Studio (`⌘B`)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/studio-photo.png" alt="Choxieshoot Browser Photo Studio with Seafoam Mesh backdrop and 5-point tone curve"><br>
+      <sub><b>Photo Studio</b> — layers, mockups, color looks, 5-point tone curve, smart snap guides, floating quick bar &amp; inline text editing</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/studio-video.png" alt="Choxieshoot Browser Video Studio with captions, ruler ticks, and filmstrip timeline"><br>
+      <sub><b>Video Studio</b> — Apple Speech captions, silence removal, motion-blur zooms, timeline ruler ticks, hover scrubber &amp; watch links</sub>
+    </td>
+  </tr>
+</table>
 
-Press <kbd>⌘B</kbd> (or click **Studio**) in either editor to open a full editing workspace in your browser. The local server starts only when you open Studio, so the menu bar app stays tiny when idle.
+- **Instant `⌘K` Command Palette** across Library, Photo Studio, and Video Studio (`0 ms` open/close)
+- **Precision ergonomics:** smart center snap guides, `⌥ + Drag` layer duplicate, `Space + Drag` canvas pan, `↺` non-default slider reset dots, `M` chapter marker pin, and **Reset cuts**
+- **Share links:** copy a local Wi-Fi link (`/view/...`) while Studio is open, or explicitly click **Create public link** for a temporary hosted watch page at [`choxie77.github.io/Choxieshoot/watch/`](https://choxie77.github.io/Choxieshoot/watch/)
 
-- **Photo Studio:** layers with selection and arrow-key nudging, inline canvas text editing, adjustments, straighten, filters, rounded frames and backgrounds, blur, eyedropper with HEX/RGB readout, scroll-to-zoom, 1-click copy, and keyboard shortcuts (`?`).
-- **Video Studio:** on-device Apple Speech transcription, editable captions, automatic silence removal, zoom keyframes, speed and volume boost (0–200%), loop preview, J/K/L shuttle controls, and export.
-- **Share links:** generate a LAN watch link (`/view/...`) for people on your Wi-Fi while Studio is open, or explicitly click **Create public link** if you want a shareable web link.
+---
 
-## Make it work your way
+### Built to Feel Native
+Two clear mode identities across the entire app — **Seafoam** for Screenshots and **Ember Coral** for Video — with grouped Settings cards, dark &amp; light themes, custom global hotkeys, and zero visual clutter.
 
-<img src="docs/settings.png" width="440" align="right" alt="The screenshot settings">
+<p align="center">
+  <img src="docs/settings.png" width="840" alt="Choxieshoot grouped Settings cards for Screenshots (Seafoam) and Video (Ember Coral)">
+</p>
 
-Choose what happens after a capture: open the editor, copy it, save it, or copy and save with no window at all. A small thumbnail shows up in the corner — click it to edit, or drag it into another app.
+---
 
-Every action can have its own shortcut: area, full screen, video, copy text, and the last area again.
-
-Runs from the menu bar, can open at login, and comes in dark and light themes.
-
-<br clear="right">
-
-## Shortcuts
+<details>
+<summary><b>Keyboard Shortcuts</b></summary>
 
 | While selecting | |
 |---|---|
-| <kbd>Tab</kbd> | Switch between screenshot, video and text |
+| <kbd>Tab</kbd> / <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> | Switch between Screenshot, Video, and Text |
 | <kbd>↩</kbd> or <kbd>F</kbd> | Full screen |
-| <kbd>R</kbd> | Last area again |
-| <kbd>M</kbd> <kbd>A</kbd> | Microphone, Mac sound (video) |
-| <kbd>C</kbd> | Toggle Face Cam bubble (video) |
+| <kbd>R</kbd> | Repeat last area |
+| <kbd>C</kbd> <kbd>M</kbd> <kbd>A</kbd> | Toggle Face Cam, Microphone, Mac sound (video) |
+| <kbd>,</kbd> | Open Video &amp; Devices panel (video) |
 
-| In the screenshot editor | |
+| In the native screenshot editor | |
 |---|---|
 | <kbd>⌘V</kbd> or <kbd>↩</kbd> | Copy and close |
-| <kbd>⌘C</kbd> <kbd>⌘S</kbd> | Copy, save |
-| <kbd>⇧⌘C</kbd> | Read the text in the picture |
+| <kbd>⌘C</kbd> / <kbd>⌘S</kbd> | Copy / Save |
+| <kbd>⇧⌘C</kbd> | Copy text with Vision OCR |
 | <kbd>⌘B</kbd> | Open in Browser Photo Studio |
 | <kbd>A</kbd> <kbd>R</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>H</kbd> <kbd>B</kbd> <kbd>K</kbd> | Arrow, rectangle, ellipse, text, highlighter, redact, crop |
-| <kbd>[</kbd> <kbd>]</kbd> | Thinner, thicker |
+| <kbd>[</kbd> <kbd>]</kbd> | Stroke thinner / thicker |
 
-| In the video editor | |
+| In the native video editor | |
 |---|---|
-| <kbd>Space</kbd> <kbd>←</kbd> <kbd>→</kbd> | Play, step one frame |
-| <kbd>S</kbd> | Split at the playhead |
-| <kbd>⌫</kbd> | Remove or restore the selected piece |
-| <kbd>⇧</kbd> + drag on the timeline | Remove that stretch |
-| <kbd>I</kbd> <kbd>O</kbd> | Trim the start or end to the playhead |
+| <kbd>Space</kbd> <kbd>←</kbd> <kbd>→</kbd> | Play / Pause, step one frame |
+| <kbd>S</kbd> / <kbd>⌫</kbd> | Split at playhead / Remove or restore |
+| <kbd>⇧</kbd> + drag on timeline | Remove that stretch |
+| <kbd>I</kbd> <kbd>O</kbd> | Trim start or end to playhead |
 | <kbd>C</kbd> <kbd>R</kbd> <kbd>M</kbd> | Crop, rotate, mute |
 | <kbd>⌘B</kbd> | Open in Browser Video Studio |
 
-In Browser Studio, press <kbd>?</kbd> anytime to view the full shortcut sheet (including <kbd>J</kbd>/<kbd>K</kbd>/<kbd>L</kbd> shuttle keys in Video Studio). Rest the pointer on any native button, or right-click it, to see what it does.
+| In Browser Studio | |
+|---|---|
+| <kbd>⌘K</kbd> | Open Command Palette |
+| <kbd>⌘S</kbd> / <kbd>⌘C</kbd> | Save / Copy PNG (Photo Studio) |
+| <kbd>Space</kbd> + drag | Pan canvas (Photo Studio) |
+| <kbd>⌥</kbd> + drag | Duplicate layer (Photo Studio) |
+| <kbd>M</kbd> / <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> | Add chapter / shuttle controls (Video Studio) |
+| <kbd>?</kbd> | Full shortcut sheet |
 
-## Privacy
+</details>
 
-Choxieshoot has no accounts, no analytics, no telemetry, and no background network calls. Captures, settings, OCR (Apple Vision), and Video Studio transcription (Apple Speech) all run locally on your Mac.
+## Privacy &amp; Architecture
 
-Browser Studio serves its editing interface strictly on `127.0.0.1` (your Mac only). Nothing leaves your computer unless you explicitly click **Create public link** in Browser Studio. You can audit the full source in [`Choxieshoot/`](Choxieshoot) — plain Objective-C and vanilla HTML/CSS/JS with zero third-party dependencies.
+- **100% local by default:** No accounts, no analytics, no telemetry, and no background network calls.
+- **On-device AI:** Text recognition uses Apple Vision; Video Studio transcription uses Apple Speech.
+- **On-demand server:** Browser Studio binds strictly to `127.0.0.1` only when opened. Nothing leaves your Mac unless you explicitly click **Create public link**.
+- **Auditable codebase:** Plain Objective-C + vanilla HTML/CSS/JS with zero third-party dependencies. See [DESIGN.md](DESIGN.md) for the UI system and [CONTRIBUTING.md](CONTRIBUTING.md) for build/test instructions.
 
-## Contributing
+## License
 
-Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the code layout and test instructions.
-
-If Choxieshoot saves you time, a star helps other people find it.
-
-[MIT license](LICENSE)
+MIT © [Choxie77](https://github.com/Choxie77/Choxieshoot) — if Choxieshoot saves you time, a ⭐ helps others discover it.

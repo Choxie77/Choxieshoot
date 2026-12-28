@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.2
+
+### New
+- **Click-through Mac Installer (`Choxieshoot.pkg`)** — double-click wizard installs straight into `/Applications` (like `.exe` on Windows), alongside the `.dmg`, `.zip`, Homebrew cask, and one-line `install.sh`
+- **Instant `⌘K` Command Palette** across Library Home, Photo Studio, and Video Studio (`0ms` open/close, fuzzy search, keyboard navigation)
+- **Precision Canvas & Timeline Ergonomics:** Figma-style smart center snap guides, floating layer quick-bar (`Edit · Duplicate · Bring forward · Delete`), `⌥ + Drag` layer duplicate, `Space + Drag` canvas pan, slider non-default reset dots (`↺`), timeline timestamp ruler ticks (`0:00`, `0:01`…), hover scrubber hairline, `M` chapter marker shortcut, and 1-click **Reset cuts**
+- **Temporary Public Watch Page** — shareable `#v1` links open in a clean hosted player (`https://choxie77.github.io/Choxieshoot/watch/`) so friends can watch right in the browser without downloading
+- **Simple / Advanced Studio Mode** — defaults to a calm, focused `Simple` layout with a top-bar toggle for full pro controls
+
+### UI & Craft Overhaul
+- **Grouped Settings Cards** with aligned `192pt` control rails and Ember Coral theming on the Video tab
+- **Redesigned Command Deck Launcher** with clear Seafoam/Coral mode cards and full-width Studio Library bar
+- **Contrast & Polish Fixes:** fixed top overlay segment hover contrast, dark-HUD accent consistency in macOS Light Mode (`CSOverlayBar`, `CSVideoSettingsPanel`, `RecordingControlWindow`, tooltips), compact `ToolbarView` overlap, single-CTA Editor header, hairline tool cluster dividers, and custom `CSToggle` popovers
+- **Design System Spec (`DESIGN.md`)** encoding Choxieshoot's color split, surface ladder, dark-HUD invariants, radii, and motion restraint rules
+
+### Fixed
+- Fixed Photo Studio **Text (`T`) & Callout (`C`)** inline editor auto-dismissing on click, plus added double-click inline re-editing
+- Fixed small-crop Vision OCR reliability (2×/3× upscaling with neutral margin for tight single-line selections) and enabled window-click OCR in Text mode
+- Fixed Video recording A-V sync drift/packet drops, `volume > 1.0` MP4 export failures, and `⌘S` saving in both Photo and Video Studio
+- Fixed narrow-viewport (`680px`) Studio topbar alignment, Photo Studio tool-rail stacking, and container-relative caption scaling (`cqw`)
+
 ## 3.1
 
 ### New

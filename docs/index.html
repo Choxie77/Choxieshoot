@@ -3,24 +3,174 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0; url=https://github.com/Choxie77/Choxieshoot">
-  <title>Choxieshoot</title>
+  <title>Choxieshoot — Lightweight Screenshots &amp; Screen Recording for Mac</title>
+  <meta name="description" content="Screenshots, 60 fps screen recording with Face Cam, on-device OCR, and a local Browser Studio for macOS 11+. ~1.2 MB, zero accounts, zero telemetry.">
+  <meta property="og:title" content="Choxieshoot — Screenshots &amp; Screen Recording for Mac">
+  <meta property="og:description" content="Native macOS utility in ~1.2 MB. Click-through .pkg installer, Face Cam, OCR, and local Browser Studio.">
+  <meta property="og:image" content="https://choxie77.github.io/Choxieshoot/social-preview.png">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/png" href="icon.png">
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #080a0a;
+      --surface: #0e1313;
+      --card: #131919;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f5f8f7;
+      --muted: #a6b6b2;
+      --accent: #20cbb3;
+      --accent-dark: #031c18;
+      --coral: #ff6b4a;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      min-height: 100dvh;
-      display: grid;
-      place-items: center;
-      background: #070909;
-      color: #f2f6f5;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(60% 45% at 18% 0%, rgba(32, 203, 179, 0.14), transparent 70%),
+        radial-gradient(50% 40% at 88% 12%, rgba(255, 107, 74, 0.10), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    a { color: #20cbb3; text-decoration: none; font-weight: 500; }
-    a:hover { text-decoration: underline; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 68px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .nav-links { display: inline-flex; align-items: center; gap: 18px; font-size: 13.5px; color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .hero { text-align: center; padding: 64px 0 36px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px;
+      border: 1px solid rgba(32, 203, 179, 0.42); background: rgba(32, 203, 179, 0.10);
+      color: var(--accent); font-size: 12px; font-weight: 600; margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0 auto; max-width: 720px;
+      font-size: clamp(36px, 5.5vw, 56px); line-height: 1.06; letter-spacing: -0.03em; font-weight: 700;
+    }
+    .sub {
+      margin: 18px auto 30px; max-width: 580px;
+      font-size: 17px; color: var(--muted);
+    }
+    .ctas { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      height: 44px; padding: 0 22px; border-radius: 10px;
+      font-size: 14.5px; font-weight: 600; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); transition: transform 120ms ease, border-color 140ms ease;
+    }
+    .btn:hover { border-color: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--accent); color: var(--accent-dark); border-color: transparent;
+      box-shadow: 0 8px 28px rgba(32, 203, 179, 0.24);
+    }
+    .btn-primary:hover { background: #36dbbf; border-color: transparent; }
+    .meta { margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+    .cmd {
+      margin: 26px auto 0; max-width: 640px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 12px 10px 16px; border-radius: 11px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: #d5e2df;
+      overflow-x: auto;
+    }
+    .cmd button {
+      flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 7px;
+      border: 1px solid var(--border); background: #1d2525; color: var(--text);
+      font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .cmd button:hover { border-color: var(--accent); color: var(--accent); }
+    .shot {
+      margin: 44px auto 64px; border-radius: 16px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
+    }
+    .shot img { display: block; width: 100%; height: auto; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px; margin-bottom: 64px;
+    }
+    .card {
+      padding: 22px; border-radius: var(--radius);
+      background: var(--card); border: 1px solid var(--border);
+    }
+    .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .dot-mint { color: var(--accent); }
+    .dot-coral { color: var(--coral); }
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 26px 0 40px; text-align: center; font-size: 13px; color: var(--muted);
+    }
+    footer a { color: var(--accent); }
   </style>
 </head>
 <body>
-  <p>Redirecting to <a href="https://github.com/Choxie77/Choxieshoot">Choxieshoot on GitHub</a>…</p>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="./"><img src="icon.png" alt="Choxieshoot"><span>Choxieshoot</span></a>
+      <div class="nav-links">
+        <a href="watch/">Watch Player</a>
+        <a href="https://github.com/Choxie77/Choxieshoot/releases/latest">Releases</a>
+        <a href="https://github.com/Choxie77/Choxieshoot">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="badge">v3.2 &middot; Universal Apple Silicon &amp; Intel &middot; macOS 11+</div>
+      <h1>Capture &amp; record faster.<br>Without the bloat.</h1>
+      <p class="sub">Native macOS screenshots, 60 fps screen recording with Face Cam, on-device OCR, and a local Browser Studio — all in ~1.2 MB with zero accounts or telemetry.</p>
+      <div class="ctas">
+        <a class="btn btn-primary" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg">Download Installer (.pkg)</a>
+        <a class="btn" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg">Download DMG</a>
+        <a class="btn" href="https://github.com/Choxie77/Choxieshoot">View Source</a>
+      </div>
+      <div class="meta">~1.2 MB download &middot; ~10 MB idle RAM &middot; MIT License</div>
+      <div class="cmd">
+        <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash</code>
+        <button type="button" id="copy-btn">Copy</button>
+      </div>
+    </section>
+
+    <div class="shot">
+      <img src="demo.gif" alt="Choxieshoot v3.2 walkthrough">
+    </div>
+
+    <section class="grid">
+      <div class="card">
+        <h3><span class="dot-mint">●</span> Frozen-Screen Capture &amp; OCR</h3>
+        <p>Press ⇧⌘2 to freeze menus and tooltips, annotate natively, pixelate secrets, or copy text and QR codes straight off the screen using Apple Vision.</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot-coral">●</span> 60 fps Video &amp; Face Cam</h3>
+        <p>Record mic and Mac sound in tight sync with a draggable, resizable Loom-style Face Cam bubble. Split, crop, boost volume to 200%, and export MP4 or GIF.</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot-mint">●</span> Local Browser Studio (⌘B)</h3>
+        <p>Opens on demand at <code>127.0.0.1</code> with ⌘K Command Palette, color looks, 5-point tone curve, snap guides, Apple Speech captions, and optional watch links.</p>
+      </div>
+    </section>
+
+    <footer>
+      Open source under MIT &middot; <a href="https://github.com/Choxie77/Choxieshoot">github.com/Choxie77/Choxieshoot</a>
+    </footer>
+  </div>
+  <script>
+    const btn = document.getElementById("copy-btn");
+    const cmd = document.getElementById("install-cmd").textContent;
+    btn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(cmd); btn.textContent = "Copied!"; }
+      catch { btn.textContent = "Select & Copy"; }
+      setTimeout(() => btn.textContent = "Copy", 1800);
+    });
+  </script>
 </body>
 </html>

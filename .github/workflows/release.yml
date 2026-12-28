@@ -45,9 +45,11 @@ jobs:
       - name: Keep the app small
         run: |
           app_kb=$(du -sk build/Choxieshoot.app | cut -f1)
+          pkg_bytes=$(stat -f %z build/Choxieshoot.pkg)
           dmg_bytes=$(stat -f %z build/Choxieshoot.dmg)
           zip_bytes=$(stat -f %z build/Choxieshoot.zip)
           echo "App bundle: ${app_kb} KB"
+          echo "PKG:        ${pkg_bytes} bytes"
           echo "DMG:        ${dmg_bytes} bytes"
           echo "ZIP:        ${zip_bytes} bytes"
           test "$dmg_bytes" -lt 1572864
@@ -70,15 +72,15 @@ jobs:
             printf '%s\n' \
               '---' \
               '' \
-              '### Install (recommended — skips macOS Gatekeeper warning)' \
+              '### Install Options' \
+              '- **Mac Installer (easiest GUI — like `.exe` on Windows):** Download **Choxieshoot.pkg** below and double-click to install straight to `/Applications`.' \
+              '- **One-line Terminal (skips Gatekeeper warning):**' \
               '```bash' \
               'curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash' \
               '```' \
+              '- **Disk Image:** Download **Choxieshoot.dmg** and drag `Choxieshoot.app` into **Applications**.' \
               '' \
-              '### Or download manually' \
-              '1. Download **Choxieshoot.dmg** below and drag `Choxieshoot.app` into **Applications**.' \
-              '2. Open it. If macOS says it cannot verify the app (no paid Apple Developer ID), go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.' \
-              '3. Allow **Screen Recording** permission when asked, then restart the app.' \
+              'If macOS says it cannot verify the app (no paid Apple Developer ID), right-click it → **Open**, or go to **System Settings → Privacy & Security** → **Open Anyway**.' \
               '' \
               "Checksums are included in **SHA256SUMS.txt**. Full history in [CHANGELOG.md](https://github.com/Choxie77/Choxieshoot/blob/${TAG}/CHANGELOG.md)."
           } > build/RELEASE_NOTES.md
@@ -89,11 +91,11 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" build/Choxieshoot.pkg build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt --clobber
             gh release edit "$TAG" --title "Choxieshoot ${VERSION}" --notes-file build/RELEASE_NOTES.md
           else
             gh release create "$TAG" \
-              build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt \
+              build/Choxieshoot.pkg build/Choxieshoot.dmg build/Choxieshoot.zip build/SHA256SUMS.txt \
               --title "Choxieshoot ${VERSION}" \
               --notes-file build/RELEASE_NOTES.md \
               --generate-notes=false
