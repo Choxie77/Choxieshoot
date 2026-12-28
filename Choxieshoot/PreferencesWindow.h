@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// The menu bar or Dock setting changed.
 - (void)preferencesChanged;
 - (void)preferencesAppearanceChanged;
+- (void)preferencesClipboardSettingsChanged;
 - (void)grantPermission:(nullable id)sender;
 - (void)resetPermission:(nullable id)sender;
 - (void)relaunch:(nullable id)sender;
@@ -17,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PreferencesWindow : NSPanel
 
 - (instancetype)initWithDelegate:(id<PreferencesWindowDelegate>)delegate;
-/// 0 General, 1 Screenshots, 2 Video, 3 Shortcuts
+/// 0 General, 1 Screenshots, 2 Video, 3 Library, 4 Shortcuts
 - (void)showTab:(NSInteger)index;
 
 @property (nonatomic, copy, nullable) void (^onClose)(void);

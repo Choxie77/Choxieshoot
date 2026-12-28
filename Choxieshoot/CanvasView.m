@@ -58,6 +58,14 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 @property (nonatomic) NSPoint ocrDragStart;
 @property (nonatomic) NSRect ocrMarqueeRect;
 @property (nonatomic, copy, nullable) NSIndexSet *ocrSelectionAtDragStart;
+@property (nonatomic) CGFloat ocrRevealProgress;
+@property (nonatomic, strong, nullable) NSTimer *ocrRevealTimer;
+@property (nonatomic) CGFloat ocrFlashProgress;
+@property (nonatomic, copy, nullable) NSIndexSet *ocrFlashIndexes;
+@property (nonatomic, strong, nullable) NSTimer *ocrFlashTimer;
+@property (nonatomic, strong, nullable) CAGradientLayer *ocrScanBeam;
+@property (nonatomic) CFTimeInterval ocrRevealStart;
+@property (nonatomic) CFTimeInterval ocrFlashStart;
 
 // Object manipulation state
 @property (nonatomic) CSDragHandle activeDragHandle;
@@ -219,6 +227,12 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 - (void)tearDown {
     [self.colorLockPulseTimer invalidate];
     self.colorLockPulseTimer = nil;
+    [self.ocrRevealTimer invalidate];
+    self.ocrRevealTimer = nil;
+    [self.ocrFlashTimer invalidate];
+    self.ocrFlashTimer = nil;
+    [self.ocrScanBeam removeFromSuperlayer];
+    self.ocrScanBeam = nil;
     if (self.mouseTrackingArea != nil) {
         [self removeTrackingArea:self.mouseTrackingArea];
         self.mouseTrackingArea = nil;
@@ -242,6 +256,8 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 
 - (void)dealloc {
     [_colorLockPulseTimer invalidate];
+    [_ocrRevealTimer invalidate];
+    [_ocrFlashTimer invalidate];
 }
 
 - (void)setBackgroundImage:(NSImage *)backgroundImage {
@@ -816,9 +832,130 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
     }
 }
 
+- (void)setOcrScanning:(BOOL)ocrScanning {
+    if (_ocrScanning == ocrScanning) return;
+    _ocrScanning = ocrScanning;
+    if (ocrScanning) {
+        if (self.ocrScanBeam == nil) {
+            CAGradientLayer *beam = [CAGradientLayer layer];
+            NSColor *accent = [CSTheme accent];
+            beam.colors = @[
+                (id)[accent colorWithAlphaComponent:0.0].CGColor,
+                (id)[accent colorWithAlphaComponent:0.18].CGColor,
+                (id)[accent colorWithAlphaComponent:0.88].CGColor,
+                (id)[accent colorWithAlphaComponent:0.18].CGColor,
+                (id)[accent colorWithAlphaComponent:0.0].CGColor
+            ];
+            beam.locations = @[@0.0, @0.32, @0.5, @0.68, @1.0];
+            beam.startPoint = CGPointMake(0.5, 0.0);
+            beam.endPoint = CGPointMake(0.5, 1.0);
+            beam.zPosition = 50.0;
+            self.ocrScanBeam = beam;
+        }
+        CGFloat w = NSWidth(self.bounds);
+        CGFloat h = NSHeight(self.bounds);
+        CGFloat beamH = 44.0;
+        self.ocrScanBeam.frame = CGRectMake(0, h - beamH, w, beamH);
+        [self.layer addSublayer:self.ocrScanBeam];
+        [self.ocrScanBeam removeAllAnimations];
+        BOOL reduceMotion = [NSWorkspace sharedWorkspace].accessibilityDisplayShouldReduceMotion;
+        if (!reduceMotion && getenv("CS_TEST_MODE") == NULL) {
+            CABasicAnimation *sweep = [CABasicAnimation animationWithKeyPath:@"position.y"];
+            sweep.fromValue = @(h - beamH * 0.5);
+            sweep.toValue = @(beamH * 0.5);
+            sweep.duration = 0.85;
+            sweep.autoreverses = YES;
+            sweep.repeatCount = HUGE_VALF;
+            sweep.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [self.ocrScanBeam addAnimation:sweep forKey:@"ocrSweep"];
+        }
+    } else {
+        [self.ocrScanBeam removeAllAnimations];
+        [self.ocrScanBeam removeFromSuperlayer];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setOcrHighlightedIndexes:(NSIndexSet *)ocrHighlightedIndexes {
+    _ocrHighlightedIndexes = [ocrHighlightedIndexes copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)playOCRRevealAnimation {
+    [self.ocrRevealTimer invalidate];
+    self.ocrRevealTimer = nil;
+    BOOL reduceMotion = [NSWorkspace sharedWorkspace].accessibilityDisplayShouldReduceMotion;
+    if (reduceMotion || getenv("CS_TEST_MODE") != NULL) {
+        self.ocrRevealProgress = 1.0;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    self.ocrRevealProgress = 0.0;
+    self.ocrRevealStart = CACurrentMediaTime();
+    __weak typeof(self) weakSelf = self;
+    self.ocrRevealTimer = [NSTimer timerWithTimeInterval:(1.0 / 60.0) repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) { [timer invalidate]; return; }
+        CGFloat t = (CGFloat)((CACurrentMediaTime() - self.ocrRevealStart) / 0.30);
+        if (t >= 1.0) {
+            self.ocrRevealProgress = 1.0;
+            [timer invalidate];
+            self.ocrRevealTimer = nil;
+        } else {
+            self.ocrRevealProgress = 1.0 - pow(1.0 - t, 3.0);
+        }
+        [self setNeedsDisplay:YES];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.ocrRevealTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)flashOCRCopiedIndexes:(NSIndexSet *)indexes {
+    if (indexes.count == 0) return;
+    [self.ocrFlashTimer invalidate];
+    self.ocrFlashTimer = nil;
+    self.ocrFlashIndexes = [indexes copy];
+    BOOL reduceMotion = [NSWorkspace sharedWorkspace].accessibilityDisplayShouldReduceMotion;
+    if (reduceMotion || getenv("CS_TEST_MODE") != NULL) {
+        self.ocrFlashProgress = 0.0;
+        self.ocrFlashIndexes = nil;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    self.ocrFlashProgress = 1.0;
+    self.ocrFlashStart = CACurrentMediaTime();
+    __weak typeof(self) weakSelf = self;
+    self.ocrFlashTimer = [NSTimer timerWithTimeInterval:(1.0 / 60.0) repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) { [timer invalidate]; return; }
+        CGFloat t = (CGFloat)((CACurrentMediaTime() - self.ocrFlashStart) / 0.34);
+        if (t >= 1.0) {
+            self.ocrFlashProgress = 0.0;
+            self.ocrFlashIndexes = nil;
+            [timer invalidate];
+            self.ocrFlashTimer = nil;
+        } else {
+            self.ocrFlashProgress = 1.0 - t;
+        }
+        [self setNeedsDisplay:YES];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.ocrFlashTimer forMode:NSRunLoopCommonModes];
+}
+
 - (void)drawOCROverlay {
-    [[[NSColor blackColor] colorWithAlphaComponent:0.18] setFill];
+    [[[NSColor blackColor] colorWithAlphaComponent:0.26] setFill];
     NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+
+    CGFloat reveal = (self.ocrRevealTimer != nil) ? self.ocrRevealProgress : 1.0;
+    NSColor *accent = [CSTheme accent];
+    NSColor *onAccent = [CSTheme onAccent];
+    BOOL hasFilterHighlight = (self.ocrHighlightedIndexes != nil);
+
+    // Precompute 1-based reading-order rank for selected blocks.
+    NSMutableDictionary<NSNumber *, NSNumber *> *rankMap = [NSMutableDictionary dictionary];
+    __block NSUInteger rank = 1;
+    [self.selectedOCRIndexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        rankMap[@(idx)] = @(rank++);
+    }];
 
     NSInteger count = (NSInteger)self.ocrObservations.count;
     for (NSInteger i = 0; i < count; i++) {
@@ -826,81 +963,205 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
         NSRect box = [obs rectInBounds:self.bounds];
         BOOL selected = [self.selectedOCRIndexes containsIndex:(NSUInteger)i];
         BOOL hovered = (self.hoveredOCRIndex == i);
+        BOOL matchesFilter = !hasFilterHighlight || [self.ocrHighlightedIndexes containsIndex:(NSUInteger)i];
+        BOOL flashing = (self.ocrFlashProgress > 0.0 && [self.ocrFlashIndexes containsIndex:(NSUInteger)i]);
 
-        NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:box xRadius:4.0 yRadius:4.0];
-        if (selected) {
-            [[[CSTheme accent] colorWithAlphaComponent:0.24] setFill];
+        // Staggered top-to-bottom reveal.
+        CGFloat delay = MIN(0.45, (CGFloat)i / MAX(1.0, (CGFloat)count) * 0.45);
+        CGFloat localAlpha = MAX(0.0, MIN(1.0, (reveal - delay) / 0.55));
+        if (!matchesFilter) {
+            localAlpha *= 0.25;
+        }
+        if (localAlpha <= 0.02) continue;
+
+        NSRect drawBox = (reveal < 1.0 && !flashing) ? NSInsetRect(box, (1.0 - localAlpha) * 2.0, (1.0 - localAlpha) * 1.5) : box;
+        NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:drawBox xRadius:4.0 yRadius:4.0];
+
+        if (flashing) {
+            CGFloat grow = (1.0 - self.ocrFlashProgress) * 5.0;
+            NSBezierPath *halo = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, -grow, -grow) xRadius:6.0 yRadius:6.0];
+            [[accent colorWithAlphaComponent:self.ocrFlashProgress * 0.52] setFill];
+            [halo fill];
+            [[[NSColor whiteColor] colorWithAlphaComponent:self.ocrFlashProgress * 0.35] setFill];
             [pill fill];
-            [[CSTheme accent] setStroke];
-            pill.lineWidth = 2.0;
+            [[accent colorWithAlphaComponent:MIN(1.0, 0.7 + self.ocrFlashProgress * 0.3)] setStroke];
+            pill.lineWidth = 2.5;
+            [pill stroke];
+        } else if (selected) {
+            [[accent colorWithAlphaComponent:(hovered ? 0.28 : 0.20) * localAlpha] setFill];
+            [pill fill];
+            [[accent colorWithAlphaComponent:localAlpha] setStroke];
+            pill.lineWidth = hovered ? 2.4 : 1.9;
             [pill stroke];
 
-            CGFloat badgeSize = 14.0;
-            NSRect badgeRect = NSMakeRect(NSMaxX(box) - badgeSize * 0.65,
-                                          NSMaxY(box) - badgeSize * 0.65,
-                                          badgeSize,
-                                          badgeSize);
-            NSBezierPath *badgeCircle = [NSBezierPath bezierPathWithOvalInRect:badgeRect];
-            [[CSTheme accent] setFill];
-            [badgeCircle fill];
-            [[NSColor whiteColor] setStroke];
-            badgeCircle.lineWidth = 1.0;
-            [badgeCircle stroke];
-
-            NSBezierPath *check = [NSBezierPath bezierPath];
-            [check moveToPoint:NSMakePoint(NSMinX(badgeRect) + 3.5, NSMidY(badgeRect) - 0.5)];
-            [check lineToPoint:NSMakePoint(NSMidX(badgeRect) - 0.5, NSMinY(badgeRect) + 3.5)];
-            [check lineToPoint:NSMakePoint(NSMaxX(badgeRect) - 3.2, NSMaxY(badgeRect) - 3.8)];
-            check.lineWidth = 1.6;
-            check.lineCapStyle = NSLineCapStyleRound;
-            check.lineJoinStyle = NSLineJoinStyleRound;
-            [[CSTheme onAccent] setStroke];
-            [check stroke];
+            // Numbered reading-order badge at top-left corner shows exact copy sequence.
+            NSNumber *order = rankMap[@(i)];
+            if (order != nil && matchesFilter) {
+                NSString *numStr = order.stringValue;
+                NSDictionary *numAttrs = @{
+                    NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightBold],
+                    NSForegroundColorAttributeName: onAccent
+                };
+                NSSize nsz = [numStr sizeWithAttributes:numAttrs];
+                CGFloat bw = MAX(15.0, ceil(nsz.width) + 7.0);
+                CGFloat bh = 14.0;
+                NSRect badgeRect = NSMakeRect(NSMinX(box) - 5.0, NSMaxY(box) - 8.0, bw, bh);
+                NSBezierPath *badge = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:7.0 yRadius:7.0];
+                [[accent colorWithAlphaComponent:localAlpha] setFill];
+                [badge fill];
+                [[[NSColor blackColor] colorWithAlphaComponent:0.35 * localAlpha] setStroke];
+                badge.lineWidth = 0.8;
+                [badge stroke];
+                [numStr drawAtPoint:NSMakePoint(round(NSMidX(badgeRect) - nsz.width * 0.5),
+                                                round(NSMidY(badgeRect) - nsz.height * 0.5))
+                     withAttributes:numAttrs];
+            }
         } else if (hovered) {
-            [[[CSTheme accent] colorWithAlphaComponent:0.15] setFill];
+            [[accent colorWithAlphaComponent:0.16 * localAlpha] setFill];
             [pill fill];
-            [[[CSTheme accent] colorWithAlphaComponent:0.9] setStroke];
-            pill.lineWidth = 1.5;
+            [[accent colorWithAlphaComponent:0.95 * localAlpha] setStroke];
+            pill.lineWidth = 1.75;
             [pill stroke];
         } else {
-            [[[NSColor whiteColor] colorWithAlphaComponent:0.08] setFill];
+            [[[NSColor whiteColor] colorWithAlphaComponent:0.06 * localAlpha] setFill];
             [pill fill];
-            CGFloat dashes[2] = {3.0, 2.0};
+            CGFloat dashes[2] = {3.0, 2.5};
             [pill setLineDash:dashes count:2 phase:0];
-            [[[CSTheme accent] colorWithAlphaComponent:0.65] setStroke];
-            pill.lineWidth = 1.2;
+            [[accent colorWithAlphaComponent:0.55 * localAlpha] setStroke];
+            pill.lineWidth = 1.1;
             [pill stroke];
         }
     }
 
+    // Floating Live Hover Preview Card directly over the hovered block.
+    if (!self.ocrDraggingMarquee && self.hoveredOCRIndex != NSNotFound && self.hoveredOCRIndex < count) {
+        CSTextObservation *hObs = self.ocrObservations[self.hoveredOCRIndex];
+        NSRect hBox = [hObs rectInBounds:self.bounds];
+        NSString *snippet = [hObs.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (snippet.length > 44) {
+            snippet = [[snippet substringToIndex:43] stringByAppendingString:@"…"];
+        }
+        NSString *sub = [NSString stringWithFormat:@"%ld%% · Click toggle · Dbl-click copy", (long)lround(hObs.confidence * 100.0)];
+        NSDictionary *titleAttrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor whiteColor]
+        };
+        NSDictionary *subAttrs = @{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9.5 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: [NSColor colorWithWhite:1.0 alpha:0.72]
+        };
+        NSSize ts = [snippet sizeWithAttributes:titleAttrs];
+        NSSize ss = [sub sizeWithAttributes:subAttrs];
+        CGFloat cardW = MIN(MAX(ts.width, ss.width) + 18.0, MAX(140.0, NSWidth(self.bounds) - 16.0));
+        CGFloat cardH = 38.0;
+        CGFloat cx = MIN(MAX(NSMinX(hBox), 8.0), MAX(8.0, NSWidth(self.bounds) - cardW - 8.0));
+        NSRect safeBounds = NSInsetRect(self.bounds, 4.0, 6.0);
+        NSRect aboveRect = NSMakeRect(round(cx), round(NSMaxY(hBox) + 8.0), round(cardW), cardH);
+        NSRect belowRect = NSMakeRect(round(cx), round(NSMinY(hBox) - cardH - 8.0), round(cardW), cardH);
+        BOOL aboveFits = NSContainsRect(safeBounds, aboveRect);
+        BOOL belowFits = NSContainsRect(safeBounds, belowRect);
+
+        NSInteger (^countOverlaps)(NSRect) = ^NSInteger(NSRect candidate) {
+            NSInteger hits = 0;
+            for (NSInteger j = 0; j < count; j++) {
+                if (j == self.hoveredOCRIndex) continue;
+                NSRect ob = [self.ocrObservations[j] rectInBounds:self.bounds];
+                if (NSIntersectsRect(candidate, NSInsetRect(ob, -4.0, -4.0))) {
+                    hits++;
+                }
+            }
+            return hits;
+        };
+
+        NSInteger aboveOverlaps = countOverlaps(aboveRect);
+        NSInteger belowOverlaps = countOverlaps(belowRect);
+        NSRect cardRect;
+        if (!aboveFits && belowFits) {
+            cardRect = belowRect;
+        } else if (belowFits && belowOverlaps < aboveOverlaps) {
+            cardRect = belowRect;
+        } else if (aboveFits) {
+            cardRect = aboveRect;
+        } else {
+            CGFloat clampedY = MIN(MAX(NSMaxY(hBox) + 8.0, NSMinY(safeBounds)),
+                                   MAX(NSMinY(safeBounds), NSMaxY(safeBounds) - cardH));
+            cardRect = NSMakeRect(round(cx), round(clampedY), round(cardW), cardH);
+        }
+
+        NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:cardRect xRadius:8.0 yRadius:8.0];
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *cardShadow = [[NSShadow alloc] init];
+        cardShadow.shadowOffset = NSMakeSize(0.0, -3.0);
+        cardShadow.shadowBlurRadius = 10.0;
+        cardShadow.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.45];
+        [cardShadow set];
+        [[NSColor colorWithSRGBRed:0.05 green:0.07 blue:0.07 alpha:0.96] setFill];
+        [card fill];
+        [NSGraphicsContext restoreGraphicsState];
+        [[accent colorWithAlphaComponent:0.75] setStroke];
+        card.lineWidth = 1.0;
+        [card stroke];
+        [snippet drawInRect:NSMakeRect(NSMinX(cardRect) + 9.0, NSMaxY(cardRect) - 18.0, cardW - 18.0, 15.0)
+             withAttributes:titleAttrs];
+        [sub drawInRect:NSMakeRect(NSMinX(cardRect) + 9.0, NSMinY(cardRect) + 5.0, cardW - 18.0, 13.0)
+         withAttributes:subAttrs];
+    }
+
+    // Drag marquee with live selected count badge.
     if (self.ocrDraggingMarquee && !NSIsEmptyRect(self.ocrMarqueeRect)) {
-        NSBezierPath *marquee = [NSBezierPath bezierPathWithRoundedRect:self.ocrMarqueeRect xRadius:3.0 yRadius:3.0];
-        [[[CSTheme accent] colorWithAlphaComponent:0.18] setFill];
+        NSBezierPath *marquee = [NSBezierPath bezierPathWithRoundedRect:self.ocrMarqueeRect xRadius:4.0 yRadius:4.0];
+        [[accent colorWithAlphaComponent:0.18] setFill];
         [marquee fill];
-        [[CSTheme accent] setStroke];
-        marquee.lineWidth = 1.5;
+        [accent setStroke];
+        marquee.lineWidth = 1.6;
         [marquee stroke];
+
+        __block NSUInteger charCount = 0;
+        [self.selectedOCRIndexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+            if (idx < (NSUInteger)count) charCount += self.ocrObservations[idx].text.length;
+        }];
+        NSString *badgeTxt = [NSString stringWithFormat:@"%lu %@ · %lu chars",
+                              (unsigned long)self.selectedOCRIndexes.count,
+                              self.selectedOCRIndexes.count == 1 ? @"block" : @"blocks",
+                              (unsigned long)charCount];
+        NSDictionary *ba = @{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor whiteColor]
+        };
+        NSSize bsz = [badgeTxt sizeWithAttributes:ba];
+        CGFloat bw = ceil(bsz.width) + 14.0, bh = 20.0;
+        CGFloat bx = MIN(MAX(NSMaxX(self.ocrMarqueeRect) - bw, 6.0), NSWidth(self.bounds) - bw - 6.0);
+        CGFloat by = NSMaxY(self.ocrMarqueeRect) + 6.0;
+        if (by + bh > NSHeight(self.bounds) - 6.0) by = MAX(6.0, NSMinY(self.ocrMarqueeRect) - bh - 6.0);
+        NSRect br = NSMakeRect(round(bx), round(by), bw, bh);
+        NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:6.0 yRadius:6.0];
+        [[NSColor colorWithSRGBRed:0.05 green:0.07 blue:0.07 alpha:0.94] setFill];
+        [bp fill];
+        [[accent colorWithAlphaComponent:0.7] setStroke];
+        bp.lineWidth = 1.0;
+        [bp stroke];
+        [badgeTxt drawAtPoint:NSMakePoint(NSMinX(br) + 7.0, NSMinY(br) + 3.5) withAttributes:ba];
     }
 
     for (CSBarcodeObservation *barcode in self.ocrBarcodes) {
         NSRect box = [barcode rectInBounds:self.bounds];
         NSBezierPath *qrBox = [NSBezierPath bezierPathWithRoundedRect:box xRadius:6.0 yRadius:6.0];
-        [[[CSTheme accent] colorWithAlphaComponent:0.20] setFill];
+        [[accent colorWithAlphaComponent:0.20] setFill];
         [qrBox fill];
-        [[CSTheme accent] setStroke];
+        [accent setStroke];
         qrBox.lineWidth = 2.0;
         [qrBox stroke];
 
         NSString *tag = barcode.symbology ?: @"QR";
         NSDictionary *tagAttrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold],
-            NSForegroundColorAttributeName: [CSTheme onAccent]
+            NSForegroundColorAttributeName: onAccent
         };
         NSSize tagSize = [tag sizeWithAttributes:tagAttrs];
         NSRect tagRect = NSMakeRect(NSMinX(box), NSMaxY(box) - tagSize.height - 4.0,
                                     tagSize.width + 8.0, tagSize.height + 4.0);
         NSBezierPath *tagPill = [NSBezierPath bezierPathWithRoundedRect:tagRect xRadius:3.0 yRadius:3.0];
-        [[CSTheme accent] setFill];
+        [accent setFill];
         [tagPill fill];
         [tag drawAtPoint:NSMakePoint(NSMinX(tagRect) + 4.0, NSMinY(tagRect) + 2.0) withAttributes:tagAttrs];
     }
@@ -1900,6 +2161,13 @@ typedef NS_ENUM(NSInteger, CSDragHandle) {
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     if (self.ocrMode) {
+        if (event.clickCount == 2) {
+            NSInteger hit = [self hitOCRIndexAtPoint:point];
+            if (hit != NSNotFound && [self.delegate respondsToSelector:@selector(canvasView:didDoubleClickOCRIndex:)]) {
+                [self.delegate canvasView:self didDoubleClickOCRIndex:(NSUInteger)hit];
+                return;
+            }
+        }
         self.ocrDragStart = point;
         self.ocrDraggingMarquee = NO;
         self.ocrMarqueeRect = NSZeroRect;

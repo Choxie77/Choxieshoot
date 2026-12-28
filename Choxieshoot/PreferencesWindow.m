@@ -1,6 +1,8 @@
 #import "PreferencesWindow.h"
+#import "CSClipboardHistory.h"
 #import "CSControls.h"
 #import "CSMediaDevices.h"
+#import "CSStudioServer.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import "ScreenPermission.h"
@@ -57,7 +59,7 @@ static NSInteger gLastTab = 0;
 
     _tabs = [[CSSegments alloc] initWithFrame:NSMakeRect(kPad, 400.0 - 74.0, kWidth - kPad * 2.0, 32.0)];
     _tabs.autoresizingMask = NSViewMinYMargin;
-    _tabs.labels = @[@"General", @"Screenshots", @"Video", @"Shortcuts"];
+    _tabs.labels = @[@"General", @"Screenshots", @"Video", @"Library", @"Shortcuts"];
     __weak typeof(self) weakSelf = self;
     _tabs.onSelect = ^(NSInteger index) { [weakSelf showTab:index]; };
     [self.contentView addSubview:_tabs];
@@ -283,6 +285,119 @@ static NSInteger gLastTab = 0;
     return rows;
 }
 
+- (NSString *)formatBytes:(unsigned long long)bytes {
+    if (bytes < 1024ULL) return [NSString stringWithFormat:@"%llu B", bytes];
+    if (bytes < 1024ULL * 1024ULL) return [NSString stringWithFormat:@"%.0f KB", (double)bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+}
+
+- (NSView *)storageControlWithText:(NSString *)text buttonTitle:(NSString *)btnTitle action:(SEL)action enabled:(BOOL)enabled {
+    NSView *wrap = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kControlRailW, 28.0)];
+    CSButton *btn = [CSButton buttonWithTitle:btnTitle symbol:nil kind:CSButtonKindPlain target:self action:action];
+    CGFloat bw = MAX(64.0, [btn fittingWidth]);
+    btn.frame = NSMakeRect(kControlRailW - bw, 0, bw, 28.0);
+    btn.enabled = enabled;
+    [wrap addSubview:btn];
+
+    NSTextField *info = [CSControls labelWithString:text size:11.5 weight:NSFontWeightRegular color:[CSTheme mutedText]];
+    info.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular];
+    info.alignment = NSTextAlignmentRight;
+    info.frame = NSMakeRect(0, 6.0, kControlRailW - bw - 8.0, 16.0);
+    [wrap addSubview:info];
+    return wrap;
+}
+
+- (void)cleanLibraryClicked:(id)sender {
+    [[CSStudioServer sharedServer] cleanUnpinnedLibrarySessions];
+    [self showTab:3];
+}
+
+- (void)clearClipboardClicked:(id)sender {
+    [[CSClipboardHistory sharedHistory] clearAll];
+    if ([_owner respondsToSelector:@selector(preferencesClipboardSettingsChanged)]) {
+        [_owner preferencesClipboardSettingsChanged];
+    }
+    [self showTab:3];
+}
+
+- (NSArray<CSSettingRow *> *)libraryRows {
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSNumber *> *libDays = @[@7, @30, @90, @0];
+    NSUInteger libIdx = [libDays indexOfObject:@([CSPrefs integerForKey:CSLibraryRetentionDaysKey])];
+    unsigned long long libBytes = 0;
+    NSUInteger libCount = [[CSStudioServer sharedServer] librarySessionCountAndTotalBytes:&libBytes];
+    NSView *libStorage = [self storageControlWithText:[self formatBytes:libBytes]
+                                          buttonTitle:@"Clean"
+                                               action:@selector(cleanLibraryClicked:)
+                                              enabled:libCount > 0];
+
+    NSArray<NSNumber *> *clipMins = @[@15, @60, @360, @1440, @4320, @10080, @(-1)];
+    NSUInteger clipMinIdx = [clipMins indexOfObject:@([CSPrefs integerForKey:CSClipboardRetentionMinutesKey])];
+
+    NSArray<NSNumber *> *clipMax = @[@15, @25, @50, @100];
+    NSUInteger clipMaxIdx = [clipMax indexOfObject:@([CSPrefs integerForKey:CSClipboardMaxItemsKey])];
+
+    NSArray<CSClipboardItem *> *clipItems = [[CSClipboardHistory sharedHistory] items];
+    unsigned long long clipBytes = [[CSClipboardHistory sharedHistory] totalDiskBytes];
+    NSString *clipSummary = [NSString stringWithFormat:@"%lu · %@", (unsigned long)clipItems.count, [self formatBytes:clipBytes]];
+    NSView *clipStorage = [self storageControlWithText:clipSummary
+                                           buttonTitle:@"Clear"
+                                                action:@selector(clearClipboardClicked:)
+                                               enabled:clipItems.count > 0];
+
+    dispatch_block_t clipChanged = ^{
+        [weakSelf.owner preferencesClipboardSettingsChanged];
+    };
+
+    return @[
+        [self grouped:[self row:@"Auto-delete unsaved"
+                         detail:@"Saved (⌘L) and pinned items are always kept"
+                        choices:@[@"After 7 days", @"After 30 days", @"After 90 days", @"Never"]
+                          width:kControlRailW
+                       selected:libIdx == NSNotFound ? 1 : (NSInteger)libIdx
+                       onSelect:^(NSInteger index) {
+                           [CSPrefs setInteger:libDays[(NSUInteger)index].integerValue forKey:CSLibraryRetentionDaysKey];
+                           [[CSStudioServer sharedServer] cleanExpiredLibrarySessions];
+                           [weakSelf showTab:3];
+                       }] header:@"Media Library"],
+        [self row:@"Library storage" detail:@"Removes unsaved items now" control:libStorage],
+
+        [self grouped:[self row:@"Save clipboard history"
+                         detail:@"Lightweight, disk-backed, skips passwords"
+                         toggle:CSClipboardEnabledKey
+                           then:clipChanged] header:@"Clipboard History"],
+        [self row:@"Keep items for" detail:nil
+          choices:@[@"15 minutes", @"1 hour", @"6 hours", @"24 hours", @"3 days", @"7 days", @"Until quit"]
+            width:kControlRailW
+         selected:clipMinIdx == NSNotFound ? 3 : (NSInteger)clipMinIdx
+         onSelect:^(NSInteger index) {
+             [CSPrefs setInteger:clipMins[(NSUInteger)index].integerValue forKey:CSClipboardRetentionMinutesKey];
+             clipChanged();
+             [weakSelf showTab:3];
+         }],
+        [self row:@"Maximum items" detail:nil
+          choices:@[@"15 items", @"25 items", @"50 items", @"100 items"]
+            width:kControlRailW
+         selected:clipMaxIdx == NSNotFound ? 1 : (NSInteger)clipMaxIdx
+         onSelect:^(NSInteger index) {
+             [CSPrefs setInteger:clipMax[(NSUInteger)index].integerValue forKey:CSClipboardMaxItemsKey];
+             clipChanged();
+             [weakSelf showTab:3];
+         }],
+        [self row:@"Record" detail:nil
+          choices:@[@"Text & images", @"Images only"]
+            width:kControlRailW
+         selected:[CSPrefs boolForKey:CSClipboardImagesOnlyKey] ? 1 : 0
+         onSelect:^(NSInteger index) {
+             [CSPrefs setBool:(index == 1) forKey:CSClipboardImagesOnlyKey];
+             clipChanged();
+         }],
+        [self row:@"History storage" detail:nil control:clipStorage]
+    ];
+}
+
+- (id<PreferencesWindowDelegate>)owner { return _owner; }
+
 - (NSArray<CSSettingRow *> *)shortcutRows {
     NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
     for (NSInteger i = 0; i < CSHotKeyActionCount; i++) {
@@ -312,7 +427,7 @@ static NSInteger gLastTab = 0;
     return [CSShortcut shortcutForAction:action];
 }
 
-- (NSString *)shortcutHelp { return @"Click any field and press a shortcut. Press ⌫ to clear. Any shortcut also stops recording."; }
+- (NSString *)shortcutHelp { return @"Click any field and press a shortcut. Press ⌫ to clear. Press ⌘L in any editor to save to Library."; }
 
 #pragma mark Layout
 
@@ -321,7 +436,14 @@ static NSInteger gLastTab = 0;
     _tabs.selectedIndex = index;
     _tabs.accentColor = (index == 2) ? [CSTheme videoAccent] : [CSTheme accent];
     [_toggleActions removeAllObjects];
-    NSArray<CSSettingRow *> *rows = index == 0 ? [self generalRows] : (index == 1 ? [self screenshotRows] : (index == 2 ? [self videoRows] : [self shortcutRows]));
+    NSArray<CSSettingRow *> *rows;
+    switch (index) {
+        case 0: rows = [self generalRows]; break;
+        case 1: rows = [self screenshotRows]; break;
+        case 2: rows = [self videoRows]; break;
+        case 3: rows = [self libraryRows]; break;
+        default: rows = [self shortcutRows]; break;
+    }
 
     // Group rows into section cards.
     NSMutableArray<NSMutableArray<CSSettingRow *> *> *groups = [NSMutableArray array];
@@ -347,7 +469,7 @@ static NSInteger gLastTab = 0;
             body += sectionGap;
         }
     }
-    CGFloat footer = index == 3 ? 52.0 : 20.0;
+    CGFloat footer = index == 4 ? 52.0 : 20.0;
     CGFloat height = kTop + body + footer;
 
     NSRect frame = self.frame;
@@ -411,7 +533,7 @@ static NSInteger gLastTab = 0;
         }
     }
     _shortcutMessage = nil;
-    if (index == 3) {
+    if (index == 4) {
         _shortcutMessage = [NSTextField wrappingLabelWithString:[self shortcutHelp]];
         _shortcutMessage.font = [NSFont systemFontOfSize:11.5];
         _shortcutMessage.textColor = [CSTheme mutedText];

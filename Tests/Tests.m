@@ -8,6 +8,7 @@
 #import <malloc/malloc.h>
 #import "Annotation.h"
 #import "AppDelegate.h"
+#import "CSClipboardHistory.h"
 #import "CSImageOutput.h"
 #import "CSControls.h"
 #import "CSShortcut.h"
@@ -16,6 +17,7 @@
 #import "CSVideoSettingsPanel.h"
 #import "CanvasView.h"
 #import "ChoxieshootPreferences.h"
+#import "ClipboardHistoryWindow.h"
 #import "ColorInspectorView.h"
 #import "EditorWindow.h"
 #import "FaceCamBubbleWindow.h"
@@ -25,6 +27,7 @@
 #import "ScreenshotCapture.h"
 #import "TextOptionsView.h"
 #import "TextRecognizer.h"
+#import "TextRecognizerView.h"
 #import "ToolbarView.h"
 #import "VideoPreviewWindow.h"
 #import "VideoRecorder.h"
@@ -1479,14 +1482,23 @@ static NSURL *SyncHTTP(NSString *urlString, NSString *method, NSDictionary<NSStr
     }];
     req.HTTPBody = body;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block BOOL done = NO;
     __block NSData *respData = nil;
     __block NSHTTPURLResponse *httpResp = nil;
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         respData = d;
         httpResp = (NSHTTPURLResponse *)r;
+        done = YES;
         dispatch_semaphore_signal(sem);
     }] resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    if ([NSThread isMainThread]) {
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10.0];
+        while (!done && [deadline timeIntervalSinceNow] > 0) {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+    } else {
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    }
     if (outStatus) *outStatus = httpResp.statusCode;
     if (outRespHeaders) *outRespHeaders = httpResp.allHeaderFields;
     return (id)respData;
@@ -1537,7 +1549,16 @@ static NSImage *MakeDemoScreenshot(void) {
 
 static int RunStudioTest(void) {
     CSStudioServer *server = [CSStudioServer sharedServer];
+    [server stop];
     NSError *err = nil;
+
+    // 0. Direct-to-Library save works WITHOUT starting the HTTP server!
+    NSString *savedPhotoID = [server savePhotoToLibrary:SampleImage(320, 200) title:@"Pinned Shot" pinned:YES error:&err];
+    CHECK(savedPhotoID.length > 0 && !server.isRunning, "savePhotoToLibrary works with HTTP server stopped: %s", err.localizedDescription.UTF8String);
+    NSURL *videoFile = MakeTestVideo();
+    NSString *savedVideoID = [server saveVideoToLibrary:videoFile title:@"Pinned Video" edit:nil pinned:YES error:&err];
+    CHECK(savedVideoID.length > 0 && !server.isRunning, "saveVideoToLibrary works with HTTP server stopped: %s", err.localizedDescription.UTF8String);
+
     CHECK([server ensureStartedWithError:&err] && server.isRunning && server.port > 0, "studio server starts: %s", err.localizedDescription.UTF8String);
 
     NSURL *photoURL = [server createPhotoSessionWithImage:SampleImage(640, 400) title:@"Test Shot" error:&err];
@@ -1546,7 +1567,6 @@ static int RunStudioTest(void) {
     NSString *photoToken = [server shareTokenForSessionID:photoID];
     CHECK(photoToken.length >= 8, "photo session has share token");
 
-    NSURL *videoFile = MakeTestVideo();
     CSVideoEdit *volEdit = [[CSVideoEdit alloc] init];
     volEdit.volume = 0.65;
     NSURL *videoURL = [server createVideoSessionWithURL:videoFile title:@"Test Clip" edit:volEdit error:&err];
@@ -1670,12 +1690,49 @@ static int RunStudioTest(void) {
     (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, dupID], @"GET", nil, nil, &status, &headers);
     CHECK(status == 404, "deleted session returns 404");
 
-    // 9. Native EditorWindow & VideoPreviewWindow Studio buttons
+    // 9. Management APIs: pinned/saved metadata, PATCH pinned, copy, batch-delete, cleanup
+    NSData *savedMetaData = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, savedPhotoID], @"GET", nil, nil, &status, &headers);
+    NSDictionary *savedMeta = savedMetaData ? [NSJSONSerialization JSONObjectWithData:savedMetaData options:0 error:nil] : nil;
+    CHECK(status == 200 && [savedMeta[@"pinned"] boolValue] && [savedMeta[@"saved"] boolValue],
+          "savePhotoToLibrary marks session pinned and saved");
+
+    NSData *pinPatch = [NSJSONSerialization dataWithJSONObject:@{@"pinned": @YES, @"saved": @YES} options:0 error:nil];
+    NSData *pinResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, photoID],
+                                         @"PATCH", @{@"Content-Type": @"application/json"}, pinPatch, &status, &headers);
+    NSDictionary *pinJSON = pinResp ? [NSJSONSerialization JSONObjectWithData:pinResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [pinJSON[@"pinned"] boolValue], "PATCH toggles pinned true");
+
+    NSData *copyResp = (NSData *)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@/copy", base, savedPhotoID],
+                                          @"POST", nil, nil, &status, &headers);
+    CHECK(status == 200 && copyResp.length > 0 && [[NSPasteboard generalPasteboard] dataForType:NSPasteboardTypePNG].length > 0,
+          "POST /api/sessions/<id>/copy copies photo to pasteboard");
+
+    // Batch-delete the imported shot
+    NSData *batchBody = [NSJSONSerialization dataWithJSONObject:@{@"ids": @[impID]} options:0 error:nil];
+    NSData *batchResp = (NSData *)SyncHTTP([base stringByAppendingString:@"/api/sessions/batch-delete"],
+                                           @"POST", @{@"Content-Type": @"application/json"}, batchBody, &status, &headers);
+    NSDictionary *batchJSON = batchResp ? [NSJSONSerialization JSONObjectWithData:batchResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [batchJSON[@"deleted"] integerValue] == 1, "batch-delete deletes requested id");
+
+    // Cleanup unpinned deletes unpinned videoID while preserving pinned savedPhotoID/savedVideoID/photoID
+    NSData *cleanBody = [NSJSONSerialization dataWithJSONObject:@{@"mode": @"unpinned"} options:0 error:nil];
+    NSData *cleanResp = (NSData *)SyncHTTP([base stringByAppendingString:@"/api/sessions/cleanup"],
+                                           @"POST", @{@"Content-Type": @"application/json"}, cleanBody, &status, &headers);
+    NSDictionary *cleanJSON = cleanResp ? [NSJSONSerialization JSONObjectWithData:cleanResp options:0 error:nil] : nil;
+    CHECK(status == 200 && [cleanJSON[@"deleted"] integerValue] >= 1, "cleanup unpinned deletes unpinned sessions");
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, savedPhotoID], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 200, "cleanup unpinned preserves pinned photo");
+    (void)SyncHTTP([NSString stringWithFormat:@"%@/api/sessions/%@", base, videoID], @"GET", nil, nil, &status, &headers);
+    CHECK(status == 404, "cleanup unpinned removed unpinned video");
+
+    // 10. Native EditorWindow & VideoPreviewWindow Studio & Save to Library buttons
     EditorWindow *editor = [[EditorWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 500, 300) image:SampleImage(500, 300)];
+    [editor saveToLibrary:nil];
     [editor openInBrowserStudio:nil];
     [editor close];
 
     VideoPreviewWindow *vp = [[VideoPreviewWindow alloc] initWithScreenRect:NSMakeRect(100, 100, 640, 480) videoURL:videoFile];
+    [vp saveToLibrary:nil];
     [vp openInBrowserStudio:nil];
     [vp close];
 
@@ -1729,6 +1786,10 @@ static int RunSettingsTest(void) {
     CSShortcut *area = [CSShortcut shortcutForAction:CSHotKeyActionArea];
     CHECK([[area displayString] isEqualToString:@"⇧⌘2"], "area starts as shift-command-2, got %s", area.displayString.UTF8String);
     CHECK([CSShortcut shortcutForAction:CSHotKeyActionVideo] == nil, "the others start empty");
+    CSShortcut *clip = [CSShortcut shortcutForAction:CSHotKeyActionClipboardHistory];
+    CHECK([[clip displayString] isEqualToString:@"⌃⇧V"], "clipboard history starts as control-shift-v, got %s", clip.displayString.UTF8String);
+    [CSShortcut setShortcut:nil forAction:CSHotKeyActionClipboardHistory];
+    CHECK([CSShortcut shortcutForAction:CSHotKeyActionClipboardHistory] == nil, "clipboard history shortcut can be cleared");
     [CSShortcut setShortcut:[CSShortcut shortcutWithKeyCode:kVK_ANSI_V modifiers:(cmdKey | optionKey)] forAction:CSHotKeyActionVideo];
     CHECK([[[CSShortcut shortcutForAction:CSHotKeyActionVideo] displayString] isEqualToString:@"⌥⌘V"], "a shortcut is remembered");
     [CSShortcut setShortcut:nil forAction:CSHotKeyActionArea];
@@ -1736,7 +1797,7 @@ static int RunSettingsTest(void) {
     CHECK(![[CSShortcut shortcutWithKeyCode:kVK_ANSI_V modifiers:shiftKey] isValid], "shift alone is not enough");
 
     PreferencesWindow *window = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
-    for (NSInteger tab = 0; tab < 4; tab++) {
+    for (NSInteger tab = 0; tab < 5; tab++) {
         [window showTab:tab];
         NSMutableArray<NSView *> *views = [NSMutableArray array];
         for (NSView *view in window.contentView.subviews.lastObject.subviews) {
@@ -1917,7 +1978,7 @@ static void RunPictures(NSString *folder) {
     PreferencesWindow *settings = [[PreferencesWindow alloc] initWithDelegate:(id)delegate];
     [settings center];
     [settings orderFrontRegardless];
-    for (NSInteger tab = 0; tab < 4; tab++) {
+    for (NSInteger tab = 0; tab < 5; tab++) {
         [settings showTab:tab];
         Snap(settings, folder, [NSString stringWithFormat:@"settings-%ld", (long)tab]);
     }
@@ -2192,9 +2253,9 @@ static int RunUIPolishTest(void) {
     }
     [recWin dismissAllOverlays];
 
-    // 5. PreferencesWindow builds all 4 grouped-card tabs cleanly with zero overlap.
+    // 5. PreferencesWindow builds all 5 grouped-card tabs cleanly with zero overlap.
     PreferencesWindow *prefs = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
-    for (NSInteger tab = 0; tab < 4; tab++) {
+    for (NSInteger tab = 0; tab < 5; tab++) {
         [prefs showTab:tab];
         CHECK(prefs.contentView.subviews.count >= 2, "PreferencesWindow tab %ld populated", (long)tab);
     }
@@ -2209,8 +2270,279 @@ static int RunUIPolishTest(void) {
     [opts configureForRedactMode:CSRedactModePixelate];
     CHECK(opts.preferredSize.height >= 90.0, "TextOptionsView redact mode preferred height >= 90");
 
+    // 7. Interactive Text Selector engine: formatting, smart extraction, case, search/highlight.
+    NSArray<CSTextObservation *> *sampleObs = @[
+        [[CSTextObservation alloc] initWithText:@"• Visit https://choxieshoot.local/docs today"
+                                    boundingBox:NSMakeRect(0.05, 0.80, 0.85, 0.08) confidence:0.99 lineIndex:0],
+        [[CSTextObservation alloc] initWithText:@"Email team@choxieshoot.local for support"
+                                    boundingBox:NSMakeRect(0.05, 0.70, 0.80, 0.08) confidence:0.96 lineIndex:1],
+        [[CSTextObservation alloc] initWithText:@"Total: $149.99 (Order #4242)"
+                                    boundingBox:NSMakeRect(0.05, 0.40, 0.65, 0.08) confidence:0.94 lineIndex:2]
+    ];
+    CSTextRecognitionResult *sampleRes = [[CSTextRecognitionResult alloc] initWithObservations:sampleObs
+                                                                                    fullText:@"Visit https://choxieshoot.local/docs today\nEmail team@choxieshoot.local for support\nTotal: $149.99 (Order #4242)"];
+    NSIndexSet *allIdx = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, sampleObs.count)];
+    NSString *linesOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeLines filter:CSOCRExtractFilterAll caseTransform:CSOCRCaseTransformOriginal];
+    CHECK([linesOut componentsSeparatedByString:@"\n"].count == 3, "Lines format preserves 3 lines");
+    NSString *singleOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeSingleLine filter:CSOCRExtractFilterAll caseTransform:CSOCRCaseTransformOriginal];
+    CHECK(![singleOut containsString:@"\n"] && [singleOut containsString:@"Total: $149.99"], "SingleLine removes newlines");
+    NSString *paraOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeParagraphs filter:CSOCRExtractFilterAll caseTransform:CSOCRCaseTransformOriginal];
+    CHECK([paraOut containsString:@"today Email"] && [paraOut containsString:@"support\n\nTotal:"], "Paragraphs merges close lines and breaks on gap");
+    NSString *cleanOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeClean filter:CSOCRExtractFilterAll caseTransform:CSOCRCaseTransformOriginal];
+    CHECK(![cleanOut hasPrefix:@"•"], "Clean format strips leading bullet glyph");
+    NSString *linksOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeLines filter:CSOCRExtractFilterLinks caseTransform:CSOCRCaseTransformOriginal];
+    CHECK([linksOut isEqualToString:@"https://choxieshoot.local/docs"], "Links extract isolates URL, got '%s'", linksOut.UTF8String);
+    NSString *emailsOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeLines filter:CSOCRExtractFilterEmails caseTransform:CSOCRCaseTransformOriginal];
+    CHECK([emailsOut isEqualToString:@"team@choxieshoot.local"], "Emails extract isolates address, got '%s'", emailsOut.UTF8String);
+    NSString *numsOut = [sampleRes formattedTextForObservationIndexes:allIdx format:CSOCRFormatModeSingleLine filter:CSOCRExtractFilterNumbers caseTransform:CSOCRCaseTransformOriginal];
+    CHECK([numsOut containsString:@"$149.99"] && [numsOut containsString:@"4242"], "Numbers extract isolates price & order number, got '%s'", numsOut.UTF8String);
+    NSString *upperOut = [sampleRes formattedTextForObservationIndexes:[NSIndexSet indexSetWithIndex:1] format:CSOCRFormatModeSingleLine filter:CSOCRExtractFilterEmails caseTransform:CSOCRCaseTransformUppercase];
+    CHECK([upperOut isEqualToString:@"TEAM@CHOXIESHOOT.LOCAL"], "Uppercase transform works, got '%s'", upperOut.UTF8String);
+    NSString *lowerOut = [sampleRes formattedTextForObservationIndexes:[NSIndexSet indexSetWithIndex:1] format:CSOCRFormatModeSingleLine filter:CSOCRExtractFilterEmails caseTransform:CSOCRCaseTransformLowercase];
+    CHECK([lowerOut isEqualToString:@"team@choxieshoot.local"], "Lowercase transform works");
+    NSString *titleOut = [sampleRes formattedTextForObservationIndexes:[NSIndexSet indexSetWithIndex:1] format:CSOCRFormatModeSingleLine filter:CSOCRExtractFilterAll caseTransform:CSOCRCaseTransformTitleCase];
+    CHECK([titleOut containsString:@"For Support"], "TitleCase transform works, got '%s'", titleOut.UTF8String);
+    CHECK([sampleRes countForExtractFilter:CSOCRExtractFilterLinks indexes:allIdx] == 1, "Link count == 1");
+    CHECK([sampleRes countForExtractFilter:CSOCRExtractFilterEmails indexes:allIdx] == 1, "Email count == 1");
+    CHECK([sampleRes countForExtractFilter:CSOCRExtractFilterNumbers indexes:allIdx] == 2, "Number count == 2");
+    NSIndexSet *matchEmail = [sampleRes observationIndexesMatchingQuery:@"support" filter:CSOCRExtractFilterEmails];
+    CHECK(matchEmail.count == 1 && [matchEmail containsIndex:1], "Query+filter matches exact block index 1");
+
+    // 8. CanvasView OCR overlay animations & rendering in both Aqua and DarkAqua.
+    for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+        NSApp.appearance = [NSAppearance appearanceNamed:name];
+        [CSTheme applyAppearancePreference];
+        CanvasView *cv = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 480, 260)];
+        cv.backgroundImage = SampleImage(480, 260);
+        cv.ocrMode = YES;
+        cv.ocrObservations = sampleObs;
+        cv.selectedOCRIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)];
+        cv.ocrHighlightedIndexes = [NSIndexSet indexSetWithIndex:1];
+        cv.ocrScanning = YES;
+        cv.ocrScanning = NO;
+        [cv playOCRRevealAnimation];
+        [cv flashOCRCopiedIndexes:[NSIndexSet indexSetWithIndex:0]];
+        [cv displayIfNeeded];
+        NSBitmapImageRep *cvRep = [cv bitmapImageRepForCachingDisplayInRect:cv.bounds];
+        CHECK(cvRep != nil, "CanvasView OCR renders bitmap in %s", name.UTF8String);
+        if (cvRep != nil) {
+            [cv cacheDisplayInRect:cv.bounds toBitmapImageRep:cvRep];
+        }
+        [cv tearDown];
+    }
+
+    // 9. TextRecognizerView 352x366 zero subview overlap, Light/Dark luminance sync, + Append clipboard action.
+    TextRecognizerView *trv = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
+    [trv updateWithResult:sampleRes selectedIndexes:allIdx];
+    [trv layoutSubtreeIfNeeded];
+    {
+        CSBarcodeObservation *qr = [[CSBarcodeObservation alloc] initWithPayload:@"https://choxieshoot.local/qr"
+                                                                       symbology:@"QR"
+                                                                     boundingBox:NSMakeRect(0.75, 0.12, 0.2, 0.2)];
+        CSTextRecognitionResult *snapRes = [[CSTextRecognitionResult alloc] initWithObservations:sampleObs
+                                                                                        fullText:sampleRes.fullText
+                                                                                        barcodes:@[qr]];
+        const char *snapDir = getenv("CS_OCR_SNAPSHOT_DIR");
+        NSString *dir = (snapDir != NULL && snapDir[0] != '\0') ? [NSString stringWithUTF8String:snapDir] : nil;
+        if (dir != nil) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        }
+        for (NSAppearanceName name in @[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]) {
+            NSApp.appearance = [NSAppearance appearanceNamed:name];
+            NSString *tag = [name isEqualToString:NSAppearanceNameDarkAqua] ? @"dark" : @"light";
+
+            TextRecognizerView *snapTrv = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
+            snapTrv.appearance = [NSAppearance appearanceNamed:name];
+            [snapTrv updateWithResult:snapRes selectedIndexes:allIdx];
+            [snapTrv layoutSubtreeIfNeeded];
+            NSBitmapImageRep *trvRep = [snapTrv bitmapImageRepForCachingDisplayInRect:snapTrv.bounds];
+            [snapTrv cacheDisplayInRect:snapTrv.bounds toBitmapImageRep:trvRep];
+            NSColor *bgSample = [[trvRep colorAtX:trvRep.pixelsWide / 2 y:14] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+            CGFloat lum = 0.2126 * bgSample.redComponent + 0.7152 * bgSample.greenComponent + 0.0722 * bgSample.blueComponent;
+            if ([tag isEqualToString:@"light"]) {
+                CHECK(lum > 0.85, "TextRecognizerView Light mode background luminance > 0.85 (got %.3f)", lum);
+            } else {
+                CHECK(lum < 0.25, "TextRecognizerView Dark mode background luminance < 0.25 (got %.3f)", lum);
+            }
+            if (dir != nil) {
+                NSData *trvPng = [trvRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                [trvPng writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"ocr_trv_%@.png", tag]] atomically:YES];
+            }
+
+            if (dir != nil && [tag isEqualToString:@"dark"]) {
+                NSImage *mockImg = [[NSImage alloc] initWithSize:NSMakeSize(520, 260)];
+                [mockImg lockFocus];
+                [[NSColor colorWithWhite:0.97 alpha:1.0] setFill];
+                NSRectFill(NSMakeRect(0, 0, 520, 260));
+                NSDictionary *a = @{NSFontAttributeName: [NSFont systemFontOfSize:18 weight:NSFontWeightMedium],
+                                    NSForegroundColorAttributeName: [NSColor colorWithWhite:0.1 alpha:1.0]};
+                [@"• Visit https://choxieshoot.local/docs today" drawAtPoint:NSMakePoint(26, 208) withAttributes:a];
+                [@"Email team@choxieshoot.local for support" drawAtPoint:NSMakePoint(26, 180) withAttributes:a];
+                [@"Total: $149.99 (Order #4242)" drawAtPoint:NSMakePoint(26, 102) withAttributes:a];
+                [mockImg unlockFocus];
+                CanvasView *snapCv = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 520, 260)];
+                snapCv.appearance = [NSAppearance appearanceNamed:name];
+                snapCv.backgroundImage = mockImg;
+                snapCv.ocrMode = YES;
+                snapCv.ocrObservations = sampleObs;
+                snapCv.selectedOCRIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)];
+                snapCv.ocrHighlightedIndexes = nil;
+                [snapCv setValue:@(1) forKey:@"hoveredOCRIndex"];
+                [snapCv displayIfNeeded];
+                NSBitmapImageRep *cvRep = [snapCv bitmapImageRepForCachingDisplayInRect:snapCv.bounds];
+                [snapCv cacheDisplayInRect:snapCv.bounds toBitmapImageRep:cvRep];
+                NSData *cvPng = [cvRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                [cvPng writeToFile:[dir stringByAppendingPathComponent:@"ocr_canvas_dark.png"] atomically:YES];
+                [snapCv tearDown];
+            }
+        }
+    }
+    NSArray<NSView *> *trvSubs = trv.subviews;
+    for (NSUInteger i = 0; i < trvSubs.count; i++) {
+        NSView *a = trvSubs[i];
+        if (a.hidden || NSWidth(a.frame) < 1.0 || NSHeight(a.frame) < 1.0) continue;
+        CHECK(NSMinX(a.frame) >= -0.5 && NSMaxX(a.frame) <= 352.5,
+              "TextRecognizerView subview %lu (%s) stays in width: %s",
+              (unsigned long)i, object_getClassName(a), NSStringFromRect(a.frame).UTF8String);
+        CHECK(NSMinY(a.frame) >= -0.5 && NSMaxY(a.frame) <= 366.5,
+              "TextRecognizerView subview %lu (%s) stays in height: %s",
+              (unsigned long)i, object_getClassName(a), NSStringFromRect(a.frame).UTF8String);
+        for (NSUInteger j = i + 1; j < trvSubs.count; j++) {
+            NSView *b = trvSubs[j];
+            if (b.hidden || NSWidth(b.frame) < 1.0 || NSHeight(b.frame) < 1.0) continue;
+            CHECK(!NSIntersectsRect(NSInsetRect(a.frame, 1.0, 1.0), NSInsetRect(b.frame, 1.0, 1.0)),
+                  "TextRecognizerView overlap: %s %s vs %s %s",
+                  object_getClassName(a), NSStringFromRect(a.frame).UTF8String,
+                  object_getClassName(b), NSStringFromRect(b.frame).UTF8String);
+        }
+    }
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:@"PREFIX" forType:NSPasteboardTypeString];
+    [trv updateSelectedIndexes:[NSIndexSet indexSetWithIndex:2]];
+    [trv triggerAppendSelection];
+    NSString *appendedPB = [pb stringForType:NSPasteboardTypeString] ?: @"";
+    CHECK([appendedPB hasPrefix:@"PREFIX\n"] && [appendedPB containsString:@"$149.99"],
+          "triggerAppendSelection appends onto existing pasteboard, got '%s'", appendedPB.UTF8String);
+
     NSApp.appearance = prev;
     [CSTheme applyAppearancePreference];
+    return 0;
+}
+
+static int RunClipboardTest(void) {
+    CSClipboardHistory *history = [CSClipboardHistory sharedHistory];
+    [history resetForTesting];
+    [CSPrefs setBool:YES forKey:CSClipboardEnabledKey];
+    [CSPrefs setBool:NO forKey:CSClipboardImagesOnlyKey];
+    [CSPrefs setInteger:1440 forKey:CSClipboardRetentionMinutesKey];
+    [CSPrefs setInteger:25 forKey:CSClipboardMaxItemsKey];
+
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+
+    // 1. Records text & deduplicates identical copies
+    [pb clearContents];
+    [pb setString:@"Hello Choxieshoot clipboard" forType:NSPasteboardTypeString];
+    CHECK([history recordPasteboard:pb synchronous:YES], "records text entry");
+    [pb clearContents];
+    [pb setString:@"Hello Choxieshoot clipboard" forType:NSPasteboardTypeString];
+    CHECK([history recordPasteboard:pb synchronous:YES], "dedup records again");
+    CHECK(history.items.count == 1, "identical text is deduplicated (count=%lu)", (unsigned long)history.items.count);
+
+    // 2. Skips concealed password-manager entries
+    [pb clearContents];
+    [pb setString:@"super-secret-password" forType:NSPasteboardTypeString];
+    [pb setString:@"" forType:@"org.nspasteboard.ConcealedType"];
+    CHECK(![history recordPasteboard:pb synchronous:YES], "skips concealed pasteboard item");
+    CHECK(history.items.count == 1, "concealed item not stored");
+
+    // 3. Records image on disk with thumbnail, zero resident NSImage in metadata
+    NSImage *sample = SampleImage(400, 240);
+    NSData *png = [CSImageOutput dataForImage:sample extension:@"png"];
+    [pb clearContents];
+    [pb setData:png forType:NSPasteboardTypePNG];
+    CHECK([history recordPasteboard:pb synchronous:YES], "records image entry");
+    CHECK(history.items.count == 2, "image added (count=%lu)", (unsigned long)history.items.count);
+    CSClipboardItem *imgItem = history.items.firstObject;
+    CHECK(imgItem.kind == CSClipboardItemKindImage && imgItem.payloadFilename.length > 0 && imgItem.thumbFilename.length > 0,
+          "image stores payload and thumbnail filenames");
+    CHECK([history loadThumbnailForItem:imgItem] != nil, "loads thumbnail from disk");
+    CHECK([history totalDiskBytes] > 0, "tracks disk bytes");
+
+    // 4. Respects Images-only mode
+    [CSPrefs setBool:YES forKey:CSClipboardImagesOnlyKey];
+    [pb clearContents];
+    [pb setString:@"Ignored when images only" forType:NSPasteboardTypeString];
+    CHECK(![history recordPasteboard:pb synchronous:YES], "ignores text in images-only mode");
+    [CSPrefs setBool:NO forKey:CSClipboardImagesOnlyKey];
+
+    // 5. copyItemToPasteboard restores exact text & image without adding duplicates
+    CSClipboardItem *textItem = history.items.lastObject;
+    CHECK([history copyItemToPasteboard:textItem], "copies text back to pasteboard");
+    CHECK([[pb stringForType:NSPasteboardTypeString] isEqualToString:@"Hello Choxieshoot clipboard"], "restored text matches");
+    CHECK([history copyItemToPasteboard:imgItem], "copies image back to pasteboard");
+    CHECK([pb dataForType:NSPasteboardTypePNG].length > 0, "restored image PNG present");
+    CHECK(history.items.count == 2, "copy back did not duplicate");
+
+    // 6. Promotes image item directly into Studio Library as pinned
+    NSError *libErr = nil;
+    NSString *promotedID = [history saveItemToLibrary:imgItem error:&libErr];
+    CHECK(promotedID.length > 0, "saves clipboard image to Library: %s", libErr.localizedDescription.UTF8String);
+
+    // 7. Enforces maximum items cap and cleans evicted disk files
+    [CSPrefs setInteger:5 forKey:CSClipboardMaxItemsKey];
+    for (int i = 0; i < 8; i++) {
+        [pb clearContents];
+        [pb setString:[NSString stringWithFormat:@"Clip item %d", i] forType:NSPasteboardTypeString];
+        [history recordPasteboard:pb synchronous:YES];
+    }
+    CHECK(history.items.count == 5, "enforces max items cap (count=%lu)", (unsigned long)history.items.count);
+    NSString *oldPayloadPath = [history.storageRoot URLByAppendingPathComponent:imgItem.payloadFilename].path;
+    CHECK(![[NSFileManager defaultManager] fileExistsAtPath:oldPayloadPath], "evicted image payload removed from disk");
+
+    // 8. Enforces retention expiration & deletes expired items
+    CSClipboardItem *first = history.items.firstObject;
+    first.createdAt = [NSDate timeIntervalSinceReferenceDate] - (120.0 * 60.0); // 2 hours old
+    [CSPrefs setInteger:15 forKey:CSClipboardRetentionMinutesKey];
+    NSArray<CSClipboardItem *> *afterExpire = [history items];
+    CHECK(afterExpire.count == 4, "prunes expired item (count=%lu)", (unsigned long)afterExpire.count);
+
+    // 9. Session-only ("Until quit") retention wipes on terminate
+    [CSPrefs setInteger:-1 forKey:CSClipboardRetentionMinutesKey];
+    [history handleAppWillTerminate];
+    CHECK([history items].count == 0, "session retention wipes items on terminate");
+
+    // 10. ClipboardHistoryWindow builds cleanly in Dark & Light modes with zero overlap
+    [CSPrefs setInteger:1440 forKey:CSClipboardRetentionMinutesKey];
+    [CSPrefs setInteger:25 forKey:CSClipboardMaxItemsKey];
+    [pb clearContents];
+    [pb setString:@"UI check item" forType:NSPasteboardTypeString];
+    [history recordPasteboard:pb synchronous:YES];
+    NSAppearance *prev = NSApp.appearance;
+    for (NSAppearanceName name in @[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]) {
+        NSApp.appearance = [NSAppearance appearanceNamed:name];
+        [CSTheme applyAppearancePreference];
+        ClipboardHistoryWindow *win = [[ClipboardHistoryWindow alloc] init];
+        [win reloadItems];
+        NSView *root = win.contentView;
+        NSMutableArray<NSView *> *placed = [NSMutableArray array];
+        for (NSView *sub in root.subviews) {
+            if (sub.hidden || NSHeight(sub.frame) <= 1.5) continue;
+            CHECK(NSMinX(sub.frame) >= -0.5 && NSMaxX(sub.frame) <= NSWidth(root.bounds) + 0.5 &&
+                  NSMinY(sub.frame) >= -0.5 && NSMaxY(sub.frame) <= NSHeight(root.bounds) + 0.5,
+                  "ClipboardHistoryWindow (%s) view outside bounds: %s", name.UTF8String, NSStringFromRect(sub.frame).UTF8String);
+            for (NSView *earlier in placed) {
+                CHECK(!NSIntersectsRect(NSInsetRect(sub.frame, 1, 1), NSInsetRect(earlier.frame, 1, 1)),
+                      "ClipboardHistoryWindow (%s) overlap: %s vs %s", name.UTF8String,
+                      NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(earlier.frame).UTF8String);
+            }
+            [placed addObject:sub];
+        }
+        [win close];
+    }
+    NSApp.appearance = prev;
+    [CSTheme applyAppearancePreference];
+    [history resetForTesting];
     return 0;
 }
 
@@ -2231,7 +2563,7 @@ int main(int argc, const char *argv[]) {
             }
             return argc == 1;
         };
-        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy") || wanted("facecam") || wanted("studio");
+        BOOL touchesShared = wanted("captureflow") || wanted("settings") || wanted("copy") || wanted("facecam") || wanted("studio") || wanted("clipboard");
         if (touchesShared) {
             [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         }
@@ -2251,7 +2583,7 @@ int main(int argc, const char *argv[]) {
             {"draw", RunDrawTest}, {"textedit", RunTextEditTest}, {"copy", RunCopyTest}, {"save", RunSaveTest},
             {"cuts", RunCutTest}, {"export", RunExportTest}, {"videoeditor", RunVideoEditorTest}, {"recorder", RunRecorderTest},
             {"overlay", RunOverlayTest}, {"captureflow", RunCaptureFlowTest}, {"settings", RunSettingsTest},
-            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest}, {"studio", RunStudioTest}, {"uipolish", RunUIPolishTest},
+            {"memory", RunMemoryTest}, {"ocr", RunOCRTest}, {"ocrcancel", RunOCRCancelTest}, {"facecam", RunFaceCamTest}, {"studio", RunStudioTest}, {"clipboard", RunClipboardTest}, {"uipolish", RunUIPolishTest},
         };
         if (argc > 1 && strcmp(argv[1], "live") == 0) {
             int code = RunLiveTest();

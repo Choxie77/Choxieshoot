@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 @optional
 - (void)canvasView:(CanvasView *)canvas didChangeLineWidth:(CGFloat)width;
 - (void)canvasView:(CanvasView *)canvas didChangeSelectedOCRIndexes:(NSIndexSet *)selectedIndexes;
+- (void)canvasView:(CanvasView *)canvas didDoubleClickOCRIndex:(NSUInteger)index;
 - (void)canvasView:(CanvasView *)canvas didResizeCanvasToImage:(NSImage *)image;
 - (void)canvasView:(CanvasView *)canvas didSelectAnnotation:(nullable Annotation *)annotation;
 @end
@@ -58,9 +59,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Interactive OCR overlay state
 @property (nonatomic) BOOL ocrMode;
+@property (nonatomic) BOOL ocrScanning;
 @property (nonatomic, copy, nullable) NSArray<CSTextObservation *> *ocrObservations;
 @property (nonatomic, copy, nullable) NSArray<CSBarcodeObservation *> *ocrBarcodes;
 @property (nonatomic, copy) NSIndexSet *selectedOCRIndexes;
+@property (nonatomic, copy, nullable) NSIndexSet *ocrHighlightedIndexes;
+
+- (void)playOCRRevealAnimation;
+- (void)flashOCRCopiedIndexes:(NSIndexSet *)indexes;
 
 - (BOOL)canUndo;
 - (BOOL)canRedo;

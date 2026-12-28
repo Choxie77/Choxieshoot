@@ -1,4 +1,5 @@
 #import "AppDelegate.h"
+#import "CSClipboardHistory.h"
 #import "CSImageOutput.h"
 #import "CSMediaDevices.h"
 #import "CSNotice.h"
@@ -6,6 +7,7 @@
 #import "CSStudioServer.h"
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
+#import "ClipboardHistoryWindow.h"
 #import "EditorWindow.h"
 #import "FaceCamBubbleWindow.h"
 #import "LauncherWindow.h"
@@ -37,6 +39,7 @@ static OSStatus HandleHotKey(EventHandlerCallRef next, EventRef event, void *con
     NSStatusItem *_statusItem;
     LauncherWindow *_launcher;
     PreferencesWindow *_preferences;
+    ClipboardHistoryWindow *_clipboardWindow;
     NSMutableArray<EditorWindow *> *_editors;
     NSMutableArray<VideoPreviewWindow *> *_videoEditors;
     NSMutableArray<NSWindow *> *_hiddenWindows;
@@ -82,6 +85,7 @@ static BOOL WasOpenedAtLogin(void) {
     [self updateStatusItem];
     [self registerHotKeys];
     [self removeStaleFiles];
+    [[CSClipboardHistory sharedHistory] startMonitoring];
     __weak typeof(self) weakSelf = self;
     _screenObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                                         object:nil
@@ -175,6 +179,7 @@ static BOOL WasOpenedAtLogin(void) {
                 [files removeItemAtURL:url error:nil];
             }
         }
+        [[CSStudioServer sharedServer] cleanExpiredLibrarySessions];
     });
 }
 
@@ -222,6 +227,7 @@ static BOOL WasOpenedAtLogin(void) {
     [_recordingBar dismissAllOverlays];
     [_faceCamWindow dismissAll];
     _faceCamWindow = nil;
+    [[CSClipboardHistory sharedHistory] handleAppWillTerminate];
     [[CSStudioServer sharedServer] stop];
 }
 
@@ -235,7 +241,7 @@ static BOOL WasOpenedAtLogin(void) {
 
 /// Hands memory back once there is nothing left to edit.
 - (void)trimMemoryIfIdle {
-    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil) {
+    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _clipboardWindow == nil) {
         malloc_zone_pressure_relief(NULL, 0);
     }
 }
@@ -284,9 +290,8 @@ static BOOL WasOpenedAtLogin(void) {
     NSMenuItem *open = [self item:@"Edit a Video…" action:@selector(openVideo:) key:@""];
     open.image = [CSTheme symbol:@"film" size:13.0 weight:NSFontWeightRegular];
     [menu addItem:open];
-    NSMenuItem *studio = [self item:@"Open Studio Library…" action:@selector(openStudioLibrary:) key:@""];
-    studio.image = [CSTheme symbol:@"square.grid.2x2" size:13.0 weight:NSFontWeightRegular];
-    [menu addItem:studio];
+    [menu addItem:[self item:@"Open Studio Library…" action:@selector(openStudioLibrary:) hotKey:CSHotKeyActionOpenLibrary symbol:@"square.grid.2x2"]];
+    [menu addItem:[self item:@"Clipboard History…" action:@selector(toggleClipboardHistory:) hotKey:CSHotKeyActionClipboardHistory symbol:@"doc.on.clipboard"]];
 }
 
 - (void)openStudioLibrary:(nullable id)sender {
@@ -450,6 +455,8 @@ static BOOL WasOpenedAtLogin(void) {
         case CSHotKeyActionVideo: [self recordVideo:nil]; break;
         case CSHotKeyActionText: [self captureText:nil]; break;
         case CSHotKeyActionLastArea: [self captureLastArea:nil]; break;
+        case CSHotKeyActionClipboardHistory: [self toggleClipboardHistory:nil]; break;
+        case CSHotKeyActionOpenLibrary: [self openStudioLibrary:nil]; break;
         case CSHotKeyActionCount: break;
     }
 }
@@ -510,6 +517,9 @@ static BOOL WasOpenedAtLogin(void) {
     [windows addObjectsFromArray:_videoEditors];
     if (_preferences != nil) {
         [windows addObject:_preferences];
+    }
+    if (_clipboardWindow != nil) {
+        [windows addObject:_clipboardWindow];
     }
     for (NSWindow *window in windows) {
         if (!window.isVisible) {
@@ -600,7 +610,7 @@ static BOOL WasOpenedAtLogin(void) {
         [[NSSound soundNamed:@"Tink"] play];
     }
     if (result.mode == CSCaptureModeText) {
-        [self copyTextFromImage:result.image];
+        [self copyTextFromImage:result.image screenRect:result.screenRect];
         return;
     }
 
@@ -650,32 +660,15 @@ static BOOL WasOpenedAtLogin(void) {
     [CSNotice showImage:image message:message fileURL:url onOpen:^{ [weakSelf openEditorWithImage:image screenRect:rect]; }];
 }
 
-- (void)copyTextFromImage:(NSImage *)image {
-    [CSNotice showMessage:@"Reading text…"];
-    [TextRecognizer recognizeQuickTextInImage:image completion:^(CSTextRecognitionResult *result, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (error != nil && error.code != NSUserCancelledError) {
-                [CSNotice showMessage:error.localizedDescription ?: @"Could not read text there"];
-                return;
-            }
-            NSString *text = [result.fullText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (text.length == 0) {
-                text = result.barcodes.firstObject.payload;
-            }
-            if (text.length == 0) {
-                [CSNotice showMessage:@"No text found there"];
-                return;
-            }
-            NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-            [pasteboard clearContents];
-            [pasteboard setString:text forType:NSPasteboardTypeString];
-            NSString *preview = [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]].firstObject;
-            if (preview.length > 40) {
-                preview = [[preview substringToIndex:39] stringByAppendingString:@"…"];
-            }
-            [CSNotice showMessage:[NSString stringWithFormat:@"Copied “%@”", preview]];
-        });
-    }];
+- (void)copyTextFromImage:(NSImage *)image screenRect:(NSRect)screenRect {
+    // Open the interactive visual Text Selector right where the user captured so they see
+    // the scanning laser, every detected block with reading-order numbers, live hover previews,
+    // and full formatting/filter controls — while still auto-copying instantly if enabled.
+    [self openEditorWithImage:image screenRect:screenRect];
+    EditorWindow *editor = _editors.lastObject;
+    if (editor != nil) {
+        [editor openTextRecognizerAutoCopy:[CSPrefs boolForKey:CSOCRAutoCopyKey] completion:nil];
+    }
 }
 
 - (void)openEditorWithImage:(NSImage *)image screenRect:(NSRect)rect {
@@ -934,6 +927,53 @@ static BOOL WasOpenedAtLogin(void) {
     [self bringForward:_launcher];
 }
 
+- (void)toggleClipboardHistory:(nullable id)sender {
+    if (_clipboardWindow != nil && _clipboardWindow.isVisible) {
+        [_clipboardWindow close];
+        return;
+    }
+    if (_clipboardWindow == nil) {
+        _clipboardWindow = [[ClipboardHistoryWindow alloc] init];
+        __weak typeof(self) weakSelf = self;
+        _clipboardWindow.onClose = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) self = weakSelf;
+                if (self != nil && !self->_clipboardWindow.isVisible) {
+                    self->_clipboardWindow = nil;
+                    [self trimMemoryIfIdle];
+                }
+            });
+        };
+        _clipboardWindow.onOpenSettings = ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (self != nil) {
+                [self showPreferences:nil];
+                [self->_preferences showTab:3];
+            }
+        };
+        _clipboardWindow.onOpenImageInEditor = ^(NSImage *image, NSString *title) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (self == nil) return;
+            NSRect visible = [self mouseScreen].visibleFrame;
+            NSRect rect = NSMakeRect(floor(NSMidX(visible) - MIN(image.size.width, NSWidth(visible) * 0.7) / 2.0),
+                                     floor(NSMidY(visible) - MIN(image.size.height, NSHeight(visible) * 0.7) / 2.0),
+                                     image.size.width, image.size.height);
+            [self openEditorWithImage:image screenRect:rect];
+        };
+        _clipboardWindow.onOpenVideoInEditor = ^(NSURL *videoURL) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (self == nil) return;
+            [self openVideoEditorWithURL:videoURL screenRect:[self mouseScreen].visibleFrame];
+        };
+        _clipboardWindow.onCopiedItem = ^{
+            [CSNotice showMessage:@"Copied from history"];
+        };
+    }
+    [_clipboardWindow reloadItems];
+    [self bringForward:_clipboardWindow];
+    [_clipboardWindow focusSearchField];
+}
+
 - (void)showPreferences:(nullable id)sender {
     if (_preferences == nil) {
         _preferences = [[PreferencesWindow alloc] initWithDelegate:self];
@@ -1025,6 +1065,13 @@ static BOOL WasOpenedAtLogin(void) {
     [_preferences setFrameOrigin:origin];
     old.onClose = nil;
     dispatch_async(dispatch_get_main_queue(), ^{ [old close]; });
+}
+
+- (void)preferencesClipboardSettingsChanged {
+    [[CSClipboardHistory sharedHistory] applySettings];
+    if (_clipboardWindow != nil && _clipboardWindow.isVisible) {
+        [_clipboardWindow reloadItems];
+    }
 }
 
 @end

@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)captureText:(nullable id)sender;
 - (void)recordVideo:(nullable id)sender;
 - (void)openVideo:(nullable id)sender;
+- (void)openStudioLibrary:(nullable id)sender;
+- (void)toggleClipboardHistory:(nullable id)sender;
 - (void)showLauncher:(nullable id)sender;
 - (void)showPreferences:(nullable id)sender;
 - (void)grantPermission:(nullable id)sender;

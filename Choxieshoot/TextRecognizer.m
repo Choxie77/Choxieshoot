@@ -116,6 +116,184 @@ static BOOL gOCRTaskCancelled = NO;
     return [lines componentsJoinedByString:@"\n"];
 }
 
+- (NSArray<NSString *> *)extractItemsForFilter:(CSOCRExtractFilter)filter fromText:(NSString *)text {
+    if (text.length == 0 || filter == CSOCRExtractFilterAll) {
+        return @[];
+    }
+    NSMutableArray<NSString *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^addUnique)(NSString *) = ^(NSString *raw) {
+        NSString *item = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        while (item.length > 0 && [@".,;:)>" containsString:[item substringFromIndex:item.length - 1]]) {
+            if (filter == CSOCRExtractFilterNumbers && [item hasSuffix:@"."]) break;
+            item = [item substringToIndex:item.length - 1];
+        }
+        if (item.length == 0) return;
+        NSString *key = item.lowercaseString;
+        if (![seen containsObject:key]) {
+            [seen addObject:key];
+            [results addObject:item];
+        }
+    };
+
+    if (filter == CSOCRExtractFilterLinks) {
+        NSDataDetector *det = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
+        [det enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+            NSString *scheme = m.URL.scheme.lowercaseString;
+            if (![scheme isEqualToString:@"mailto"]) {
+                addUnique([text substringWithRange:m.range]);
+            }
+        }];
+        if (results.count == 0) {
+            NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"(?:https?://|www\\.)[^\\s<>\"']+" options:NSRegularExpressionCaseInsensitive error:nil];
+            [rx enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+                addUnique([text substringWithRange:m.range]);
+            }];
+        }
+    } else if (filter == CSOCRExtractFilterEmails) {
+        NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}" options:NSRegularExpressionCaseInsensitive error:nil];
+        [rx enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+            addUnique([text substringWithRange:m.range]);
+        }];
+    } else if (filter == CSOCRExtractFilterNumbers) {
+        NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"(?:[$€£¥#]\\s?)?\\d+(?:[,.:/-]\\d+)*%?" options:0 error:nil];
+        [rx enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+            addUnique([text substringWithRange:m.range]);
+        }];
+    }
+    return results;
+}
+
+- (NSString *)applyCase:(CSOCRCaseTransform)caseTransform toString:(NSString *)text {
+    switch (caseTransform) {
+        case CSOCRCaseTransformLowercase: return text.lowercaseString;
+        case CSOCRCaseTransformUppercase: return text.uppercaseString;
+        case CSOCRCaseTransformTitleCase: return text.capitalizedString;
+        case CSOCRCaseTransformOriginal:
+        default: return text;
+    }
+}
+
+- (NSString *)formattedTextForObservationIndexes:(NSIndexSet *)indexes
+                                          format:(CSOCRFormatMode)format
+                                          filter:(CSOCRExtractFilter)filter
+                                   caseTransform:(CSOCRCaseTransform)caseTransform {
+    if (indexes.count == 0 || self.observations.count == 0) {
+        return @"";
+    }
+    // Build raw visual lines with Y bounds so Paragraphs mode can detect real vertical breaks.
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *lineMinY = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *lineHeights = [NSMutableArray array];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    __block NSInteger curLine = -1;
+    __block CGFloat curMinY = 1.0, curMaxY = 0.0;
+
+    void (^flushLine)(void) = ^{
+        if (parts.count > 0) {
+            [lines addObject:[parts componentsJoinedByString:@" "]];
+            [lineMinY addObject:@(curMinY)];
+            [lineHeights addObject:@(MAX(0.01, curMaxY - curMinY))];
+            [parts removeAllObjects];
+            curMinY = 1.0;
+            curMaxY = 0.0;
+        }
+    };
+
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        if (idx >= self.observations.count) return;
+        CSTextObservation *obs = self.observations[idx];
+        if (obs.text.length == 0) return;
+        if (curLine >= 0 && obs.lineIndex != curLine) {
+            flushLine();
+        }
+        curLine = obs.lineIndex;
+        curMinY = MIN(curMinY, NSMinY(obs.boundingBox));
+        curMaxY = MAX(curMaxY, NSMaxY(obs.boundingBox));
+        [parts addObject:obs.text];
+    }];
+    flushLine();
+
+    NSString *joined = [lines componentsJoinedByString:@"\n"];
+    if (filter != CSOCRExtractFilterAll) {
+        NSArray<NSString *> *extracted = [self extractItemsForFilter:filter fromText:joined];
+        NSString *out = [extracted componentsJoinedByString:(format == CSOCRFormatModeSingleLine ? @" " : @"\n")];
+        return [self applyCase:caseTransform toString:out];
+    }
+
+    NSString *result = joined;
+    if (format == CSOCRFormatModeSingleLine) {
+        NSArray<NSString *> *tokens = [[joined stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+                                       componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSMutableArray<NSString *> *clean = [NSMutableArray array];
+        for (NSString *t in tokens) { if (t.length > 0) [clean addObject:t]; }
+        result = [clean componentsJoinedByString:@" "];
+    } else if (format == CSOCRFormatModeParagraphs && lines.count > 1) {
+        NSArray<NSNumber *> *sortedH = [lineHeights sortedArrayUsingSelector:@selector(compare:)];
+        CGFloat medianH = sortedH[sortedH.count / 2].doubleValue;
+        NSMutableString *buf = [NSMutableString stringWithString:lines[0]];
+        for (NSUInteger i = 1; i < lines.count; i++) {
+            CGFloat prevBottom = lineMinY[i - 1].doubleValue;
+            CGFloat curTop = lineMinY[i].doubleValue + lineHeights[i].doubleValue;
+            CGFloat gap = prevBottom - curTop;
+            if (gap > medianH * 0.85) {
+                [buf appendString:@"\n\n"];
+            } else {
+                [buf appendString:@" "];
+            }
+            [buf appendString:lines[i]];
+        }
+        result = buf;
+    } else if (format == CSOCRFormatModeClean) {
+        NSMutableArray<NSString *> *cleanedLines = [NSMutableArray array];
+        for (NSString *ln in lines) {
+            NSString *s = [ln stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            s = [s stringByReplacingOccurrencesOfString:@"“" withString:@"\""];
+            s = [s stringByReplacingOccurrencesOfString:@"”" withString:@"\""];
+            s = [s stringByReplacingOccurrencesOfString:@"‘" withString:@"'"];
+            s = [s stringByReplacingOccurrencesOfString:@"’" withString:@"'"];
+            s = [s stringByReplacingOccurrencesOfString:@"—" withString:@"-"];
+            s = [s stringByReplacingOccurrencesOfString:@"–" withString:@"-"];
+            // Strip stray OCR leading bullet glyphs.
+            while (s.length > 1 && [@"•·▪︎◦|¦" containsString:[s substringToIndex:1]]) {
+                s = [[s substringFromIndex:1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            }
+            NSRegularExpression *sp = [NSRegularExpression regularExpressionWithPattern:@" {2,}" options:0 error:nil];
+            s = [sp stringByReplacingMatchesInString:s options:0 range:NSMakeRange(0, s.length) withTemplate:@" "];
+            if (s.length > 0) [cleanedLines addObject:s];
+        }
+        result = [cleanedLines componentsJoinedByString:@"\n"];
+    }
+    return [self applyCase:caseTransform toString:result];
+}
+
+- (NSIndexSet *)observationIndexesMatchingQuery:(nullable NSString *)query
+                                         filter:(CSOCRExtractFilter)filter {
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSMutableIndexSet *matches = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < self.observations.count; i++) {
+        NSString *txt = self.observations[i].text ?: @"";
+        BOOL ok = YES;
+        if (trimmed.length > 0) {
+            ok = ([txt rangeOfString:trimmed options:NSCaseInsensitiveSearch].location != NSNotFound);
+        }
+        if (ok && filter != CSOCRExtractFilterAll) {
+            ok = ([self extractItemsForFilter:filter fromText:txt].count > 0);
+        }
+        if (ok) [matches addIndex:i];
+    }
+    return matches;
+}
+
+- (NSUInteger)countForExtractFilter:(CSOCRExtractFilter)filter
+                            indexes:(NSIndexSet *)indexes {
+    if (filter == CSOCRExtractFilterAll || indexes.count == 0) {
+        return 0;
+    }
+    NSString *text = [self textForObservationIndexes:indexes];
+    return [self extractItemsForFilter:filter fromText:text].count;
+}
+
 @end
 
 @implementation TextRecognizer

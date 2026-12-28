@@ -28,6 +28,13 @@ FOUNDATION_EXPORT NSString *const CSShowLauncherKey;
 FOUNDATION_EXPORT NSString *const CSShowMenuBarIconKey;
 FOUNDATION_EXPORT NSString *const CSShowDockIconKey;
 
+// Library & Clipboard History
+FOUNDATION_EXPORT NSString *const CSLibraryRetentionDaysKey;
+FOUNDATION_EXPORT NSString *const CSClipboardEnabledKey;
+FOUNDATION_EXPORT NSString *const CSClipboardRetentionMinutesKey;
+FOUNDATION_EXPORT NSString *const CSClipboardMaxItemsKey;
+FOUNDATION_EXPORT NSString *const CSClipboardImagesOnlyKey;
+
 // Capture
 FOUNDATION_EXPORT NSString *const CSAfterCaptureKey;
 FOUNDATION_EXPORT NSString *const CSCloseAfterCopyKey;
@@ -58,6 +65,11 @@ FOUNDATION_EXPORT NSString *const CSFaceCamBorderKey;
 FOUNDATION_EXPORT NSString *const CSFaceCamMirroredKey;
 FOUNDATION_EXPORT NSString *const CSFaceCamZoomKey;
 FOUNDATION_EXPORT NSString *const CSFaceCamPositionKey;
+
+// OCR / Text Selector
+FOUNDATION_EXPORT NSString *const CSOCRFormatModeKey;
+FOUNDATION_EXPORT NSString *const CSOCRAutoCopyKey;
+FOUNDATION_EXPORT NSString *const CSOCRCloseAfterCopyKey;
 
 /// Typed access to the settings, with every default in one place.
 @interface CSPrefs : NSObject

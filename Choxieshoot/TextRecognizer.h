@@ -53,8 +53,43 @@ NS_ASSUME_NONNULL_BEGIN
                             fullText:(NSString *)fullText
                             barcodes:(NSArray<CSBarcodeObservation *> *)barcodes;
 
+typedef NS_ENUM(NSInteger, CSOCRFormatMode) {
+    CSOCRFormatModeLines = 0,
+    CSOCRFormatModeSingleLine = 1,
+    CSOCRFormatModeParagraphs = 2,
+    CSOCRFormatModeClean = 3
+};
+
+typedef NS_ENUM(NSInteger, CSOCRExtractFilter) {
+    CSOCRExtractFilterAll = 0,
+    CSOCRExtractFilterLinks = 1,
+    CSOCRExtractFilterEmails = 2,
+    CSOCRExtractFilterNumbers = 3
+};
+
+typedef NS_ENUM(NSInteger, CSOCRCaseTransform) {
+    CSOCRCaseTransformOriginal = 0,
+    CSOCRCaseTransformLowercase = 1,
+    CSOCRCaseTransformUppercase = 2,
+    CSOCRCaseTransformTitleCase = 3
+};
+
 /// Joins the observations at `indexes` in reading order, preserving line breaks between visual lines.
 - (NSString *)textForObservationIndexes:(NSIndexSet *)indexes;
+
+/// Formats, filters (Links/Emails/Numbers), and transforms case for the selected observations.
+- (NSString *)formattedTextForObservationIndexes:(NSIndexSet *)indexes
+                                          format:(CSOCRFormatMode)format
+                                          filter:(CSOCRExtractFilter)filter
+                                   caseTransform:(CSOCRCaseTransform)caseTransform;
+
+/// Returns indexes of observations matching the optional search query and/or smart extract filter.
+- (NSIndexSet *)observationIndexesMatchingQuery:(nullable NSString *)query
+                                         filter:(CSOCRExtractFilter)filter;
+
+/// Returns the number of extracted unique items for the given filter within `indexes`.
+- (NSUInteger)countForExtractFilter:(CSOCRExtractFilter)filter
+                            indexes:(NSIndexSet *)indexes;
 
 @end
 

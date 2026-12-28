@@ -28,7 +28,12 @@ static NSString *const kModifiersDefaultsKey = @"CSShortcutModifiers";
 
 + (nullable instancetype)shortcutForAction:(CSHotKeyAction)action {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    CSShortcut *fallback = action == CSHotKeyActionArea ? [self defaultShortcut] : nil;
+    CSShortcut *fallback = nil;
+    if (action == CSHotKeyActionArea) {
+        fallback = [self defaultShortcut];
+    } else if (action == CSHotKeyActionClipboardHistory) {
+        fallback = [self shortcutWithKeyCode:kVK_ANSI_V modifiers:(controlKey | shiftKey)];
+    }
     if ([defaults objectForKey:[self keyCodeNameForAction:action]] == nil) {
         return fallback;
     }
@@ -54,6 +59,8 @@ static NSString *const kModifiersDefaultsKey = @"CSShortcutModifiers";
         case CSHotKeyActionVideo: return @"Record a video";
         case CSHotKeyActionText: return @"Copy text from the screen";
         case CSHotKeyActionLastArea: return @"Capture the last area again";
+        case CSHotKeyActionClipboardHistory: return @"Open clipboard history";
+        case CSHotKeyActionOpenLibrary: return @"Open Studio Library";
         case CSHotKeyActionCount: break;
     }
     return @"";

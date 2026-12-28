@@ -459,10 +459,52 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         _acceptQueue = dispatch_queue_create("com.choxieshoot.studio.accept", DISPATCH_QUEUE_SERIAL);
         _clientQueue = dispatch_queue_create("com.choxieshoot.studio.clients", DISPATCH_QUEUE_CONCURRENT);
         _tokenToSessionID = [NSMutableDictionary dictionary];
-        NSString *dirName = IsTestMode() ? @"choxieshoot-studio-test" : @"Choxieshoot-Studio";
-        _sessionsRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:dirName isDirectory:YES];
+        if (IsTestMode()) {
+            _sessionsRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"choxieshoot-studio-test" isDirectory:YES];
+        } else {
+            NSURL *appSupport = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
+                                                                       inDomains:NSUserDomainMask].firstObject;
+            if (appSupport != nil) {
+                _sessionsRoot = [[appSupport URLByAppendingPathComponent:@"Choxieshoot" isDirectory:YES]
+                                 URLByAppendingPathComponent:@"Library" isDirectory:YES];
+            } else {
+                _sessionsRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Choxieshoot-Studio" isDirectory:YES];
+            }
+            [self migrateLegacyTempSessionsIfNeeded];
+        }
     }
     return self;
+}
+
+- (void)migrateLegacyTempSessionsIfNeeded {
+    NSURL *legacyRoot = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Choxieshoot-Studio" isDirectory:YES];
+    NSURL *targetRoot = _sessionsRoot;
+    if ([legacyRoot.path isEqualToString:targetRoot.path]) {
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:legacyRoot.path]) {
+            return;
+        }
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:legacyRoot.path error:nil];
+        if (entries.count == 0) {
+            return;
+        }
+        [fm createDirectoryAtURL:targetRoot withIntermediateDirectories:YES attributes:nil error:nil];
+        for (NSString *entry in entries) {
+            if ([entry hasPrefix:@"."]) continue;
+            NSURL *src = [legacyRoot URLByAppendingPathComponent:entry isDirectory:YES];
+            NSURL *dst = [targetRoot URLByAppendingPathComponent:entry isDirectory:YES];
+            if (![fm fileExistsAtPath:dst.path]) {
+                if (![fm moveItemAtURL:src toURL:dst error:nil]) {
+                    if ([fm copyItemAtURL:src toURL:dst error:nil]) {
+                        [fm removeItemAtURL:src error:nil];
+                    }
+                }
+            }
+        }
+    });
 }
 
 - (void)dealloc {
@@ -490,19 +532,102 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
 - (void)cleanOldSessions {
     if (IsTestMode()) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSArray<NSURL *> *entries = [fm contentsOfDirectoryAtURL:self->_sessionsRoot
-                                      includingPropertiesForKeys:@[NSURLContentModificationDateKey]
-                                                         options:0
-                                                           error:nil];
-        for (NSURL *url in entries) {
-            NSDate *mod = nil;
-            [url getResourceValue:&mod forKey:NSURLContentModificationDateKey error:nil];
-            if (mod != nil && -mod.timeIntervalSinceNow > 7.0 * 24.0 * 3600.0) {
-                [fm removeItemAtURL:url error:nil];
+        [self cleanExpiredLibrarySessions];
+    });
+}
+
+- (NSUInteger)librarySessionCountAndTotalBytes:(unsigned long long * _Nullable)outBytes {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *dirs = [fm contentsOfDirectoryAtPath:_sessionsRoot.path error:nil];
+    NSUInteger count = 0;
+    unsigned long long total = 0;
+    for (NSString *dirName in dirs) {
+        if ([dirName hasPrefix:@"."]) continue;
+        NSDictionary *meta = [self readMetaForSessionID:dirName];
+        if (meta == nil) continue;
+        NSString *mediaFile = meta[@"mediaFile"];
+        if (mediaFile.length == 0) continue;
+        NSURL *dir = [self sessionDirForID:dirName];
+        NSURL *mediaURL = [dir URLByAppendingPathComponent:mediaFile];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:mediaURL.path error:nil];
+        if (attrs == nil) continue;
+        count++;
+        total += [attrs fileSize];
+    }
+    if (outBytes != NULL) {
+        *outBytes = total;
+    }
+    return count;
+}
+
+- (BOOL)deleteSessionDirectoryForID:(NSString *)sessionID {
+    if (sessionID.length == 0 || [sessionID containsString:@".."] || [sessionID containsString:@"/"]) {
+        return NO;
+    }
+    @synchronized(self) {
+        NSDictionary *meta = [self readMetaForSessionID:sessionID];
+        NSString *tok = meta[@"shareToken"];
+        if (tok != nil) {
+            [_tokenToSessionID removeObjectForKey:tok];
+        }
+        NSURL *dir = [self sessionDirForID:sessionID];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:dir.path]) {
+            return NO;
+        }
+        return [[NSFileManager defaultManager] removeItemAtURL:dir error:nil];
+    }
+}
+
+- (NSUInteger)cleanExpiredLibrarySessions {
+    NSInteger retentionDays = [CSPrefs integerForKey:CSLibraryRetentionDaysKey];
+    if (retentionDays <= 0) {
+        return 0;
+    }
+    NSTimeInterval maxAge = (NSTimeInterval)retentionDays * 86400.0;
+    NSDate *now = [NSDate date];
+    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *dirs = [fm contentsOfDirectoryAtPath:_sessionsRoot.path error:nil];
+    NSUInteger deleted = 0;
+    for (NSString *dirName in dirs) {
+        if ([dirName hasPrefix:@"."]) continue;
+        NSDictionary *meta = [self readMetaForSessionID:dirName];
+        if (meta != nil && [meta[@"pinned"] boolValue]) {
+            continue;
+        }
+        NSDate *refDate = nil;
+        NSString *createdAt = [meta[@"createdAt"] isKindOfClass:[NSString class]] ? meta[@"createdAt"] : nil;
+        if (createdAt.length > 0) {
+            refDate = [iso dateFromString:createdAt];
+        }
+        if (refDate == nil) {
+            NSURL *dir = [self sessionDirForID:dirName];
+            [dir getResourceValue:&refDate forKey:NSURLContentModificationDateKey error:nil];
+        }
+        if (refDate != nil && [now timeIntervalSinceDate:refDate] > maxAge) {
+            if ([self deleteSessionDirectoryForID:dirName]) {
+                deleted++;
             }
         }
-    });
+    }
+    return deleted;
+}
+
+- (NSUInteger)cleanUnpinnedLibrarySessions {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *dirs = [fm contentsOfDirectoryAtPath:_sessionsRoot.path error:nil];
+    NSUInteger deleted = 0;
+    for (NSString *dirName in dirs) {
+        if ([dirName hasPrefix:@"."]) continue;
+        NSDictionary *meta = [self readMetaForSessionID:dirName];
+        if (meta != nil && [meta[@"pinned"] boolValue]) {
+            continue;
+        }
+        if ([self deleteSessionDirectoryForID:dirName]) {
+            deleted++;
+        }
+    }
+    return deleted;
 }
 
 - (BOOL)ensureStartedWithError:(NSError * _Nullable * _Nullable)error {
@@ -659,6 +784,8 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     NSURL *mediaURL = [[self sessionDirForID:sessionID] URLByAppendingPathComponent:meta[@"mediaFile"] ?: @""];
     NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:mediaURL.path error:nil];
     out[@"fileSize"] = attrs[NSFileSize] ?: @0;
+    out[@"pinned"] = @([meta[@"pinned"] boolValue]);
+    out[@"saved"] = @([meta[@"saved"] boolValue]);
     NSArray *chapters = [meta[@"chapters"] isKindOfClass:[NSArray class]] ? meta[@"chapters"] : @[];
     out[@"chapterCount"] = @(chapters.count);
     NSArray *transcript = [meta[@"transcript"] isKindOfClass:[NSArray class]] ? meta[@"transcript"] : @[];
@@ -777,12 +904,11 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     return nil;
 }
 
-- (nullable NSURL *)createPhotoSessionWithImage:(NSImage *)image
-                                          title:(nullable NSString *)title
-                                          error:(NSError * _Nullable * _Nullable)error {
-    if (![self ensureStartedWithError:error]) {
-        return nil;
-    }
+- (nullable NSString *)createPhotoSessionRecordWithImage:(NSImage *)image
+                                                   title:(nullable NSString *)title
+                                                   saved:(BOOL)saved
+                                                  pinned:(BOOL)pinned
+                                                   error:(NSError * _Nullable * _Nullable)error {
     NSUInteger w = 0, h = 0;
     NSData *png = PNGDataFromNSImage(image, &w, &h);
     if (png.length == 0) {
@@ -812,6 +938,8 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         @"duration": @0,
         @"fps": @0,
         @"hasAudio": @NO,
+        @"saved": @(saved),
+        @"pinned": @(pinned),
         @"shareToken": shareToken,
         @"publicURL": [NSNull null],
         @"publicExpiresAt": [NSNull null],
@@ -828,16 +956,40 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         }
         _tokenToSessionID[shareToken] = sessionID;
     }
-    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/studio/%@", self.port, sessionID]];
+    if (saved) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            [self ensureThumbnailForSessionID:sessionID meta:meta];
+        });
+    }
+    return sessionID;
 }
 
-- (nullable NSURL *)createVideoSessionWithURL:(NSURL *)videoURL
-                                        title:(nullable NSString *)title
-                                         edit:(nullable CSVideoEdit *)edit
-                                        error:(NSError * _Nullable * _Nullable)error {
+- (nullable NSURL *)createPhotoSessionWithImage:(NSImage *)image
+                                          title:(nullable NSString *)title
+                                          error:(NSError * _Nullable * _Nullable)error {
     if (![self ensureStartedWithError:error]) {
         return nil;
     }
+    NSString *sessionID = [self createPhotoSessionRecordWithImage:image title:title saved:NO pinned:NO error:error];
+    if (sessionID == nil) {
+        return nil;
+    }
+    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/studio/%@", self.port, sessionID]];
+}
+
+- (nullable NSString *)savePhotoToLibrary:(NSImage *)image
+                                    title:(nullable NSString *)title
+                                   pinned:(BOOL)pinned
+                                    error:(NSError * _Nullable * _Nullable)error {
+    return [self createPhotoSessionRecordWithImage:image title:title saved:YES pinned:pinned error:error];
+}
+
+- (nullable NSString *)createVideoSessionRecordWithURL:(NSURL *)videoURL
+                                                 title:(nullable NSString *)title
+                                                  edit:(nullable CSVideoEdit *)edit
+                                                 saved:(BOOL)saved
+                                                pinned:(BOOL)pinned
+                                                 error:(NSError * _Nullable * _Nullable)error {
     NSFileManager *fm = [NSFileManager defaultManager];
     if (![fm fileExistsAtPath:videoURL.path]) {
         if (error) *error = StudioError(12, @"Video file could not be found.");
@@ -853,7 +1005,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     if (ext.length == 0) ext = @"mp4";
     NSString *mediaFile = [NSString stringWithFormat:@"source.%@", ext];
     NSURL *destURL = [dir URLByAppendingPathComponent:mediaFile];
-    // Try hard link first (instant, zero extra disk space), fall back to copy.
+    // Try hard link first (instant, zero extra disk space, survives temp unlink), fall back to copy.
     if (![fm linkItemAtURL:videoURL toURL:destURL error:nil]) {
         if (![fm copyItemAtURL:videoURL toURL:destURL error:error]) {
             return nil;
@@ -880,6 +1032,8 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         @"duration": @(isfinite(duration) && duration > 0 ? duration : 0.0),
         @"fps": @(round(fps)),
         @"hasAudio": @(hasAudio),
+        @"saved": @(saved),
+        @"pinned": @(pinned),
         @"shareToken": shareToken,
         @"publicURL": [NSNull null],
         @"publicExpiresAt": [NSNull null],
@@ -896,7 +1050,34 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
         }
         _tokenToSessionID[shareToken] = sessionID;
     }
+    if (saved) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            [self ensureThumbnailForSessionID:sessionID meta:meta];
+        });
+    }
+    return sessionID;
+}
+
+- (nullable NSURL *)createVideoSessionWithURL:(NSURL *)videoURL
+                                        title:(nullable NSString *)title
+                                         edit:(nullable CSVideoEdit *)edit
+                                        error:(NSError * _Nullable * _Nullable)error {
+    if (![self ensureStartedWithError:error]) {
+        return nil;
+    }
+    NSString *sessionID = [self createVideoSessionRecordWithURL:videoURL title:title edit:edit saved:NO pinned:NO error:error];
+    if (sessionID == nil) {
+        return nil;
+    }
     return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/studio/%@", self.port, sessionID]];
+}
+
+- (nullable NSString *)saveVideoToLibrary:(NSURL *)videoURL
+                                    title:(nullable NSString *)title
+                                     edit:(nullable CSVideoEdit *)edit
+                                   pinned:(BOOL)pinned
+                                    error:(NSError * _Nullable * _Nullable)error {
+    return [self createVideoSessionRecordWithURL:videoURL title:title edit:edit saved:YES pinned:pinned error:error];
 }
 
 #pragma mark - Static Asset Lookup
@@ -959,7 +1140,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
 
     if ([method isEqualToString:@"OPTIONS"]) {
         SendResponse(fd, 204, @"text/plain", nil, YES, @{
-            @"Access-Control-Allow-Methods": @"GET, HEAD, POST, PATCH, OPTIONS",
+            @"Access-Control-Allow-Methods": @"GET, HEAD, POST, PATCH, DELETE, OPTIONS",
             @"Access-Control-Allow-Headers": @"Content-Type, Range"
         });
         return;
@@ -1121,7 +1302,47 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     // List all Studio sessions
     if ([path isEqualToString:@"/api/sessions"] && ([method isEqualToString:@"GET"] || headOnly)) {
         NSArray<NSDictionary *> *sessions = [self allSessionsSorted];
-        SendJSON(fd, 200, @{@"sessions": sessions, @"count": @(sessions.count)}, headOnly);
+        unsigned long long totalBytes = 0;
+        for (NSDictionary *s in sessions) {
+            totalBytes += [s[@"fileSize"] unsignedLongLongValue];
+        }
+        SendJSON(fd, 200, @{
+            @"sessions": sessions,
+            @"count": @(sessions.count),
+            @"totalBytes": @(totalBytes),
+            @"retentionDays": @([CSPrefs integerForKey:CSLibraryRetentionDaysKey])
+        }, headOnly);
+        return;
+    }
+
+    // Batch delete selected sessions
+    if ([path isEqualToString:@"/api/sessions/batch-delete"] && [method isEqualToString:@"POST"]) {
+        NSDictionary *dict = body.length > 0 ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
+        NSArray *ids = [dict isKindOfClass:[NSDictionary class]] && [dict[@"ids"] isKindOfClass:[NSArray class]] ? dict[@"ids"] : @[];
+        NSUInteger deleted = 0;
+        for (id item in ids) {
+            if ([item isKindOfClass:[NSString class]] && [self deleteSessionDirectoryForID:item]) {
+                deleted++;
+            }
+        }
+        unsigned long long remainingBytes = 0;
+        [self librarySessionCountAndTotalBytes:&remainingBytes];
+        SendJSON(fd, 200, @{@"ok": @YES, @"deleted": @(deleted), @"remainingBytes": @(remainingBytes)}, NO);
+        return;
+    }
+
+    // Cleanup unpinned or expired Library sessions
+    if ([path isEqualToString:@"/api/sessions/cleanup"] && [method isEqualToString:@"POST"]) {
+        NSDictionary *dict = body.length > 0 ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
+        NSString *mode = [dict isKindOfClass:[NSDictionary class]] && [dict[@"mode"] isKindOfClass:[NSString class]]
+            ? [dict[@"mode"] lowercaseString]
+            : @"expired";
+        NSUInteger deleted = [mode isEqualToString:@"unpinned"]
+            ? [self cleanUnpinnedLibrarySessions]
+            : [self cleanExpiredLibrarySessions];
+        unsigned long long remainingBytes = 0;
+        [self librarySessionCountAndTotalBytes:&remainingBytes];
+        SendJSON(fd, 200, @{@"ok": @YES, @"deleted": @(deleted), @"remainingBytes": @(remainingBytes)}, NO);
         return;
     }
 
@@ -1200,13 +1421,7 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
                 return;
             }
             if ([method isEqualToString:@"DELETE"]) {
-                @synchronized(self) {
-                    NSString *tok = meta[@"shareToken"];
-                    if (tok != nil) {
-                        [_tokenToSessionID removeObjectForKey:tok];
-                    }
-                    [[NSFileManager defaultManager] removeItemAtURL:[self sessionDirForID:sessionID] error:nil];
-                }
+                [self deleteSessionDirectoryForID:sessionID];
                 SendJSON(fd, 200, @{@"ok": @YES}, NO);
                 return;
             }
@@ -1223,12 +1438,45 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
                             meta[key] = patch[key];
                         }
                     }
+                    for (NSString *boolKey in @[@"pinned", @"saved"]) {
+                        if (patch[boolKey] != nil && [patch[boolKey] respondsToSelector:@selector(boolValue)]) {
+                            meta[boolKey] = @([patch[boolKey] boolValue]);
+                        }
+                    }
                     [self writeMeta:meta forSessionID:sessionID];
                 }
                 SendJSON(fd, 200, [self enrichedSessionJSON:meta], NO);
                 return;
             }
             SendJSONError(fd, 405, @"Method not allowed.");
+            return;
+        }
+
+        if ([action isEqualToString:@"copy"] && [method isEqualToString:@"POST"]) {
+            NSURL *mediaURL = [self bestShareMediaURLForSessionID:sessionID meta:meta outMime:nil outExt:nil];
+            if (mediaURL == nil) {
+                SendJSONError(fd, 404, @"Media file not found.");
+                return;
+            }
+            BOOL isVideo = [[meta[@"kind"] lowercaseString] isEqualToString:@"video"];
+            __block BOOL ok = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                if (isVideo) {
+                    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                    [pb clearContents];
+                    ok = [pb writeObjects:@[mediaURL]];
+                } else {
+                    NSImage *img = [[NSImage alloc] initWithContentsOfURL:mediaURL];
+                    if (img != nil) {
+                        ok = [CSImageOutput copyImage:img];
+                    }
+                }
+            });
+            if (ok) {
+                SendJSON(fd, 200, @{@"ok": @YES}, NO);
+            } else {
+                SendJSONError(fd, 500, @"Could not copy item to clipboard.");
+            }
             return;
         }
 

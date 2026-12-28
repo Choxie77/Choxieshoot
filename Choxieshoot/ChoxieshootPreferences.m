@@ -5,6 +5,12 @@ NSString *const CSShowLauncherKey = @"CSShowLauncher";
 NSString *const CSShowMenuBarIconKey = @"CSShowMenuBarIcon";
 NSString *const CSShowDockIconKey = @"CSShowDockIcon";
 
+NSString *const CSLibraryRetentionDaysKey = @"CSLibraryRetentionDays";
+NSString *const CSClipboardEnabledKey = @"CSClipboardEnabled";
+NSString *const CSClipboardRetentionMinutesKey = @"CSClipboardRetentionMinutes";
+NSString *const CSClipboardMaxItemsKey = @"CSClipboardMaxItems";
+NSString *const CSClipboardImagesOnlyKey = @"CSClipboardImagesOnly";
+
 NSString *const CSAfterCaptureKey = @"CSAfterCapture";
 NSString *const CSCloseAfterCopyKey = @"CSCloseAfterCopy";
 NSString *const CSKeepOnTopKey = @"CSKeepOnTop";
@@ -34,6 +40,10 @@ NSString *const CSFaceCamMirroredKey = @"CSFaceCamMirrored";
 NSString *const CSFaceCamZoomKey = @"CSFaceCamZoom";
 NSString *const CSFaceCamPositionKey = @"CSFaceCamPosition";
 
+NSString *const CSOCRFormatModeKey = @"CSOCRFormatMode";
+NSString *const CSOCRAutoCopyKey = @"CSOCRAutoCopy";
+NSString *const CSOCRCloseAfterCopyKey = @"CSOCRCloseAfterCopy";
+
 @implementation CSPrefs
 
 + (void)initialize {
@@ -45,6 +55,11 @@ NSString *const CSFaceCamPositionKey = @"CSFaceCamPosition";
         CSShowLauncherKey: @YES,
         CSShowMenuBarIconKey: @YES,
         CSShowDockIconKey: @NO,
+        CSLibraryRetentionDaysKey: @30,
+        CSClipboardEnabledKey: @YES,
+        CSClipboardRetentionMinutesKey: @1440,
+        CSClipboardMaxItemsKey: @25,
+        CSClipboardImagesOnlyKey: @NO,
         CSAfterCaptureKey: @(CSAfterCaptureEdit),
         CSCloseAfterCopyKey: @NO,
         CSKeepOnTopKey: @YES,
@@ -69,7 +84,10 @@ NSString *const CSFaceCamPositionKey = @"CSFaceCamPosition";
         CSFaceCamBorderKey: @1,
         CSFaceCamMirroredKey: @YES,
         CSFaceCamZoomKey: @1.0,
-        CSFaceCamPositionKey: @""
+        CSFaceCamPositionKey: @"",
+        CSOCRFormatModeKey: @0,
+        CSOCRAutoCopyKey: @YES,
+        CSOCRCloseAfterCopyKey: @NO
     }];
 }
 

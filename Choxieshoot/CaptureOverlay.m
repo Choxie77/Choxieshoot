@@ -257,6 +257,8 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     CALayer *_backdrop;
     CALayer *_dim[4];
     CALayer *_outline;
+    CALayer *_textTintLayer;
+    CAShapeLayer *_textCornersLayer;
     CSOverlayBar *_bar;
     CSOverlayLabel *_hint;
     CSOverlayLabel *_size;
@@ -285,9 +287,22 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
             _dim[i].backgroundColor = dim;
             [self.layer addSublayer:_dim[i]];
         }
+        _textTintLayer = [CALayer layer];
+        _textTintLayer.backgroundColor = [NSColor colorWithSRGBRed:0.125 green:0.796 blue:0.702 alpha:0.09].CGColor;
+        _textTintLayer.hidden = YES;
+        [self.layer addSublayer:_textTintLayer];
+
         _outline = [CALayer layer];
         _outline.borderWidth = 2.0;
         [self.layer addSublayer:_outline];
+
+        _textCornersLayer = [CAShapeLayer layer];
+        _textCornersLayer.fillColor = nil;
+        _textCornersLayer.lineWidth = 3.0;
+        _textCornersLayer.lineCap = kCALineCapRound;
+        _textCornersLayer.lineJoin = kCALineJoinRound;
+        _textCornersLayer.hidden = YES;
+        [self.layer addSublayer:_textCornersLayer];
 
         _hint = [[CSOverlayLabel alloc] initWithFrame:NSZeroRect];
         _size = [[CSOverlayLabel alloc] initWithFrame:NSZeroRect];
@@ -368,11 +383,41 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _dim[1].frame = hasBox ? CGRectMake(0, 0, w, NSMinY(box)) : CGRectZero;
     _dim[2].frame = hasBox ? CGRectMake(0, NSMinY(box), NSMinX(box), NSHeight(box)) : CGRectZero;
     _dim[3].frame = hasBox ? CGRectMake(NSMaxX(box), NSMinY(box), w - NSMaxX(box), NSHeight(box)) : CGRectZero;
+    BOOL isText = (overlay.mode == CSCaptureModeText);
     _outline.hidden = !hasBox;
     _outline.frame = NSInsetRect(box, -2.0, -2.0);
+    _outline.borderWidth = isText ? 1.25 : 2.0;
+    _textTintLayer.hidden = !(hasBox && isText);
+    _textTintLayer.frame = box;
+    _textCornersLayer.hidden = !(hasBox && isText);
     [CSTheme drawForView:_bar block:^{
-        self->_outline.borderColor = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]).CGColor;
+        NSColor *accent = (overlay.mode == CSCaptureModeVideo ? [CSTheme videoAccent] : [CSTheme accent]);
+        self->_outline.borderColor = (isText ? [accent colorWithAlphaComponent:0.55] : accent).CGColor;
+        self->_textCornersLayer.strokeColor = accent.CGColor;
     }];
+    if (hasBox && isText) {
+        NSRect r = NSInsetRect(box, -2.5, -2.5);
+        CGFloat arm = MIN(16.0, MIN(NSWidth(r), NSHeight(r)) * 0.35);
+        CGMutablePathRef path = CGPathCreateMutable();
+        // Bottom-left
+        CGPathMoveToPoint(path, NULL, NSMinX(r), NSMinY(r) + arm);
+        CGPathAddLineToPoint(path, NULL, NSMinX(r), NSMinY(r));
+        CGPathAddLineToPoint(path, NULL, NSMinX(r) + arm, NSMinY(r));
+        // Bottom-right
+        CGPathMoveToPoint(path, NULL, NSMaxX(r) - arm, NSMinY(r));
+        CGPathAddLineToPoint(path, NULL, NSMaxX(r), NSMinY(r));
+        CGPathAddLineToPoint(path, NULL, NSMaxX(r), NSMinY(r) + arm);
+        // Top-left
+        CGPathMoveToPoint(path, NULL, NSMinX(r), NSMaxY(r) - arm);
+        CGPathAddLineToPoint(path, NULL, NSMinX(r), NSMaxY(r));
+        CGPathAddLineToPoint(path, NULL, NSMinX(r) + arm, NSMaxY(r));
+        // Top-right
+        CGPathMoveToPoint(path, NULL, NSMaxX(r) - arm, NSMaxY(r));
+        CGPathAddLineToPoint(path, NULL, NSMaxX(r), NSMaxY(r));
+        CGPathAddLineToPoint(path, NULL, NSMaxX(r), NSMaxY(r) - arm);
+        _textCornersLayer.path = path;
+        CGPathRelease(path);
+    }
     [CATransaction commit];
 
     BOOL hideBar = !isMouseHere || _dragged;
@@ -396,7 +441,9 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     _size.hidden = !hasBox;
     if (hasBox) {
         CGFloat scale = self.window.backingScaleFactor;
-        _size.text = [NSString stringWithFormat:@"%.0f × %.0f", round(NSWidth(box) * scale), round(NSHeight(box) * scale)];
+        _size.text = isText
+            ? [NSString stringWithFormat:@"TEXT SCAN · %.0f × %.0f", round(NSWidth(box) * scale), round(NSHeight(box) * scale)]
+            : [NSString stringWithFormat:@"%.0f × %.0f", round(NSWidth(box) * scale), round(NSHeight(box) * scale)];
         CGFloat y = NSMaxY(box) + 8.0;
         if (y + 24.0 > h) {
             y = NSMinY(box) - 32.0 >= 0.0 ? NSMinY(box) - 32.0 : NSMaxY(box) - 32.0;

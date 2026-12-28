@@ -29,6 +29,28 @@ NS_ASSUME_NONNULL_BEGIN
                                          edit:(nullable CSVideoEdit *)edit
                                         error:(NSError * _Nullable * _Nullable)error;
 
+/// Saves a photo directly into the persistent Library without starting the HTTP server. Returns session ID.
+- (nullable NSString *)savePhotoToLibrary:(NSImage *)image
+                                    title:(nullable NSString *)title
+                                   pinned:(BOOL)pinned
+                                    error:(NSError * _Nullable * _Nullable)error;
+
+/// Saves a video directly into the persistent Library without starting the HTTP server. Returns session ID.
+- (nullable NSString *)saveVideoToLibrary:(NSURL *)videoURL
+                                    title:(nullable NSString *)title
+                                     edit:(nullable CSVideoEdit *)edit
+                                   pinned:(BOOL)pinned
+                                    error:(NSError * _Nullable * _Nullable)error;
+
+/// Counts valid sessions in the Library and optionally returns their total disk size in bytes.
+- (NSUInteger)librarySessionCountAndTotalBytes:(unsigned long long * _Nullable)outBytes;
+
+/// Deletes unpinned Library sessions older than CSLibraryRetentionDaysKey (0 = never).
+- (NSUInteger)cleanExpiredLibrarySessions;
+
+/// Deletes all unpinned Library sessions.
+- (NSUInteger)cleanUnpinnedLibrarySessions;
+
 /// Returns the random read-only share token used by /view/<shareToken>.
 - (nullable NSString *)shareTokenForSessionID:(NSString *)sessionID;
 

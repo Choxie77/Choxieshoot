@@ -38,7 +38,9 @@ static const CGFloat kMinContentWidth = 720.0;
 @property (nonatomic, strong) NSTextField *headerTitleLabel;
 @property (nonatomic, strong) NSTextField *headerSizeLabel;
 @property (nonatomic, strong) NSView *headerBorder;
+@property (nonatomic, strong) NSButton *headerLibraryButton;
 @property (nonatomic, strong) NSButton *headerPinButton;
+@property (nonatomic) BOOL savedToLibrary;
 @property (nonatomic, strong) CanvasView *canvasView;
 @property (nonatomic, strong) ToolbarView *toolbarView;
 @property (nonatomic, strong, nullable) CSPopupPanel *popupPanel;
@@ -147,6 +149,12 @@ static const CGFloat kMinContentWidth = 720.0;
     self.headerSizeLabel.textColor = [CSTheme mutedText];
     [self.headerBar addSubview:self.headerSizeLabel];
 
+    self.headerLibraryButton = [self headerButtonWithTitle:@"Save to Library"
+                                                    symbol:@"bookmark"
+                                                   tooltip:@"Save to Library (⌘L)"
+                                                    action:@selector(saveToLibrary:)];
+    [self.headerBar addSubview:self.headerLibraryButton];
+
     self.headerPinButton = [self headerButtonWithTitle:@"Pin"
                                                 symbol:@"pin"
                                                tooltip:@"Keep Window on Top"
@@ -156,6 +164,10 @@ static const CGFloat kMinContentWidth = 720.0;
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
+    [tips registerView:self.headerLibraryButton
+                 title:@"Save to Library"
+              shortcut:@"⌘L"
+           explanation:@"Saves this screenshot to your Choxieshoot Library without opening the browser."];
     [tips registerView:self.headerPinButton
                  title:@"Pin on Top"
               shortcut:nil
@@ -360,7 +372,7 @@ static const CGFloat kMinContentWidth = 720.0;
 
 - (TextRecognizerView *)ensureTextRecognizerView {
     if (_textRecognizerView == nil) {
-        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 310.0, 220.0)];
+        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
         _textRecognizerView.delegate = self;
         _textRecognizerView.hidden = YES;
     }
@@ -402,7 +414,31 @@ static const CGFloat kMinContentWidth = 720.0;
         ? [NSString stringWithFormat:@"%zu × %zu", CGImageGetWidth(pixels), CGImageGetHeight(pixels)] : @"";
     CGFloat rightX = contentWidth - 12.0;
     self.headerPinButton.frame = NSMakeRect(rightX - 24.0, floor(midY - 12.0), 24.0, 24.0);
-    self.headerSizeLabel.frame = NSMakeRect(160.0, floor(midY - 8.0), MAX(60.0, NSMinX(self.headerPinButton.frame) - 172.0), 16.0);
+    self.headerLibraryButton.frame = NSMakeRect(rightX - 54.0, floor(midY - 12.0), 24.0, 24.0);
+    self.headerSizeLabel.frame = NSMakeRect(160.0, floor(midY - 8.0), MAX(60.0, NSMinX(self.headerLibraryButton.frame) - 172.0), 16.0);
+}
+
+- (void)saveToLibrary:(nullable id)sender {
+    [self.canvasView commitTextEditorIfNeeded];
+    NSImage *image = [self.canvasView renderCompositeImage];
+    if (image == nil) {
+        [self showToast:@"Could not render screenshot" duration:2.0];
+        return;
+    }
+    NSError *error = nil;
+    NSString *title = self.title.length > 0 && ![self.title isEqualToString:@"Choxieshoot Screenshot"]
+        ? self.title
+        : @"Screenshot";
+    NSString *sessionID = [[CSStudioServer sharedServer] savePhotoToLibrary:image title:title pinned:YES error:&error];
+    if (sessionID == nil) {
+        [self showError:error.localizedDescription ?: @"Could not save to Library."];
+        return;
+    }
+    self.savedToLibrary = YES;
+    self.headerLibraryButton.image = [CSTheme symbol:@"bookmark.fill" size:12.0 weight:NSFontWeightMedium];
+    self.headerLibraryButton.contentTintColor = [CSTheme accent];
+    self.headerLibraryButton.layer.backgroundColor = [CSTheme selectedToolBackground].CGColor;
+    [self showToast:@"Saved to Library" duration:1.8];
 }
 
 - (void)openInBrowserStudio:(nullable id)sender {
@@ -613,6 +649,10 @@ static const CGFloat kMinContentWidth = 720.0;
         }
         if ([key isEqualToString:@"b"] && !shift) {
             [self openInBrowserStudio:nil];
+            return YES;
+        }
+        if ([key isEqualToString:@"l"] && !shift) {
+            [self saveToLibrary:nil];
             return YES;
         }
         if ([key isEqualToString:@"m"] && !shift) {
@@ -832,6 +872,7 @@ static const CGFloat kMinContentWidth = 720.0;
         return;
     }
     self.ocrInProgress = NO;
+    self.canvasView.ocrScanning = NO;
     [TextRecognizer cancelActiveRecognition];
     [self.toolbarView setOCRBusy:NO];
     [self showToast:@"Text recognition cancelled" duration:1.5];
@@ -851,6 +892,8 @@ static const CGFloat kMinContentWidth = 720.0;
 
 - (void)closeTextRecognizer {
     self.canvasView.ocrMode = NO;
+    self.canvasView.ocrScanning = NO;
+    self.canvasView.ocrHighlightedIndexes = nil;
     if (self.activePopupView == _textRecognizerView) {
         [self hidePopupPanel];
     } else {
@@ -861,37 +904,67 @@ static const CGFloat kMinContentWidth = 720.0;
 }
 
 - (void)presentOCRResult:(CSTextRecognitionResult *)result {
+    [self presentOCRResult:result autoCopy:NO];
+}
+
+- (void)presentOCRResult:(CSTextRecognitionResult *)result autoCopy:(BOOL)autoCopy {
     self.ocrResult = result;
     NSIndexSet *allIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, result.observations.count)];
     self.canvasView.ocrObservations = result.observations;
     self.canvasView.ocrBarcodes = result.barcodes;
     self.canvasView.selectedOCRIndexes = allIndexes;
+    self.canvasView.ocrHighlightedIndexes = nil;
     self.canvasView.ocrMode = YES;
+    [self.canvasView playOCRRevealAnimation];
     [self.toolbarView setOCRActive:YES];
 
     TextRecognizerView *ocrView = [self ensureTextRecognizerView];
     [ocrView updateWithResult:result selectedIndexes:allIndexes];
-    [self showPopupView:ocrView preferredSize:NSMakeSize(310.0, 220.0)];
+    [self showPopupView:ocrView preferredSize:NSMakeSize(352.0, 366.0)];
+
+    if (autoCopy) {
+        NSString *toCopy = [ocrView effectiveTextToCopy];
+        if (toCopy.length == 0 && result.barcodes.count > 0) {
+            toCopy = result.barcodes.firstObject.payload ?: @"";
+        }
+        if (toCopy.length > 0) {
+            NSPasteboard *pb = [NSPasteboard generalPasteboard];
+            [pb clearContents];
+            [pb setString:toCopy forType:NSPasteboardTypeString];
+            [self.canvasView flashOCRCopiedIndexes:allIndexes];
+            [self showToast:[NSString stringWithFormat:@"Copied %lu %@ (%lu chars) — refine or press Esc",
+                             (unsigned long)result.observations.count,
+                             result.observations.count == 1 ? @"block" : @"blocks",
+                             (unsigned long)toCopy.length]
+                   duration:3.2];
+            return;
+        }
+    }
+
     if (result.barcodes.count > 0 && result.observations.count > 0) {
-        [self showToast:[NSString stringWithFormat:@"Found %lu text %@ & %lu QR/barcode — select and press Copy",
+        [self showToast:[NSString stringWithFormat:@"Found %lu text %@ & %lu QR/barcode — click to pick or double-click a line",
                          (unsigned long)result.observations.count,
                          result.observations.count == 1 ? @"block" : @"blocks",
                          (unsigned long)result.barcodes.count]
-               duration:2.8];
+               duration:3.0];
     } else if (result.barcodes.count > 0) {
         [self showToast:[NSString stringWithFormat:@"Found %lu QR/barcode: %@",
                          (unsigned long)result.barcodes.count,
                          result.barcodes.firstObject.payload]
-               duration:2.8];
+               duration:3.0];
     } else {
-        [self showToast:[NSString stringWithFormat:@"Found %lu text %@ — select what you need and press Copy",
+        [self showToast:[NSString stringWithFormat:@"Found %lu text %@ — click blocks, filter, or double-click to copy",
                          (unsigned long)result.observations.count,
                          result.observations.count == 1 ? @"block" : @"blocks"]
-               duration:2.6];
+               duration:2.8];
     }
 }
 
 - (void)openTextRecognizerWithCompletion:(nullable void (^)(BOOL foundText))completion {
+    [self openTextRecognizerAutoCopy:NO completion:completion];
+}
+
+- (void)openTextRecognizerAutoCopy:(BOOL)autoCopy completion:(nullable void (^)(BOOL foundText))completion {
     [self.canvasView commitTextEditorIfNeeded];
     if (self.ocrInProgress) {
         return;
@@ -904,12 +977,13 @@ static const CGFloat kMinContentWidth = 720.0;
         return;
     }
 
-    NSTimeInterval minLoadingDuration = (completion != nil) ? 0.16 : 0.48;
+    NSTimeInterval minLoadingDuration = (completion != nil) ? 0.16 : 0.42;
     NSTimeInterval startedAt = [NSDate timeIntervalSinceReferenceDate];
 
     self.ocrInProgress = YES;
+    self.canvasView.ocrScanning = YES;
     [self.toolbarView setOCRBusy:YES];
-    [self showToast:@"Recognizing text & QR codes…" duration:8.0];
+    [self showToast:@"Scanning text & QR codes…" duration:8.0];
 
     __weak typeof(self) weakSelf = self;
     void (^finishRecognition)(CSTextRecognitionResult * _Nullable, NSError * _Nullable) = ^(CSTextRecognitionResult * _Nullable result, NSError * _Nullable error) {
@@ -921,6 +995,7 @@ static const CGFloat kMinContentWidth = 720.0;
                 return;
             }
             strongSelf.ocrInProgress = NO;
+            strongSelf.canvasView.ocrScanning = NO;
             [strongSelf.toolbarView setOCRBusy:NO];
 
             if (error != nil) {
@@ -939,7 +1014,7 @@ static const CGFloat kMinContentWidth = 720.0;
                 }
                 return;
             }
-            [strongSelf presentOCRResult:result];
+            [strongSelf presentOCRResult:result autoCopy:autoCopy];
             if (completion != nil) {
                 completion(YES);
             }
@@ -1114,6 +1189,23 @@ static const CGFloat kMinContentWidth = 720.0;
     [_textRecognizerView updateSelectedIndexes:selectedIndexes];
 }
 
+- (void)canvasView:(CanvasView *)canvas didDoubleClickOCRIndex:(NSUInteger)index {
+    if (index >= self.ocrResult.observations.count) return;
+    NSIndexSet *one = [NSIndexSet indexSetWithIndex:index];
+    TextRecognizerView *tv = [self ensureTextRecognizerView];
+    NSString *text = [self.ocrResult formattedTextForObservationIndexes:one
+                                                                 format:tv.formatMode
+                                                                 filter:tv.extractFilter
+                                                          caseTransform:tv.caseTransform];
+    if (text.length == 0) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:text forType:NSPasteboardTypeString];
+    [self.canvasView flashOCRCopiedIndexes:one];
+    NSString *preview = text.length > 36 ? [[text substringToIndex:35] stringByAppendingString:@"…"] : text;
+    [self showToast:[NSString stringWithFormat:@"Copied “%@”", preview] duration:2.2];
+}
+
 - (void)canvasView:(CanvasView *)canvas didResizeCanvasToImage:(NSImage *)image {
     self.screenshot = image;
     self.ocrResult = nil;
@@ -1156,6 +1248,36 @@ static const CGFloat kMinContentWidth = 720.0;
 - (void)textRecognizerView:(TextRecognizerView *)view didCopyText:(NSString *)text {
     [self showToast:[NSString stringWithFormat:@"Copied %lu characters", (unsigned long)text.length]
            duration:2.0];
+}
+
+- (void)textRecognizerView:(TextRecognizerView *)view didCopyBlockIndexes:(NSIndexSet *)indexes appended:(BOOL)appended {
+    [self.canvasView flashOCRCopiedIndexes:indexes];
+    if (appended) {
+        [self showToast:@"Appended to clipboard!" duration:2.0];
+        return;
+    }
+    if ([CSPrefs boolForKey:CSOCRCloseAfterCopyKey] && getenv("CS_TEST_MODE") == NULL) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.36 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf close];
+        });
+    }
+}
+
+- (void)textRecognizerView:(TextRecognizerView *)view didHighlightMatchingIndexes:(nullable NSIndexSet *)indexes {
+    self.canvasView.ocrHighlightedIndexes = indexes;
+}
+
+- (void)textRecognizerViewDidRequestInvertBlocks:(TextRecognizerView *)view {
+    NSUInteger count = self.ocrResult.observations.count;
+    NSMutableIndexSet *inv = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < count; i++) {
+        if (![self.canvasView.selectedOCRIndexes containsIndex:i]) {
+            [inv addIndex:i];
+        }
+    }
+    self.canvasView.selectedOCRIndexes = inv;
+    [self.textRecognizerView updateSelectedIndexes:inv];
 }
 
 - (void)textRecognizerViewDidRequestSelectAllBlocks:(TextRecognizerView *)view {

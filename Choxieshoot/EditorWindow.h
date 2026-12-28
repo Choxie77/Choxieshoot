@@ -24,6 +24,8 @@ typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 - (void)showToast:(NSString *)message duration:(NSTimeInterval)duration;
 /// Puts the finished picture on the clipboard and closes, ready to paste where you were.
 - (void)copyAndClose;
+/// Saves this screenshot directly to the persistent Library without opening the browser.
+- (void)saveToLibrary:(nullable id)sender;
 /// Opens this screenshot in the local Browser Studio (Photo adjustments, layers, mockups, share links).
 - (void)openInBrowserStudio:(nullable id)sender;
 
@@ -33,6 +35,7 @@ typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 /// Exposed for automated tests; equivalent to pressing the toolbar buttons.
 - (void)openTextRecognizerForTesting;
 - (void)openTextRecognizerWithCompletion:(nullable void (^)(BOOL foundText))completion;
+- (void)openTextRecognizerAutoCopy:(BOOL)autoCopy completion:(nullable void (^)(BOOL foundText))completion;
 - (BOOL)isOCRBusyForTesting;
 - (void)cancelTextRecognition;
 - (void)toggleTextRecognizer;

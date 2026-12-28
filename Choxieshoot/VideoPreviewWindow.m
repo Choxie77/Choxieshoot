@@ -137,7 +137,7 @@ static NSString *Clock(NSTimeInterval seconds) {
     CSSegments *_aspectSegments;
     NSTextField *_cropSizeLabel;
     CSButton *_cropResetButton, *_cropDoneButton;
-    CSButton *_newButton, *_openButton, *_studioButton, *_frameButton, *_gifButton, *_copyButton, *_saveButton;
+    CSButton *_newButton, *_openButton, *_libraryButton, *_studioButton, *_frameButton, *_gifButton, *_copyButton, *_saveButton;
 
     AVAssetExportSession *_session;
     void (^_cancelGif)(void);
@@ -330,6 +330,9 @@ static NSString *Clock(NSTimeInterval seconds) {
                         about:@"New recording" shortcut:@"⌘N" explanation:@"Closes this video and picks a new area to record."];
     _openButton = [self button:@"Open…" symbol:nil kind:CSButtonKindGhost action:@selector(openVideo:)
                          about:@"Open a video" shortcut:@"⌘O" explanation:@"Edits an MP4 or MOV from your Mac. You can also drop a file on this window."];
+    _libraryButton = [self button:nil symbol:@"bookmark" kind:CSButtonKindPlain action:@selector(saveToLibrary:)
+                            about:@"Save to Library" shortcut:@"⌘L"
+                      explanation:@"Saves this video to your Choxieshoot Library without opening the browser."];
     _studioButton = [self button:@"Open Studio" symbol:@"slider.horizontal.3" kind:CSButtonKindStudio action:@selector(openInBrowserStudio:)
                            about:@"Open in Browser Studio" shortcut:@"⌘B"
                      explanation:@"Opens motion-blur zooms, studio backdrops, cinematic looks, transcription, captions, silence cuts, and share links in your browser."];
@@ -343,7 +346,7 @@ static NSString *Clock(NSTimeInterval seconds) {
                          about:@"Copy the video" shortcut:@"⌘C" explanation:@"Exports if needed, then puts the video file on the clipboard, ready to paste into a chat."];
     _saveButton = [self button:@"Save" symbol:@"square.and.arrow.down" kind:CSButtonKindPrimary action:@selector(saveClicked:)
                          about:@"Save as MP4" shortcut:@"⌘S" explanation:@"Exports the edited video to a file."];
-    for (NSView *view in @[_newButton, _openButton, _studioButton, _frameButton, _gifButton, _copyButton, _saveButton]) {
+    for (NSView *view in @[_newButton, _openButton, _libraryButton, _studioButton, _frameButton, _gifButton, _copyButton, _saveButton]) {
         [_footer addSubview:view];
     }
     [self layoutControls];
@@ -394,7 +397,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     PlaceRow(finish, w - kMargin - RowWidth(finish, 6.0), mid, 6.0);
 
     PlaceRow(@[_newButton, _openButton], kMargin - 6.0, kFooter / 2.0, 2.0);
-    NSArray *output = @[_studioButton, _frameButton, _gifButton, _copyButton, _saveButton];
+    NSArray *output = @[_libraryButton, _studioButton, _frameButton, _gifButton, _copyButton, _saveButton];
     PlaceRow(output, w - kMargin - RowWidth(output, 6.0), kFooter / 2.0, 6.0);
 }
 
@@ -424,6 +427,8 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     _speed = 1.0;
     _volume = 1.0;
     _muted = NO;
+    _libraryButton.active = NO;
+    _libraryButton.symbolName = @"bookmark";
     [_undo removeAllObjects];
     [_redo removeAllObjects];
 
@@ -966,6 +971,29 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
     }];
 }
 
+- (void)saveToLibrary:(nullable id)sender {
+    [self pause];
+    if (_videoURL == nil) {
+        [self toast:@"No video loaded"];
+        return;
+    }
+    NSString *name = self.isUnsavedRecording ? @"New Recording" : (_savedURL ?: _videoURL).lastPathComponent.stringByDeletingPathExtension;
+    NSError *error = nil;
+    NSString *sessionID = [[CSStudioServer sharedServer] saveVideoToLibrary:_videoURL title:name edit:self.edit pinned:YES error:&error];
+    if (sessionID == nil) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Could not save to Library";
+        alert.informativeText = error.localizedDescription ?: @"The video could not be saved.";
+        [alert beginSheetModalForWindow:self completionHandler:nil];
+        return;
+    }
+    self.isUnsavedRecording = NO;
+    _libraryButton.active = YES;
+    _libraryButton.symbolName = @"bookmark.fill";
+    [self refresh];
+    [self toast:@"Saved to Library"];
+}
+
 - (void)openInBrowserStudio:(nullable id)sender {
     [self pause];
     if (_videoURL == nil) {
@@ -1126,7 +1154,7 @@ static CGFloat RowWidth(NSArray<NSView *> *views, CGFloat gap) {
         NSString *key = event.charactersIgnoringModifiers.lowercaseString;
         NSDictionary<NSString *, NSString *> *actions = shift
             ? @{@"z": @"redo:", @"c": @"copyFrame:"}
-            : @{@"z": @"undo:", @"c": @"copyClicked:", @"s": @"saveClicked:", @"g": @"gifClicked:", @"o": @"openVideo:",
+            : @{@"z": @"undo:", @"c": @"copyClicked:", @"s": @"saveClicked:", @"l": @"saveToLibrary:", @"g": @"gifClicked:", @"o": @"openVideo:",
                 @"n": @"newRecording:", @"b": @"openInBrowserStudio:", @"w": @"performClose:", @"m": @"performMiniaturize:"};
         NSString *action = actions[key];
         if (action != nil) {

@@ -9,7 +9,9 @@ typedef NS_ENUM(NSInteger, CSHotKeyAction) {
     CSHotKeyActionVideo = 2,
     CSHotKeyActionText = 3,
     CSHotKeyActionLastArea = 4,
-    CSHotKeyActionCount = 5
+    CSHotKeyActionClipboardHistory = 5,
+    CSHotKeyActionOpenLibrary = 6,
+    CSHotKeyActionCount = 7
 };
 
 /// A global shortcut (virtual key code + Carbon modifier mask).

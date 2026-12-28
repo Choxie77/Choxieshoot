@@ -2426,6 +2426,93 @@ textarea:focus-visible {
   outline: none;
 }
 
+/* Library Management Bar & Selection States */
+.library-manage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-default);
+}
+
+.manage-bar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.manage-count {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  padding-right: 4px;
+}
+
+.manage-danger-btn {
+  background-color: var(--danger-soft);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+.media-card.is-selected .media-thumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm);
+}
+
+.media-select-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background-color: var(--bg-media-badge);
+  border: 1.5px solid var(--bg-media-rim);
+  color: var(--text-on-accent);
+  display: grid;
+  place-items: center;
+  z-index: 3;
+}
+
+.media-select-check.is-checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.media-saved-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-media-badge);
+  border: 1px solid var(--accent-border);
+  color: var(--photo-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+.card-action-btn.is-pinned {
+  color: var(--photo-accent);
+  border-color: var(--accent-border);
+}
+
+.btn.is-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mode-switch.has-indicator::before,
   .inspector-tabs.has-indicator::before,

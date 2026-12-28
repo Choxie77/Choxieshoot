@@ -46,7 +46,7 @@ if [ "$MODE" = "--test" ]; then
   # Groups that do not get in each other's way run side by side.
   build/ChoxieshootTests export recorder cuts > "$OBJECTS/a.log" 2>&1 & A=$!
   build/ChoxieshootTests draw textedit save memory ocr > "$OBJECTS/b.log" 2>&1 & B=$!
-  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel facecam studio uipolish > "$OBJECTS/c.log" 2>&1 & C=$!
+  build/ChoxieshootTests copy videoeditor overlay captureflow settings ocrcancel facecam studio clipboard uipolish > "$OBJECTS/c.log" 2>&1 & C=$!
   STATUS=0
   for job in $A $B $C; do wait "$job" || STATUS=1; done
   cat "$OBJECTS"/?.log

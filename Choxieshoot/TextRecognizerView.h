@@ -11,17 +11,22 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)textRecognizerViewDidRequestClearBlocks:(TextRecognizerView *)view;
 - (void)textRecognizerViewDidRequestClose:(TextRecognizerView *)view;
 @optional
+- (void)textRecognizerViewDidRequestInvertBlocks:(TextRecognizerView *)view;
+- (void)textRecognizerView:(TextRecognizerView *)view didHighlightMatchingIndexes:(nullable NSIndexSet *)indexes;
+- (void)textRecognizerView:(TextRecognizerView *)view didCopyBlockIndexes:(NSIndexSet *)indexes appended:(BOOL)appended;
 - (void)textRecognizerView:(TextRecognizerView *)view didOpenBarcodeURL:(NSURL *)url;
 @end
 
-/// Interactive OCR inspector panel: lets the user inspect recognized text,
-/// toggle text blocks on the screenshot, or highlight a specific text range
-/// before pressing Copy. Also surfaces detected QR codes / barcodes with
-/// one-click Copy and Open URL actions.
+/// Pro interactive OCR inspector: live formatting (Lines / Single line / Paragraphs / Clean),
+/// smart extract filters (All / Links / Emails / Numbers), block search, case transforms,
+/// editable preview, Auto-copy & Close-after-copy toggles, and Copy / + Append / Copy all actions.
 @interface TextRecognizerView : NSView
 
 @property (nonatomic, weak, nullable) id<TextRecognizerViewDelegate> delegate;
 @property (nonatomic, strong, nullable, readonly) CSTextRecognitionResult *result;
+@property (nonatomic, readonly) CSOCRFormatMode formatMode;
+@property (nonatomic, readonly) CSOCRExtractFilter extractFilter;
+@property (nonatomic, readonly) CSOCRCaseTransform caseTransform;
 
 /// Loads the recognition result and updates the text editor with the selected observation indexes.
 - (void)updateWithResult:(nullable CSTextRecognitionResult *)result
@@ -36,6 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Programmatic helpers for testing partial selection, barcode actions, and copy actions.
 - (void)setHighlightedRange:(NSRange)range;
 - (void)triggerCopySelection;
+- (void)triggerAppendSelection;
 - (void)triggerCopyAll;
 - (void)triggerCopyBarcode;
 - (BOOL)hasDetectedBarcodes;

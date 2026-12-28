@@ -37,7 +37,11 @@
       filter: "all",
       query: "",
       sort: "newest",
-      loading: true
+      loading: true,
+      manageMode: false,
+      selectedIds: new Set(),
+      totalBytes: 0,
+      retentionDays: 30
     };
 
     const fileInput = el("input", {
@@ -65,6 +69,13 @@
       }
     });
 
+    const manageBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost",
+      html: `${Icons.checkSquare}<span>Manage</span>`,
+      onClick: () => toggleManageMode()
+    });
+
     const importBtn = el("button", {
       type: "button",
       class: "btn btn-primary",
@@ -88,7 +99,7 @@
           el("span", { class: "bar-divider" }),
           el("span", { class: "meta-readout", text: "Local Studio" })
         ]),
-        el("div", { class: "topbar-group" }, [cmdkBtn, themeBtn, importBtn])
+        el("div", { class: "topbar-group" }, [cmdkBtn, themeBtn, manageBtn, importBtn])
       ])
     ]);
 
@@ -102,17 +113,19 @@
       onInput: (e) => { state.query = e.target.value.trim().toLowerCase(); renderGrid(); }
     });
 
-    const filterBtns = [
+    const filterDefs = [
       { id: "all", label: "All" },
+      { id: "saved", label: "Saved" },
       { id: "video", label: "Videos" },
       { id: "photo", label: "Screenshots" }
-    ].map((opt) => el("button", {
+    ];
+    const filterBtns = filterDefs.map((opt) => el("button", {
       type: "button",
       class: opt.id === state.filter ? "seg-btn is-active" : "seg-btn",
       text: opt.label,
       onClick: () => {
         state.filter = opt.id;
-        filterBtns.forEach((b, idx) => b.classList.toggle("is-active", ["all", "video", "photo"][idx] === opt.id));
+        filterBtns.forEach((b, idx) => b.classList.toggle("is-active", filterDefs[idx].id === opt.id));
         renderGrid();
       }
     }));
@@ -143,8 +156,9 @@
       ])
     ]);
 
+    const manageBar = el("div", { class: "library-manage-bar", style: { display: "none" } });
     const gridWrap = el("div", { class: "library-grid-wrap" });
-    const main = el("main", { class: "library-main" }, [mainHeader, gridWrap]);
+    const main = el("main", { class: "library-main" }, [mainHeader, manageBar, gridWrap]);
 
     const dropOverlay = el("div", { class: "drop-overlay" }, [
       el("div", { class: "drop-card" }, [
@@ -203,9 +217,150 @@
       }
     }
 
+    function toggleManageMode(force) {
+      state.manageMode = typeof force === "boolean" ? force : !state.manageMode;
+      if (!state.manageMode) {
+        state.selectedIds.clear();
+      }
+      manageBtn.classList.toggle("is-active", state.manageMode);
+      manageBtn.innerHTML = state.manageMode ? `${Icons.check}<span>Done</span>` : `${Icons.checkSquare}<span>Manage</span>`;
+      renderManageBar();
+      renderGrid();
+    }
+
+    function recomputeTotalBytes() {
+      state.totalBytes = state.sessions.reduce((sum, s) => sum + (Number(s.fileSize) || 0), 0);
+    }
+
+    function renderManageBar() {
+      if (!state.manageMode) {
+        manageBar.style.display = "none";
+        manageBar.innerHTML = "";
+        return;
+      }
+      manageBar.style.display = "flex";
+      manageBar.innerHTML = "";
+      const visible = filteredSessions();
+      const count = state.selectedIds.size;
+      const unsavedCount = state.sessions.filter((s) => !s.pinned).length;
+
+      const selectAllBtn = el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-sm",
+        text: count > 0 && count === visible.length ? "Deselect all" : "Select all",
+        onClick: () => {
+          if (count > 0 && count === visible.length) {
+            state.selectedIds.clear();
+          } else {
+            visible.forEach((s) => state.selectedIds.add(s.id));
+          }
+          renderManageBar();
+          renderGrid();
+        }
+      });
+
+      const pinSelectedBtn = el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-sm",
+        disabled: count === 0,
+        html: `${Icons.bookmarkFill}<span>Save / Pin</span>`,
+        onClick: async () => {
+          const ids = Array.from(state.selectedIds);
+          if (!ids.length) return;
+          try {
+            await Promise.all(ids.map((id) => API.patchSession(id, { pinned: true, saved: true })));
+            state.sessions.forEach((s) => {
+              if (state.selectedIds.has(s.id)) {
+                s.pinned = true;
+                s.saved = true;
+              }
+            });
+            showToast(`Saved ${ids.length} item${ids.length === 1 ? "" : "s"}`);
+            renderManageBar();
+            renderGrid();
+          } catch (err) {
+            showToast(err.message || "Could not pin selected items", true);
+          }
+        }
+      });
+
+      const delSelectedBtn = el("button", {
+        type: "button",
+        class: "btn btn-sm manage-danger-btn",
+        disabled: count === 0,
+        html: `${Icons.trash}<span>Hold to delete (${count})</span>`
+      });
+      if (count > 0) {
+        attachHoldToConfirm(delSelectedBtn, {
+          durationMs: 750,
+          onConfirm: async () => {
+            const ids = Array.from(state.selectedIds);
+            try {
+              const res = await API.batchDeleteSessions(ids);
+              state.sessions = state.sessions.filter((s) => !state.selectedIds.has(s.id));
+              state.selectedIds.clear();
+              recomputeTotalBytes();
+              showToast(`Deleted ${res.deleted} item${res.deleted === 1 ? "" : "s"}`);
+              renderManageBar();
+              renderGrid();
+            } catch (err) {
+              showToast(err.message || "Delete failed", true);
+            }
+          }
+        });
+      }
+
+      const clearUnsavedBtn = el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-sm",
+        disabled: unsavedCount === 0,
+        html: `${Icons.trash}<span>Clear unsaved (${unsavedCount})</span>`
+      });
+      if (unsavedCount > 0) {
+        attachHoldToConfirm(clearUnsavedBtn, {
+          durationMs: 850,
+          onConfirm: async () => {
+            try {
+              const res = await API.cleanupSessions("unpinned");
+              state.sessions = state.sessions.filter((s) => s.pinned);
+              for (const id of Array.from(state.selectedIds)) {
+                if (!state.sessions.some((s) => s.id === id)) state.selectedIds.delete(id);
+              }
+              recomputeTotalBytes();
+              showToast(`Cleared ${res.deleted} unsaved item${res.deleted === 1 ? "" : "s"}`);
+              renderManageBar();
+              renderGrid();
+            } catch (err) {
+              showToast(err.message || "Cleanup failed", true);
+            }
+          }
+        });
+      }
+
+      const doneBtn = el("button", {
+        type: "button",
+        class: "btn btn-primary btn-sm",
+        text: "Done",
+        onClick: () => toggleManageMode(false)
+      });
+
+      manageBar.appendChild(el("div", { class: "manage-bar-group" }, [
+        el("span", { class: "manage-count", text: `${count} selected` }),
+        selectAllBtn,
+        pinSelectedBtn,
+        delSelectedBtn
+      ]));
+      manageBar.appendChild(el("div", { class: "manage-bar-group" }, [
+        clearUnsavedBtn,
+        doneBtn
+      ]));
+    }
+
     function filteredSessions() {
       let list = state.sessions.slice();
-      if (state.filter !== "all") {
+      if (state.filter === "saved") {
+        list = list.filter((s) => Boolean(s.pinned));
+      } else if (state.filter !== "all") {
         list = list.filter((s) => s.kind === state.filter);
       }
       if (state.query) {
@@ -231,13 +386,16 @@
       const list = filteredSessions();
       const totalV = state.sessions.filter((s) => s.kind === "video").length;
       const totalP = state.sessions.filter((s) => s.kind === "photo").length;
+      const totalSaved = state.sessions.filter((s) => s.pinned).length;
       countNode.innerHTML = "";
       if (state.loading) {
         countNode.textContent = "Loading…";
       } else {
         countNode.appendChild(el("span", { text: `${state.sessions.length} total` }));
+        if (totalSaved > 0) countNode.appendChild(el("span", { text: `${totalSaved} saved` }));
         countNode.appendChild(el("span", { text: `${totalV} video${totalV === 1 ? "" : "s"}` }));
         countNode.appendChild(el("span", { text: `${totalP} screenshot${totalP === 1 ? "" : "s"}` }));
+        countNode.appendChild(el("span", { text: formatBytes(state.totalBytes) }));
       }
 
       if (state.loading) {
@@ -278,6 +436,8 @@
 
     function buildCard(s) {
       const isVideo = s.kind === "video";
+      const isSelected = state.selectedIds.has(s.id);
+      const isPinned = Boolean(s.pinned);
       const thumbImg = el("img", {
         class: "media-thumb-img",
         src: s.thumbURL || s.mediaURL,
@@ -287,12 +447,21 @@
       const thumbStage = el("a", {
         class: isVideo ? "media-thumb is-video" : "media-thumb",
         href: s.studioURL || `/studio/${s.id}`,
-        "aria-label": `Open ${s.title || "capture"} in Studio`
+        "aria-label": state.manageMode ? `Select ${s.title || "capture"}` : `Open ${s.title || "capture"} in Studio`,
+        onClick: (e) => {
+          if (state.manageMode) {
+            e.preventDefault();
+            if (state.selectedIds.has(s.id)) state.selectedIds.delete(s.id);
+            else state.selectedIds.add(s.id);
+            renderManageBar();
+            renderGrid();
+          }
+        }
       }, [thumbImg]);
 
       // Lazy video preview on hover (zero decode cost at rest)
       let hoverVideo = null;
-      if (isVideo) {
+      if (isVideo && !state.manageMode) {
         thumbStage.addEventListener("pointerenter", () => {
           if (hoverVideo) return;
           hoverVideo = el("video", {
@@ -315,69 +484,126 @@
         });
       }
 
+      if (state.manageMode) {
+        thumbStage.appendChild(el("span", {
+          class: isSelected ? "media-select-check is-checked" : "media-select-check",
+          html: isSelected ? Icons.check : ""
+        }));
+      } else if (isPinned) {
+        thumbStage.appendChild(el("span", {
+          class: "media-saved-badge",
+          "aria-label": "Saved",
+          html: `${Icons.bookmarkFill}<span>Saved</span>`
+        }));
+      }
+
       const badgeText = isVideo && s.duration > 0
         ? formatClock(s.duration)
         : (s.width && s.height ? `${s.width} × ${s.height}` : (isVideo ? "Video" : "Photo"));
       thumbStage.appendChild(el("span", { class: "media-duration-badge", text: badgeText }));
       thumbStage.appendChild(el("span", { class: isVideo ? "media-kind-badge is-video" : "media-kind-badge", text: isVideo ? "Video" : "Screenshot" }));
 
-      // Quick actions on hover — Hold-to-confirm delete prevents accidental clicks
-      const delBtn = el("button", {
-        type: "button",
-        class: "btn btn-sm card-action-btn",
-        "data-tip": "Hold to delete",
-        "aria-label": "Hold to delete",
-        html: Icons.trash
-      });
-      attachHoldToConfirm(delBtn, {
-        durationMs: 850,
-        onConfirm: async () => {
-          try {
-            await API.deleteSession(s.id);
-            state.sessions = state.sessions.filter((x) => x.id !== s.id);
-            renderGrid();
-            showToast("Removed from Library");
-          } catch (err) {
-            showToast(err.message || "Delete failed", true);
+      if (!state.manageMode) {
+        // Quick actions on hover — Hold-to-confirm delete prevents accidental clicks
+        const pinBtn = el("button", {
+          type: "button",
+          class: isPinned ? "btn btn-sm card-action-btn is-pinned" : "btn btn-sm card-action-btn",
+          "data-tip": isPinned ? "Remove from Saved" : "Save / Keep permanently",
+          "aria-label": isPinned ? "Unpin" : "Save",
+          html: isPinned ? Icons.bookmarkFill : Icons.bookmark,
+          onClick: async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const nextPinned = !Boolean(s.pinned);
+            try {
+              await API.patchSession(s.id, { pinned: nextPinned, saved: nextPinned });
+              s.pinned = nextPinned;
+              s.saved = nextPinned;
+              renderGrid();
+              showToast(nextPinned ? "Saved permanently" : "Moved to temporary");
+            } catch (err) {
+              showToast(err.message || "Update failed", true);
+            }
           }
-        }
-      });
+        });
 
-      const dupBtn = el("button", {
-        type: "button",
-        class: "btn btn-sm card-action-btn",
-        "data-tip": "Duplicate",
-        "aria-label": "Duplicate",
-        html: Icons.duplicate,
-        onClick: async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          try {
-            const copy = await API.duplicateSession(s.id);
-            state.sessions.unshift(copy);
-            renderGrid();
-            showToast("Duplicated in Library");
-          } catch (err) {
-            showToast(err.message || "Duplicate failed", true);
+        const copyBtn = el("button", {
+          type: "button",
+          class: "btn btn-sm card-action-btn",
+          "data-tip": "Copy to clipboard",
+          "aria-label": "Copy to clipboard",
+          html: Icons.copy,
+          onClick: async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+              await API.copySession(s.id);
+              showToast("Copied to clipboard");
+            } catch (err) {
+              showToast(err.message || "Copy failed", true);
+            }
           }
-        }
-      });
+        });
 
-      const linkBtn = el("button", {
-        type: "button",
-        class: "btn btn-sm card-action-btn",
-        "data-tip": "Copy watch link",
-        "aria-label": "Copy watch link",
-        html: Icons.link,
-        onClick: (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          copyText(s.lanURL || s.localViewURL, "Watch link copied");
-        }
-      });
+        const delBtn = el("button", {
+          type: "button",
+          class: "btn btn-sm card-action-btn",
+          "data-tip": "Hold to delete",
+          "aria-label": "Hold to delete",
+          html: Icons.trash
+        });
+        attachHoldToConfirm(delBtn, {
+          durationMs: 850,
+          onConfirm: async () => {
+            try {
+              await API.deleteSession(s.id);
+              state.sessions = state.sessions.filter((x) => x.id !== s.id);
+              recomputeTotalBytes();
+              renderGrid();
+              showToast("Removed from Library");
+            } catch (err) {
+              showToast(err.message || "Delete failed", true);
+            }
+          }
+        });
 
-      const actionOverlay = el("div", { class: "media-card-actions" }, [linkBtn, dupBtn, delBtn]);
-      thumbStage.appendChild(actionOverlay);
+        const dupBtn = el("button", {
+          type: "button",
+          class: "btn btn-sm card-action-btn",
+          "data-tip": "Duplicate",
+          "aria-label": "Duplicate",
+          html: Icons.duplicate,
+          onClick: async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+              const copy = await API.duplicateSession(s.id);
+              state.sessions.unshift(copy);
+              recomputeTotalBytes();
+              renderGrid();
+              showToast("Duplicated in Library");
+            } catch (err) {
+              showToast(err.message || "Duplicate failed", true);
+            }
+          }
+        });
+
+        const linkBtn = el("button", {
+          type: "button",
+          class: "btn btn-sm card-action-btn",
+          "data-tip": "Copy watch link",
+          "aria-label": "Copy watch link",
+          html: Icons.link,
+          onClick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            copyText(s.lanURL || s.localViewURL, "Watch link copied");
+          }
+        });
+
+        const actionOverlay = el("div", { class: "media-card-actions" }, [pinBtn, copyBtn, linkBtn, dupBtn, delBtn]);
+        thumbStage.appendChild(actionOverlay);
+      }
 
       // Inline editable title
       const titleNode = el("a", {
@@ -420,14 +646,33 @@
         el("div", { class: "media-card-meta" }, metaParts.filter(Boolean).map((m) => el("span", { text: m })))
       ]);
 
-      return el("article", { class: isVideo ? "media-card is-video" : "media-card" }, [thumbStage, body]);
+      const cardCls = [
+        "media-card",
+        isVideo ? "is-video" : "",
+        isSelected ? "is-selected" : ""
+      ].filter(Boolean).join(" ");
+      return el("article", { class: cardCls }, [thumbStage, body]);
     }
 
     installCommandPalette(() => [
       { group: "Actions", label: "Import image or video…", icon: Icons.upload, run: () => fileInput.click() },
+      { group: "Actions", label: state.manageMode ? "Exit manage mode" : "Manage library (bulk select)", icon: Icons.checkSquare, run: () => toggleManageMode() },
+      { group: "Actions", label: "Clear unsaved items", icon: Icons.trash, run: async () => {
+        try {
+          const res = await API.cleanupSessions("unpinned");
+          state.sessions = state.sessions.filter((s) => s.pinned);
+          recomputeTotalBytes();
+          renderManageBar();
+          renderGrid();
+          showToast(`Cleared ${res.deleted} unsaved item${res.deleted === 1 ? "" : "s"}`);
+        } catch (err) {
+          showToast(err.message || "Cleanup failed", true);
+        }
+      } },
       { group: "Filter", label: "Show all captures", run: () => filterBtns[0].click() },
-      { group: "Filter", label: "Show videos only", run: () => filterBtns[1].click() },
-      { group: "Filter", label: "Show screenshots only", run: () => filterBtns[2].click() },
+      { group: "Filter", label: "Show saved items only", icon: Icons.bookmarkFill, run: () => filterBtns[1].click() },
+      { group: "Filter", label: "Show videos only", run: () => filterBtns[2].click() },
+      { group: "Filter", label: "Show screenshots only", run: () => filterBtns[3].click() },
       { group: "View", label: "Toggle light / dark theme", icon: Icons.sun, run: () => {
         const next = toggleTheme();
         themeBtn.innerHTML = next === "light" ? Icons.moon : Icons.sun;
@@ -435,7 +680,7 @@
       ...state.sessions.slice(0, 20).map((s) => ({
         group: "Captures",
         label: s.title || (s.kind === "video" ? "Recording" : "Screenshot"),
-        keywords: `${s.kind} ${s.transcriptText || ""}`,
+        keywords: `${s.kind} ${s.pinned ? "saved pinned" : ""} ${s.transcriptText || ""}`,
         icon: s.kind === "video" ? Icons.play : Icons.frame,
         run: () => { location.href = s.studioURL || `/studio/${s.id}`; }
       }))
@@ -445,6 +690,9 @@
     try {
       const res = await API.listSessions();
       state.sessions = Array.isArray(res.sessions) ? res.sessions : [];
+      state.totalBytes = typeof res.totalBytes === "number" ? res.totalBytes : 0;
+      if (!state.totalBytes) recomputeTotalBytes();
+      if (typeof res.retentionDays === "number") state.retentionDays = res.retentionDays;
     } catch (err) {
       showToast(err.message || "Could not load Library", true);
     } finally {

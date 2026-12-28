@@ -358,17 +358,28 @@ static const CGFloat kPad = 20.0;
         y -= (row == 0 ? tileGap : 14.0);
     }
 
-    // Full-width Studio Library bar
+    // Bottom row: Studio Library + Clipboard History side-by-side
     CGFloat studioH = 50.0;
     y -= studioH;
-    CSLauncherDeckTile *studioTile = [[CSLauncherDeckTile alloc] initWithFrame:NSMakeRect(kPad, y, inner, studioH)];
+    CSLauncherDeckTile *studioTile = [[CSLauncherDeckTile alloc] initWithFrame:NSMakeRect(kPad, y, halfW, studioH)];
     studioTile.isStudioBar = YES;
-    studioTile.title = @"Open Studio Library";
-    studioTile.subtitle = @"Edit captures, captions & temporary watch links";
+    studioTile.title = @"Studio Library";
+    studioTile.subtitle = @"Captures & watch links";
     studioTile.symbolName = @"rectangle.stack";
     studioTile.target = _target;
     studioTile.action = @selector(openStudioLibrary:);
     [content addSubview:studioTile];
+
+    CSLauncherDeckTile *clipTile = [[CSLauncherDeckTile alloc] initWithFrame:NSMakeRect(kPad + halfW + tileGap, y, halfW, studioH)];
+    clipTile.title = @"Clipboard";
+    clipTile.subtitle = @"Recent copies";
+    clipTile.symbolName = @"doc.on.clipboard";
+    clipTile.shortcutHint = [self hintFor:CSHotKeyActionClipboardHistory];
+    clipTile.tileFill = [CSTheme controlSurface];
+    clipTile.tileBorder = [CSTheme border];
+    clipTile.target = _target;
+    clipTile.action = @selector(toggleClipboardHistory:);
+    [content addSubview:clipTile];
 
     // Footer divider & shortcut reminder
     NSView *line = [CSControls fillViewWithFrame:NSMakeRect(0, 42.0, kWidth, 1.0) color:[CSTheme subtleBorder]];
