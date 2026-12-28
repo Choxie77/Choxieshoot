@@ -5,14 +5,15 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <malloc/malloc.h>
 
 static const NSUInteger kMaxInlineTextBytes = 2048;
 static const NSUInteger kMaxTextBytes = 512 * 1024;
 static const NSUInteger kMaxImageBytes = 25 * 1024 * 1024;
 static const NSUInteger kMaxPreviewChars = 180;
-static const NSInteger kThumbMaxPixel = 160;
-static const NSTimeInterval kPollIntervalSeconds = 0.75;
-static const NSTimeInterval kPollToleranceSeconds = 0.25;
+static const NSInteger kThumbMaxPixel = 128;
+static const NSTimeInterval kPollIntervalSeconds = 1.10;
+static const NSTimeInterval kPollToleranceSeconds = 0.40;
 static const NSTimeInterval kPruneIntervalSeconds = 300.0;
 static const NSTimeInterval kPruneToleranceSeconds = 60.0;
 
@@ -109,21 +110,6 @@ static NSData * _Nullable CreateThumbnailJPEG(NSData *imageData, NSUInteger *out
     }
     CGImageRelease(thumb);
     return ok && jpeg.length > 0 ? jpeg : nil;
-}
-
-static NSData * _Nullable PNGDataFromPasteboard(NSPasteboard *pasteboard) {
-    NSData *png = [pasteboard dataForType:NSPasteboardTypePNG];
-    if (png.length > 0) {
-        return png;
-    }
-    NSData *tiff = [pasteboard dataForType:NSPasteboardTypeTIFF];
-    if (tiff.length > 0) {
-        NSImage *img = [[NSImage alloc] initWithData:tiff];
-        if (img != nil) {
-            return [CSImageOutput dataForImage:img extension:@"png"];
-        }
-    }
-    return nil;
 }
 
 @implementation CSClipboardItem
@@ -478,16 +464,28 @@ static NSData * _Nullable PNGDataFromPasteboard(NSPasteboard *pasteboard) {
         }
     }
 
-    // 2. Check image data (PNG or TIFF)
-    NSData *pngData = PNGDataFromPasteboard(pasteboard);
-    if (pngData.length > 0) {
-        if (pngData.length > kMaxImageBytes) {
+    // 2. Check image data (read raw bytes on main thread; convert TIFF->PNG off the main thread)
+    NSData *rawPNG = [pasteboard dataForType:NSPasteboardTypePNG];
+    NSData *rawTIFF = (rawPNG.length == 0) ? [pasteboard dataForType:NSPasteboardTypeTIFF] : nil;
+    if (rawPNG.length > 0 || rawTIFF.length > 0) {
+        NSUInteger rawLen = rawPNG.length > 0 ? rawPNG.length : rawTIFF.length;
+        if (rawLen > kMaxImageBytes) {
             return NO;
         }
         dispatch_block_t work = ^{
             @autoreleasepool {
-                [self storeImageData:pngData sourceApp:sourceApp];
+                NSData *pngData = rawPNG;
+                if (pngData.length == 0 && rawTIFF.length > 0) {
+                    NSImage *img = [[NSImage alloc] initWithData:rawTIFF];
+                    if (img != nil) {
+                        pngData = [CSImageOutput dataForImage:img extension:@"png"];
+                    }
+                }
+                if (pngData.length > 0 && pngData.length <= kMaxImageBytes) {
+                    [self storeImageData:pngData sourceApp:sourceApp];
+                }
             }
+            malloc_zone_pressure_relief(NULL, 0);
         };
         if (sync) { work(); } else { dispatch_async(_workQueue, work); }
         return YES;

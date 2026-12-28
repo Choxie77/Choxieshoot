@@ -1,4 +1,5 @@
 #import "CaptureOverlay.h"
+#import <malloc/malloc.h>
 #import "CSControls.h"
 #import "CSHoverTooltip.h"
 #import "CSMediaDevices.h"
@@ -858,6 +859,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         for (CSOverlayPanel *panel in panels) {
             [panel close];
         }
+        malloc_zone_pressure_relief(NULL, 0);
     });
     completion(result);
 }

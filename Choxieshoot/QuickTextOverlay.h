@@ -3,13 +3,19 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, CSQuickTextMode) {
+    CSQuickTextModeLines = 0,
+    CSQuickTextModeWords = 1
+};
+
 /// Lightweight, non-activating Quick Text Scanner overlay.
-/// Runs in-process OCR immediately, highlights detected blocks right on screen,
-/// auto-copies the text without opening EditorWindow, and displays a compact result pill.
+/// Runs fast in-process OCR immediately, lets users hover & click any line or word
+/// (or click All / drag-select), auto-copies without opening EditorWindow, and shows a compact pill.
 @interface QuickTextOverlay : NSObject
 
 @property (nonatomic, copy, nullable) void (^onOpenInEditor)(NSImage *image, NSRect screenRect, CSTextRecognitionResult * _Nullable result);
 @property (nonatomic, copy, nullable) void (^onClose)(void);
+@property (nonatomic) CSQuickTextMode selectionMode;
 @property (nonatomic, readonly, nullable) CSTextRecognitionResult *result;
 @property (nonatomic, readonly) BOOL isVisible;
 

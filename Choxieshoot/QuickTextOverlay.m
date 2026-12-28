@@ -4,24 +4,30 @@
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 #import <QuartzCore/QuartzCore.h>
+#import <malloc/malloc.h>
 
-static const CGFloat kPillWidth = 304.0;
+static const CGFloat kPillWidth = 376.0;
 static const CGFloat kPillScanHeight = 44.0;
-static const CGFloat kPillResultHeight = 72.0;
+static const CGFloat kPillResultHeight = 76.0;
 static const CGFloat kRegionPad = 4.0;
 
-#pragma mark - Region highlight overlay view
+#pragma mark - Region hover/press selector view
 
 @interface CSQuickTextRegionView : NSView
 @property (nonatomic) BOOL scanning;
+@property (nonatomic) CSQuickTextMode mode;
 @property (nonatomic, strong, nullable) CSTextRecognitionResult *result;
-@property (nonatomic, copy, nullable) void (^onCopyIndexes)(NSIndexSet *indexes, NSString *label);
+@property (nonatomic, copy, nullable) void (^onCopySelection)(NSString *text, NSString *label, NSIndexSet *unitIndexes);
+@property (nonatomic, copy, nullable) void (^onHoverPreview)(NSString * _Nullable hoveredText);
 @property (nonatomic, copy, nullable) void (^onHoverChanged)(BOOL hovering);
-- (void)flashIndexes:(NSIndexSet *)indexes;
+- (void)flashAllUnits;
+- (void)flashUnitIndexes:(NSIndexSet *)indexes;
 - (void)tearDown;
 @end
 
 @implementation CSQuickTextRegionView {
+    NSArray<CSTextWord *> *_units;
+    NSMutableIndexSet *_selectedUnits;
     NSInteger _hoveredIndex;
     BOOL _dragging;
     NSPoint _dragStart;
@@ -37,6 +43,8 @@ static const CGFloat kRegionPad = 4.0;
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
         self.wantsLayer = YES;
+        _units = @[];
+        _selectedUnits = [NSMutableIndexSet indexSet];
         _hoveredIndex = NSNotFound;
         NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
                                                             options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
@@ -50,6 +58,33 @@ static const CGFloat kRegionPad = 4.0;
 
 - (NSRect)contentBounds {
     return NSInsetRect(self.bounds, kRegionPad, kRegionPad);
+}
+
+- (void)setResult:(CSTextRecognitionResult *)result {
+    _result = result;
+    [self rebuildUnits];
+}
+
+- (void)setMode:(CSQuickTextMode)mode {
+    if (_mode == mode) return;
+    _mode = mode;
+    [self rebuildUnits];
+}
+
+- (void)rebuildUnits {
+    NSMutableArray<CSTextWord *> *list = [NSMutableArray array];
+    for (CSTextObservation *obs in self.result.observations) {
+        if (_mode == CSQuickTextModeWords && obs.words.count > 0) {
+            [list addObjectsFromArray:obs.words];
+        } else {
+            [list addObject:[[CSTextWord alloc] initWithText:obs.text boundingBox:obs.boundingBox]];
+        }
+    }
+    _units = list;
+    [_selectedUnits removeAllIndexes];
+    _hoveredIndex = NSNotFound;
+    if (self.onHoverPreview) self.onHoverPreview(nil);
+    [self setNeedsDisplay:YES];
 }
 
 - (void)setScanning:(BOOL)scanning {
@@ -94,7 +129,12 @@ static const CGFloat kRegionPad = 4.0;
     [self setNeedsDisplay:YES];
 }
 
-- (void)flashIndexes:(NSIndexSet *)indexes {
+- (void)flashAllUnits {
+    if (_units.count == 0) return;
+    [self flashUnitIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, _units.count)]];
+}
+
+- (void)flashUnitIndexes:(NSIndexSet *)indexes {
     if (indexes.count == 0) return;
     [_flashTimer invalidate];
     _flashTimer = nil;
@@ -126,11 +166,10 @@ static const CGFloat kRegionPad = 4.0;
     [[NSRunLoop mainRunLoop] addTimer:_flashTimer forMode:NSRunLoopCommonModes];
 }
 
-- (NSInteger)observationIndexAtPoint:(NSPoint)pt {
+- (NSInteger)unitIndexAtPoint:(NSPoint)pt {
     NSRect cb = [self contentBounds];
-    NSArray<CSTextObservation *> *obs = self.result.observations;
-    for (NSInteger i = (NSInteger)obs.count - 1; i >= 0; i--) {
-        NSRect r = [obs[(NSUInteger)i] rectInBounds:cb];
+    for (NSInteger i = (NSInteger)_units.count - 1; i >= 0; i--) {
+        NSRect r = [_units[(NSUInteger)i] rectInBounds:cb];
         if (NSPointInRect(pt, NSInsetRect(r, -2.0, -2.0))) {
             return i;
         }
@@ -138,9 +177,20 @@ static const CGFloat kRegionPad = 4.0;
     return NSNotFound;
 }
 
+- (NSString *)joinedTextForUnitIndexes:(NSIndexSet *)indexes {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        if (idx < _units.count && _units[idx].text.length > 0) {
+            [parts addObject:_units[idx].text];
+        }
+    }];
+    NSString *sep = (_mode == CSQuickTextModeWords) ? @" " : @"\n";
+    return [parts componentsJoinedByString:sep];
+}
+
 - (void)resetCursorRects {
     [super resetCursorRects];
-    if (self.result.observations.count > 0) {
+    if (_units.count > 0) {
         [self addCursorRect:[self contentBounds] cursor:[NSCursor crosshairCursor]];
     }
 }
@@ -154,28 +204,31 @@ static const CGFloat kRegionPad = 4.0;
     (void)event;
     if (_hoveredIndex != NSNotFound) {
         _hoveredIndex = NSNotFound;
+        if (self.onHoverPreview) self.onHoverPreview(nil);
         [self setNeedsDisplay:YES];
     }
     if (self.onHoverChanged) self.onHoverChanged(NO);
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    if (self.result.observations.count == 0) return;
+    if (_units.count == 0) return;
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    NSInteger idx = [self observationIndexAtPoint:pt];
+    NSInteger idx = [self unitIndexAtPoint:pt];
     if (idx != _hoveredIndex) {
         _hoveredIndex = idx;
         if (idx != NSNotFound) {
             [[NSCursor pointingHandCursor] set];
+            if (self.onHoverPreview) self.onHoverPreview(_units[(NSUInteger)idx].text);
         } else {
             [[NSCursor crosshairCursor] set];
+            if (self.onHoverPreview) self.onHoverPreview(nil);
         }
         [self setNeedsDisplay:YES];
     }
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (self.result.observations.count == 0) return;
+    if (_units.count == 0) return;
     _dragStart = [self convertPoint:event.locationInWindow fromView:nil];
     _dragging = NO;
     _marqueeRect = NSZeroRect;
@@ -183,7 +236,7 @@ static const CGFloat kRegionPad = 4.0;
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (self.result.observations.count == 0) return;
+    if (_units.count == 0) return;
     NSPoint cur = [self convertPoint:event.locationInWindow fromView:nil];
     if (!_dragging && hypot(cur.x - _dragStart.x, cur.y - _dragStart.y) < 4.0) return;
     _dragging = YES;
@@ -191,8 +244,8 @@ static const CGFloat kRegionPad = 4.0;
                               fabs(cur.x - _dragStart.x), fabs(cur.y - _dragStart.y));
     NSRect cb = [self contentBounds];
     NSMutableIndexSet *hits = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = 0; i < self.result.observations.count; i++) {
-        NSRect r = [self.result.observations[i] rectInBounds:cb];
+    for (NSUInteger i = 0; i < _units.count; i++) {
+        NSRect r = [_units[i] rectInBounds:cb];
         if (NSIntersectsRect(_marqueeRect, r)) [hits addIndex:i];
     }
     _marqueeMatches = hits;
@@ -200,25 +253,50 @@ static const CGFloat kRegionPad = 4.0;
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    if (self.result.observations.count == 0) return;
+    if (_units.count == 0) return;
+    BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    NSString *noun = (_mode == CSQuickTextModeWords) ? @"word" : @"line";
+    NSString *plural = (_mode == CSQuickTextModeWords) ? @"words" : @"lines";
+
     if (_dragging) {
         NSIndexSet *hits = _marqueeMatches;
         _dragging = NO;
         _marqueeRect = NSZeroRect;
         _marqueeMatches = nil;
-        [self setNeedsDisplay:YES];
-        if (hits.count > 0 && self.onCopyIndexes != nil) {
+        if (hits.count > 0 && self.onCopySelection != nil) {
+            [_selectedUnits removeAllIndexes];
+            [_selectedUnits addIndexes:hits];
             NSString *label = hits.count == 1
-                ? @"Copied block"
-                : [NSString stringWithFormat:@"Copied %lu blocks", (unsigned long)hits.count];
-            self.onCopyIndexes(hits, label);
+                ? [NSString stringWithFormat:@"Copied %@", noun]
+                : [NSString stringWithFormat:@"Copied %lu %@", (unsigned long)hits.count, plural];
+            self.onCopySelection([self joinedTextForUnitIndexes:hits], label, hits);
         }
+        [self setNeedsDisplay:YES];
         return;
     }
+
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    NSInteger idx = [self observationIndexAtPoint:pt];
-    if (idx != NSNotFound && self.onCopyIndexes != nil) {
-        self.onCopyIndexes([NSIndexSet indexSetWithIndex:(NSUInteger)idx], @"Copied block");
+    NSInteger idx = [self unitIndexAtPoint:pt];
+    if (idx != NSNotFound && self.onCopySelection != nil) {
+        if (shift) {
+            if ([_selectedUnits containsIndex:(NSUInteger)idx]) {
+                [_selectedUnits removeIndex:(NSUInteger)idx];
+            } else {
+                [_selectedUnits addIndex:(NSUInteger)idx];
+            }
+            if (_selectedUnits.count > 0) {
+                NSString *label = _selectedUnits.count == 1
+                    ? [NSString stringWithFormat:@"Copied %@", noun]
+                    : [NSString stringWithFormat:@"Copied %lu %@", (unsigned long)_selectedUnits.count, plural];
+                self.onCopySelection([self joinedTextForUnitIndexes:_selectedUnits], label, [_selectedUnits copy]);
+            }
+        } else {
+            NSIndexSet *single = [NSIndexSet indexSetWithIndex:(NSUInteger)idx];
+            [_selectedUnits removeAllIndexes];
+            [_selectedUnits addIndexes:single];
+            self.onCopySelection(_units[(NSUInteger)idx].text, [NSString stringWithFormat:@"Copied %@", noun], single);
+        }
+        [self setNeedsDisplay:YES];
     }
 }
 
@@ -237,22 +315,23 @@ static const CGFloat kRegionPad = 4.0;
             return;
         }
 
-        // Subtle frame around captured area
-        [[accent colorWithAlphaComponent:0.35] setStroke];
+        // Subtle outer region guide
+        [[accent colorWithAlphaComponent:0.32] setStroke];
         outer.lineWidth = 1.0;
         [outer stroke];
 
-        NSArray<CSTextObservation *> *obs = self.result.observations;
-        for (NSUInteger i = 0; i < obs.count; i++) {
-            NSRect r = [obs[i] rectInBounds:cb];
-            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:r xRadius:3.5 yRadius:3.5];
+        CGFloat rCorner = (_mode == CSQuickTextModeWords) ? 3.0 : 4.0;
+        for (NSUInteger i = 0; i < _units.count; i++) {
+            NSRect r = [_units[i] rectInBounds:cb];
+            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:r xRadius:rCorner yRadius:rCorner];
             BOOL hovered = (_hoveredIndex == (NSInteger)i);
+            BOOL selected = [_selectedUnits containsIndex:i];
             BOOL marqueeHit = (_dragging && [_marqueeMatches containsIndex:i]);
             BOOL flashing = (_flashProgress > 0.0 && [_flashIndexes containsIndex:i]);
 
             if (flashing) {
                 CGFloat grow = (1.0 - _flashProgress) * 4.0;
-                NSBezierPath *halo = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -grow, -grow) xRadius:5.0 yRadius:5.0];
+                NSBezierPath *halo = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -grow, -grow) xRadius:rCorner + 2.0 yRadius:rCorner + 2.0];
                 [[accent colorWithAlphaComponent:_flashProgress * 0.45] setFill];
                 [halo fill];
                 [[[NSColor whiteColor] colorWithAlphaComponent:_flashProgress * 0.28] setFill];
@@ -261,16 +340,22 @@ static const CGFloat kRegionPad = 4.0;
                 pill.lineWidth = 2.0;
                 [pill stroke];
             } else if (hovered || marqueeHit) {
-                [[accent colorWithAlphaComponent:0.26] setFill];
+                [[accent colorWithAlphaComponent:0.28] setFill];
                 [pill fill];
                 [accent setStroke];
                 pill.lineWidth = 2.2;
                 [pill stroke];
-            } else {
-                [[accent colorWithAlphaComponent:0.14] setFill];
+            } else if (selected) {
+                [[accent colorWithAlphaComponent:0.18] setFill];
                 [pill fill];
-                [[accent colorWithAlphaComponent:0.82] setStroke];
+                [[accent colorWithAlphaComponent:0.90] setStroke];
                 pill.lineWidth = 1.6;
+                [pill stroke];
+            } else {
+                [[accent colorWithAlphaComponent:0.08] setFill];
+                [pill fill];
+                [[accent colorWithAlphaComponent:0.48] setStroke];
+                pill.lineWidth = 1.05;
                 [pill stroke];
             }
         }
@@ -310,15 +395,19 @@ static const CGFloat kRegionPad = 4.0;
 
 @end
 
-#pragma mark - Floating compact result pill view
+#pragma mark - Sleek frosted dark-HUD result pill view
 
 @interface CSQuickTextPillView : NSView
 @property (nonatomic, copy, nullable) void (^onHoverChanged)(BOOL hovering);
+@property (nonatomic, copy, nullable) void (^onModeChanged)(CSQuickTextMode mode);
+@property (nonatomic, copy, nullable) void (^onCopyAll)(void);
 @property (nonatomic, copy, nullable) void (^onEdit)(void);
 @property (nonatomic, copy, nullable) void (^onOpenURL)(void);
 @property (nonatomic, copy, nullable) void (^onClose)(void);
 - (void)showScanning;
-- (void)showCopiedWithTitle:(NSString *)title preview:(NSString *)preview hasURL:(BOOL)hasURL;
+- (void)showCopiedWithTitle:(NSString *)title preview:(NSString *)preview hasURL:(BOOL)hasURL mode:(CSQuickTextMode)mode;
+- (void)setHoverPreviewText:(nullable NSString *)hoveredText;
+- (void)setSelectedMode:(CSQuickTextMode)mode;
 @end
 
 @implementation CSQuickTextPillView {
@@ -326,29 +415,30 @@ static const CGFloat kRegionPad = 4.0;
     NSImageView *_checkIcon;
     NSTextField *_titleLabel;
     NSTextField *_previewLabel;
+    CSSegments *_modeSegments;
+    NSButton *_allBtn;
     NSButton *_openBtn;
     NSButton *_editBtn;
     NSButton *_closeBtn;
+    NSString *_copiedPreview;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     if ((self = [super initWithFrame:frameRect])) {
         self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         self.wantsLayer = YES;
-        self.layer.cornerRadius = 12.0;
+        self.layer.cornerRadius = 13.0;
         self.layer.masksToBounds = YES;
         self.layer.borderWidth = 1.0;
 
-        __block NSColor *bg = nil, *border = nil, *accent = nil, *text = nil, *muted = nil;
+        __block NSColor *accent = nil, *text = nil, *muted = nil;
         [CSTheme drawForView:self block:^{
-            bg = [CSTheme hudSurface];
-            border = [CSTheme hudBorder];
             accent = [CSTheme accent];
             text = [CSTheme text];
             muted = [CSTheme mutedText];
         }];
-        self.layer.backgroundColor = bg.CGColor;
-        self.layer.borderColor = border.CGColor;
+        self.layer.backgroundColor = [NSColor colorWithSRGBRed:0.045 green:0.064 blue:0.064 alpha:0.96].CGColor;
+        self.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.15].CGColor;
 
         _dot = [[NSView alloc] initWithFrame:NSZeroRect];
         _dot.wantsLayer = YES;
@@ -361,7 +451,7 @@ static const CGFloat kRegionPad = 4.0;
         _checkIcon.hidden = YES;
         [self addSubview:_checkIcon];
 
-        _titleLabel = [CSControls labelWithString:@"Reading text…" size:12.5 weight:NSFontWeightSemibold color:text];
+        _titleLabel = [CSControls labelWithString:@"Reading text…" size:12.0 weight:NSFontWeightSemibold color:text];
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [self addSubview:_titleLabel];
 
@@ -371,10 +461,40 @@ static const CGFloat kRegionPad = 4.0;
         _previewLabel.hidden = YES;
         [self addSubview:_previewLabel];
 
+        _modeSegments = [[CSSegments alloc] initWithFrame:NSZeroRect];
+        _modeSegments.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        _modeSegments.labels = @[@"Lines", @"Words"];
+        _modeSegments.selectedIndex = 0;
+        _modeSegments.hidden = YES;
+        __weak typeof(self) weakSelf = self;
+        _modeSegments.onSelect = ^(NSInteger index) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (self != nil && self.onModeChanged != nil) {
+                self.onModeChanged((CSQuickTextMode)index);
+            }
+        };
+        [self addSubview:_modeSegments];
+
+        _allBtn = [[NSButton alloc] initWithFrame:NSZeroRect];
+        _allBtn.bordered = NO;
+        _allBtn.wantsLayer = YES;
+        _allBtn.layer.cornerRadius = 6.0;
+        _allBtn.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.09].CGColor;
+        _allBtn.layer.borderWidth = 1.0;
+        _allBtn.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.13].CGColor;
+        _allBtn.title = @"All";
+        _allBtn.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+        _allBtn.contentTintColor = text;
+        _allBtn.target = self;
+        _allBtn.action = @selector(allClicked:);
+        _allBtn.toolTip = @"Copy all text (⌘A)";
+        _allBtn.hidden = YES;
+        [self addSubview:_allBtn];
+
         _openBtn = [[NSButton alloc] initWithFrame:NSZeroRect];
         _openBtn.bordered = NO;
         _openBtn.title = @"Open";
-        _openBtn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold];
+        _openBtn.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
         _openBtn.contentTintColor = accent;
         _openBtn.target = self;
         _openBtn.action = @selector(openClicked:);
@@ -384,7 +504,7 @@ static const CGFloat kRegionPad = 4.0;
         _editBtn = [[NSButton alloc] initWithFrame:NSZeroRect];
         _editBtn.bordered = NO;
         _editBtn.title = @"Edit";
-        _editBtn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+        _editBtn.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
         _editBtn.contentTintColor = muted;
         _editBtn.target = self;
         _editBtn.action = @selector(editClicked:);
@@ -426,24 +546,34 @@ static const CGFloat kRegionPad = 4.0;
         _closeBtn.frame = NSMakeRect(w - 28.0, floor((h - 20.0) * 0.5), 20.0, 20.0);
         _titleLabel.frame = NSMakeRect(28.0, floor((h - 17.0) * 0.5), w - 62.0, 17.0);
         _previewLabel.hidden = YES;
+        _modeSegments.hidden = YES;
+        _allBtn.hidden = YES;
         _openBtn.hidden = YES;
         _editBtn.hidden = YES;
     } else {
-        CGFloat topY = h - 29.0;
-        _dot.frame = NSMakeRect(13.0, topY + 5.0, 8.0, 8.0);
-        _checkIcon.frame = NSMakeRect(12.0, topY + 2.0, 15.0, 15.0);
-        _closeBtn.frame = NSMakeRect(w - 26.0, topY, 20.0, 20.0);
+        CGFloat topY = h - 32.0;
+        _dot.frame = NSMakeRect(13.0, topY + 7.0, 8.0, 8.0);
+        _checkIcon.frame = NSMakeRect(12.0, topY + 3.5, 15.0, 15.0);
+        _closeBtn.frame = NSMakeRect(w - 26.0, topY + 1.0, 20.0, 20.0);
         CGFloat rightX = NSMinX(_closeBtn.frame) - 4.0;
         if (!_editBtn.hidden) {
-            _editBtn.frame = NSMakeRect(rightX - 32.0, topY, 30.0, 20.0);
+            _editBtn.frame = NSMakeRect(rightX - 28.0, topY + 1.0, 28.0, 20.0);
             rightX = NSMinX(_editBtn.frame) - 4.0;
         }
         if (!_openBtn.hidden) {
-            _openBtn.frame = NSMakeRect(rightX - 38.0, topY, 36.0, 20.0);
+            _openBtn.frame = NSMakeRect(rightX - 34.0, topY + 1.0, 34.0, 20.0);
             rightX = NSMinX(_openBtn.frame) - 4.0;
         }
-        _titleLabel.frame = NSMakeRect(32.0, topY + 1.0, MAX(80.0, rightX - 36.0), 18.0);
-        _previewLabel.frame = NSMakeRect(13.0, 12.0, w - 26.0, 18.0);
+        if (!_allBtn.hidden) {
+            _allBtn.frame = NSMakeRect(rightX - 30.0, topY, 30.0, 22.0);
+            rightX = NSMinX(_allBtn.frame) - 6.0;
+        }
+        if (!_modeSegments.hidden) {
+            _modeSegments.frame = NSMakeRect(rightX - 96.0, topY, 96.0, 22.0);
+            rightX = NSMinX(_modeSegments.frame) - 8.0;
+        }
+        _titleLabel.frame = NSMakeRect(32.0, topY + 2.5, MAX(60.0, rightX - 32.0), 17.0);
+        _previewLabel.frame = NSMakeRect(13.0, 12.0, w - 26.0, 19.0);
     }
 }
 
@@ -452,26 +582,53 @@ static const CGFloat kRegionPad = 4.0;
     _checkIcon.hidden = YES;
     _titleLabel.stringValue = @"Reading text…";
     _previewLabel.hidden = YES;
+    _modeSegments.hidden = YES;
+    _allBtn.hidden = YES;
     _openBtn.hidden = YES;
     _editBtn.hidden = YES;
     [self layoutSubviews];
 }
 
-- (void)showCopiedWithTitle:(NSString *)title preview:(NSString *)preview hasURL:(BOOL)hasURL {
+- (void)showCopiedWithTitle:(NSString *)title preview:(NSString *)preview hasURL:(BOOL)hasURL mode:(CSQuickTextMode)mode {
     _dot.hidden = YES;
     _checkIcon.hidden = NO;
     _titleLabel.stringValue = title ?: @"Copied";
     NSString *flat = [[preview ?: @"" componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]
                       componentsJoinedByString:@" "];
-    _previewLabel.stringValue = [flat stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    _copiedPreview = [flat stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    _previewLabel.stringValue = _copiedPreview;
+    _previewLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.78];
     _previewLabel.hidden = NO;
+    _modeSegments.selectedIndex = (NSInteger)mode;
+    _modeSegments.hidden = NO;
+    _allBtn.hidden = NO;
     _openBtn.hidden = !hasURL;
     _editBtn.hidden = NO;
     [self layoutSubviews];
 }
 
+- (void)setHoverPreviewText:(nullable NSString *)hoveredText {
+    if (hoveredText.length > 0) {
+        NSString *flat = [[hoveredText componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]
+                          componentsJoinedByString:@" "];
+        flat = [flat stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        _previewLabel.stringValue = [NSString stringWithFormat:@"Click to copy: %@", flat];
+        __block NSColor *accent = nil;
+        [CSTheme drawForView:self block:^{ accent = [CSTheme accent]; }];
+        _previewLabel.textColor = [accent colorWithAlphaComponent:0.95];
+    } else {
+        _previewLabel.stringValue = _copiedPreview ?: @"";
+        _previewLabel.textColor = [NSColor colorWithWhite:1.0 alpha:0.78];
+    }
+}
+
+- (void)setSelectedMode:(CSQuickTextMode)mode {
+    _modeSegments.selectedIndex = (NSInteger)mode;
+}
+
 - (void)mouseEntered:(NSEvent *)event { (void)event; if (self.onHoverChanged) self.onHoverChanged(YES); }
 - (void)mouseExited:(NSEvent *)event { (void)event; if (self.onHoverChanged) self.onHoverChanged(NO); }
+- (void)allClicked:(id)sender { (void)sender; if (self.onCopyAll) self.onCopyAll(); }
 - (void)openClicked:(id)sender { (void)sender; if (self.onOpenURL) self.onOpenURL(); }
 - (void)editClicked:(id)sender { (void)sender; if (self.onEdit) self.onEdit(); }
 - (void)closeClicked:(id)sender { (void)sender; if (self.onClose) self.onClose(); }
@@ -500,9 +657,16 @@ static const CGFloat kRegionPad = 4.0;
     if ((self = [super init])) {
         _screenRect = screenRect;
         _image = image;
+        _selectionMode = CSQuickTextModeLines;
         [self buildPanels];
     }
     return self;
+}
+
+- (void)setSelectionMode:(CSQuickTextMode)selectionMode {
+    _selectionMode = selectionMode;
+    _regionView.mode = selectionMode;
+    [_pillView setSelectedMode:selectionMode];
 }
 
 - (BOOL)isVisible {
@@ -552,8 +716,12 @@ static const CGFloat kRegionPad = 4.0;
     _regionPanel = [self makeOverlayPanelWithFrame:regionFrame hasShadow:NO];
     _regionView = [[CSQuickTextRegionView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(regionFrame), NSHeight(regionFrame))];
     __weak typeof(self) weakSelf = self;
-    _regionView.onCopyIndexes = ^(NSIndexSet *indexes, NSString *label) {
-        [weakSelf copyObservationIndexes:indexes titlePrefix:label];
+    _regionView.onCopySelection = ^(NSString *text, NSString *label, NSIndexSet *unitIndexes) {
+        [weakSelf copyUnitSelectionText:text label:label unitIndexes:unitIndexes];
+    };
+    _regionView.onHoverPreview = ^(NSString * _Nullable hoveredText) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self->_pillView setHoverPreviewText:hoveredText];
     };
     _regionView.onHoverChanged = ^(BOOL entering) {
         [weakSelf adjustHover:entering];
@@ -565,6 +733,11 @@ static const CGFloat kRegionPad = 4.0;
     _pillView.onHoverChanged = ^(BOOL entering) {
         [weakSelf adjustHover:entering];
     };
+    _pillView.onModeChanged = ^(CSQuickTextMode mode) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self != nil) self.selectionMode = mode;
+    };
+    _pillView.onCopyAll = ^{ [weakSelf copyAllClicked]; };
     _pillView.onEdit = ^{ [weakSelf openInEditorClicked]; };
     _pillView.onOpenURL = ^{ [weakSelf openBarcodeURLClicked]; };
     _pillView.onClose = ^{ [weakSelf dismiss]; };
@@ -582,7 +755,7 @@ static const CGFloat kRegionPad = 4.0;
         [_dismissTimer invalidate];
         _dismissTimer = nil;
     } else if (_result != nil && !_dismissed) {
-        [self scheduleDismissAfter:1.8];
+        [self scheduleDismissAfter:2.0];
     }
 }
 
@@ -611,8 +784,8 @@ static const CGFloat kRegionPad = 4.0;
 
 - (void)presentRecognizedResult:(CSTextRecognitionResult *)result autoCopy:(BOOL)autoCopy {
     _result = result;
+    _regionView.mode = _selectionMode;
     _regionView.result = result;
-    [_regionView setNeedsDisplay:YES];
 
     NSString *textToCopy = @"";
     NSString *title = @"Copied";
@@ -629,7 +802,7 @@ static const CGFloat kRegionPad = 4.0;
         title = [NSString stringWithFormat:@"Copied · %lu %@", (unsigned long)words, words == 1 ? @"word" : @"words"];
         if (autoCopy && textToCopy.length > 0) {
             [self writePasteboard:textToCopy];
-            [_regionView flashIndexes:all];
+            [_regionView flashAllUnits];
         }
     } else if (result.barcodes.firstObject != nil) {
         textToCopy = result.barcodes.firstObject.payload ?: @"";
@@ -640,23 +813,45 @@ static const CGFloat kRegionPad = 4.0;
     }
 
     [_pillPanel setFrame:[self pillFrameForHeight:kPillResultHeight] display:YES animate:NO];
-    [_pillView showCopiedWithTitle:title preview:textToCopy hasURL:hasBarcodeURL];
+    [_pillView showCopiedWithTitle:title preview:textToCopy hasURL:hasBarcodeURL mode:_selectionMode];
     if (!_hovering) {
-        [self scheduleDismissAfter:3.2];
+        [self scheduleDismissAfter:3.5];
     }
 }
 
-- (void)copyObservationIndexes:(NSIndexSet *)indexes titlePrefix:(NSString *)prefix {
-    if (_result == nil || indexes.count == 0) return;
-    CSOCRFormatMode fmt = (CSOCRFormatMode)[CSPrefs integerForKey:CSOCRFormatModeKey];
-    NSString *text = [_result formattedTextForObservationIndexes:indexes
-                                                          format:fmt
-                                                          filter:CSOCRExtractFilterAll
-                                                   caseTransform:CSOCRCaseTransformOriginal];
+- (void)copyUnitSelectionText:(NSString *)text label:(NSString *)label unitIndexes:(NSIndexSet *)unitIndexes {
     if (text.length == 0) return;
     [self writePasteboard:text];
-    [_regionView flashIndexes:indexes];
-    [_pillView showCopiedWithTitle:prefix preview:text hasURL:(_result.barcodes.firstObject.isURL == YES)];
+    [_regionView flashUnitIndexes:unitIndexes];
+    [_pillView showCopiedWithTitle:label
+                           preview:text
+                            hasURL:(_result.barcodes.firstObject.isURL == YES)
+                              mode:_selectionMode];
+    if (!_hovering) {
+        [self scheduleDismissAfter:2.8];
+    }
+}
+
+- (void)copyAllClicked {
+    if (_result == nil) return;
+    NSString *textToCopy = @"";
+    if (_result.observations.count > 0) {
+        NSIndexSet *all = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, _result.observations.count)];
+        CSOCRFormatMode fmt = (CSOCRFormatMode)[CSPrefs integerForKey:CSOCRFormatModeKey];
+        textToCopy = [_result formattedTextForObservationIndexes:all
+                                                         format:fmt
+                                                         filter:CSOCRExtractFilterAll
+                                                  caseTransform:CSOCRCaseTransformOriginal];
+    } else if (_result.barcodes.firstObject != nil) {
+        textToCopy = _result.barcodes.firstObject.payload ?: @"";
+    }
+    if (textToCopy.length == 0) return;
+    [self writePasteboard:textToCopy];
+    [_regionView flashAllUnits];
+    [_pillView showCopiedWithTitle:@"Copied all"
+                           preview:textToCopy
+                            hasURL:(_result.barcodes.firstObject.isURL == YES)
+                              mode:_selectionMode];
     if (!_hovering) {
         [self scheduleDismissAfter:2.6];
     }
@@ -711,8 +906,7 @@ static const CGFloat kRegionPad = 4.0;
 }
 
 - (void)fadeOutAndDismiss {
-    if (_dismissed) return;
-    if (_hovering) return;
+    if (_dismissed || _hovering) return;
     __weak typeof(self) weakSelf = self;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
         ctx.duration = 0.16;
@@ -743,6 +937,13 @@ static const CGFloat kRegionPad = 4.0;
         if (self == nil || self->_dismissed) return;
         if (event.keyCode == 53) {
             [self dismiss];
+        } else if (event.keyCode == 48) { // Tab toggles Lines <-> Words
+            self.selectionMode = (self.selectionMode == CSQuickTextModeLines)
+                ? CSQuickTextModeWords
+                : CSQuickTextModeLines;
+        } else if ((event.modifierFlags & NSEventModifierFlagCommand) &&
+                   [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"a"]) {
+            [self copyAllClicked];
         }
     }];
 }
@@ -763,6 +964,11 @@ static const CGFloat kRegionPad = 4.0;
     [_pillPanel orderOut:nil];
     _regionPanel = nil;
     _pillPanel = nil;
+    _regionView = nil;
+    _pillView = nil;
+    _image = nil;
+    _result = nil;
+    malloc_zone_pressure_relief(NULL, 0);
     if (self.onClose != nil) {
         void (^cb)(void) = self.onClose;
         self.onClose = nil;

@@ -8,17 +8,46 @@
 static NSTask *gActiveOCRTask = nil;
 static BOOL gOCRTaskCancelled = NO;
 
+@implementation CSTextWord
+
+- (instancetype)initWithText:(NSString *)text boundingBox:(NSRect)boundingBox {
+    if ((self = [super init])) {
+        _text = [text copy];
+        _boundingBox = boundingBox;
+    }
+    return self;
+}
+
+- (NSRect)rectInBounds:(NSRect)bounds {
+    CGFloat x = NSMinX(bounds) + self.boundingBox.origin.x * NSWidth(bounds);
+    CGFloat y = NSMinY(bounds) + self.boundingBox.origin.y * NSHeight(bounds);
+    CGFloat w = self.boundingBox.size.width * NSWidth(bounds);
+    CGFloat h = self.boundingBox.size.height * NSHeight(bounds);
+    return NSInsetRect(NSMakeRect(x, y, w, h), -2.0, -1.5);
+}
+
+@end
+
 @implementation CSTextObservation
 
 - (instancetype)initWithText:(NSString *)text
                  boundingBox:(NSRect)boundingBox
                   confidence:(float)confidence
                    lineIndex:(NSInteger)lineIndex {
+    return [self initWithText:text boundingBox:boundingBox confidence:confidence lineIndex:lineIndex words:@[]];
+}
+
+- (instancetype)initWithText:(NSString *)text
+                 boundingBox:(NSRect)boundingBox
+                  confidence:(float)confidence
+                   lineIndex:(NSInteger)lineIndex
+                       words:(NSArray<CSTextWord *> *)words {
     if ((self = [super init])) {
         _text = [text copy];
         _boundingBox = boundingBox;
         _confidence = confidence;
         _lineIndex = lineIndex;
+        _words = [words copy] ?: @[];
     }
     return self;
 }
@@ -571,11 +600,33 @@ static BOOL gOCRTaskCancelled = NO;
         } else {
             CGImageRef ocrImage = cgImage;
             BOOL ownsOCRImage = NO;
+            BOOL needsPadRemap = NO;
             CGFloat padNormX = 0.0, padNormY = 0.0;
             CGFloat contentNormW = 1.0, contentNormH = 1.0;
             size_t srcW = CGImageGetWidth(cgImage);
             size_t srcH = CGImageGetHeight(cgImage);
-            if (srcW > 0 && srcH > 0 && (srcW < 240 || srcH < 100)) {
+            size_t maxDim = MAX(srcW, srcH);
+            if (maxDim > 1800) {
+                // Downscale huge Retina captures uniformly to max 1600px longest edge:
+                // 2.5–4x faster Vision pass with much lower GPU/ANE memory; [0,1] coords stay exact.
+                CGFloat scale = 1600.0 / (CGFloat)maxDim;
+                size_t dstW = MAX(1, (size_t)llround((CGFloat)srcW * scale));
+                size_t dstH = MAX(1, (size_t)llround((CGFloat)srcH * scale));
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CGContextRef ctx = CGBitmapContextCreate(NULL, dstW, dstH, 8, 0, cs,
+                                                         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGColorSpaceRelease(cs);
+                if (ctx != NULL) {
+                    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+                    CGContextDrawImage(ctx, CGRectMake(0, 0, dstW, dstH), cgImage);
+                    CGImageRef scaled = CGBitmapContextCreateImage(ctx);
+                    CGContextRelease(ctx);
+                    if (scaled != NULL) {
+                        ocrImage = scaled;
+                        ownsOCRImage = YES;
+                    }
+                }
+            } else if (srcW > 0 && srcH > 0 && (srcW < 240 || srcH < 100)) {
                 // Tight single-line or small crops often miss Vision's text detector; upscale and add neutral margin.
                 CGFloat scale = (srcH < 48) ? 3.0 : 2.0;
                 CGFloat pad = 24.0;
@@ -595,6 +646,7 @@ static BOOL gOCRTaskCancelled = NO;
                     if (padded != NULL) {
                         ocrImage = padded;
                         ownsOCRImage = YES;
+                        needsPadRemap = YES;
                         padNormX = pad / (CGFloat)dstW;
                         padNormY = pad / (CGFloat)dstH;
                         contentNormW = ((CGFloat)srcW * scale) / (CGFloat)dstW;
@@ -605,7 +657,7 @@ static BOOL gOCRTaskCancelled = NO;
 
             VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:ocrImage options:@{}];
             VNRecognizeTextRequest *textRequest = [[VNRecognizeTextRequest alloc] init];
-            textRequest.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+            textRequest.recognitionLevel = fastPath ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
             textRequest.usesLanguageCorrection = YES;
             if (!fastPath) {
                 if (@available(macOS 13.0, *)) {
@@ -614,13 +666,15 @@ static BOOL gOCRTaskCancelled = NO;
             }
 
             VNDetectBarcodesRequest *barcodeRequest = [[VNDetectBarcodesRequest alloc] init];
-            barcodeRequest.symbologies = @[
-                VNBarcodeSymbologyQR,
-                VNBarcodeSymbologyAztec,
-                VNBarcodeSymbologyDataMatrix,
-                VNBarcodeSymbologyCode128,
-                VNBarcodeSymbologyEAN13
-            ];
+            barcodeRequest.symbologies = fastPath
+                ? @[VNBarcodeSymbologyQR]
+                : @[
+                    VNBarcodeSymbologyQR,
+                    VNBarcodeSymbologyAztec,
+                    VNBarcodeSymbologyDataMatrix,
+                    VNBarcodeSymbologyCode128,
+                    VNBarcodeSymbologyEAN13
+                ];
 
             NSError *performError = nil;
             BOOL bothOK = [handler performRequests:@[textRequest, barcodeRequest] error:&performError];
@@ -632,13 +686,23 @@ static BOOL gOCRTaskCancelled = NO;
                 }
             }
 
+            // If fastPath found nothing at all (e.g. stylized/faint text), automatically fall back to Accurate.
+            if (fastPath && capturedError == nil && textRequest.results.count == 0 && barcodeRequest.results.count == 0) {
+                VNRecognizeTextRequest *accurateReq = [[VNRecognizeTextRequest alloc] init];
+                accurateReq.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+                accurateReq.usesLanguageCorrection = YES;
+                if ([handler performRequests:@[accurateReq] error:NULL]) {
+                    textRequest = accurateReq;
+                }
+            }
+
             if (capturedError == nil) {
                 NSArray<CSBarcodeObservation *> *barcodes = [self barcodesFromRequest:barcodeRequest
                                                                           requestSucceeded:bothOK
                                                                                    cgImage:ocrImage];
                 NSArray<VNRecognizedTextObservation *> *results = textRequest.results ?: @[];
                 finalResult = [self resultFromObservations:results barcodes:barcodes];
-                if (ownsOCRImage && finalResult != nil && contentNormW > 0.0 && contentNormH > 0.0) {
+                if (needsPadRemap && finalResult != nil && contentNormW > 0.0 && contentNormH > 0.0) {
                     NSRect (^remapBox)(NSRect) = ^NSRect(NSRect b) {
                         CGFloat rx = MAX(0.0, MIN(1.0, (b.origin.x - padNormX) / contentNormW));
                         CGFloat ry = MAX(0.0, MIN(1.0, (b.origin.y - padNormY) / contentNormH));
@@ -648,10 +712,15 @@ static BOOL gOCRTaskCancelled = NO;
                     };
                     NSMutableArray<CSTextObservation *> *mappedObs = [NSMutableArray arrayWithCapacity:finalResult.observations.count];
                     for (CSTextObservation *o in finalResult.observations) {
+                        NSMutableArray<CSTextWord *> *mappedWords = [NSMutableArray arrayWithCapacity:o.words.count];
+                        for (CSTextWord *wd in o.words) {
+                            [mappedWords addObject:[[CSTextWord alloc] initWithText:wd.text boundingBox:remapBox(wd.boundingBox)]];
+                        }
                         [mappedObs addObject:[[CSTextObservation alloc] initWithText:o.text
                                                                          boundingBox:remapBox(o.boundingBox)
                                                                           confidence:o.confidence
-                                                                           lineIndex:o.lineIndex]];
+                                                                           lineIndex:o.lineIndex
+                                                                               words:mappedWords]];
                     }
                     NSMutableArray<CSBarcodeObservation *> *mappedBarcodes = [NSMutableArray arrayWithCapacity:finalResult.barcodes.count];
                     for (CSBarcodeObservation *bc in finalResult.barcodes) {
@@ -803,13 +872,32 @@ static BOOL gOCRTaskCancelled = NO;
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
         for (VNRecognizedTextObservation *observation in band) {
             VNRecognizedText *candidate = [observation topCandidates:1].firstObject;
-            NSString *trimmed = [candidate.string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            NSString *raw = candidate.string ?: @"";
+            NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (trimmed.length > 0) {
                 [parts addObject:trimmed];
+                NSMutableArray<CSTextWord *> *words = [NSMutableArray array];
+                NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+                NSUInteger len = raw.length;
+                NSUInteger pos = 0;
+                while (pos < len) {
+                    while (pos < len && [ws characterIsMember:[raw characterAtIndex:pos]]) pos++;
+                    if (pos >= len) break;
+                    NSUInteger start = pos;
+                    while (pos < len && ![ws characterIsMember:[raw characterAtIndex:pos]]) pos++;
+                    NSRange range = NSMakeRange(start, pos - start);
+                    NSString *tok = [raw substringWithRange:range];
+                    VNRectangleObservation *wRect = [candidate boundingBoxForRange:range error:NULL];
+                    NSRect wordBox = wRect != nil
+                        ? NSRectFromCGRect(wRect.boundingBox)
+                        : NSRectFromCGRect(observation.boundingBox);
+                    [words addObject:[[CSTextWord alloc] initWithText:tok boundingBox:wordBox]];
+                }
                 CSTextObservation *item = [[CSTextObservation alloc] initWithText:trimmed
                                                                       boundingBox:NSRectFromCGRect(observation.boundingBox)
                                                                        confidence:candidate.confidence
-                                                                        lineIndex:lineIndex];
+                                                                        lineIndex:lineIndex
+                                                                            words:words];
                 [orderedObservations addObject:item];
             }
         }

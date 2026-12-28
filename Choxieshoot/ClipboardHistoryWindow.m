@@ -4,11 +4,11 @@
 #import "CSTheme.h"
 #import "ChoxieshootPreferences.h"
 
-static const CGFloat kWidth = 336.0;
-static const CGFloat kHeight = 412.0;
+static const CGFloat kWidth = 344.0;
+static const CGFloat kHeight = 428.0;
 static const CGFloat kPad = 12.0;
-static const CGFloat kRowHeight = 54.0;
-static const CGFloat kRowGap = 5.0;
+static const CGFloat kRowHeight = 58.0;
+static const CGFloat kRowGap = 6.0;
 
 static NSString *FormatShortAge(NSTimeInterval createdAt) {
     NSTimeInterval diff = MAX(0.0, [NSDate timeIntervalSinceReferenceDate] - createdAt);
@@ -27,10 +27,11 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 - (BOOL)isFlipped { return YES; }
 @end
 
-#pragma mark - Card row view
+#pragma mark - Elevated tactile card row
 
 @interface CSClipboardRowView : NSView
 @property (nonatomic, strong) CSClipboardItem *item;
+@property (nonatomic) NSUInteger rowIndex;
 @property (nonatomic, strong, nullable) NSImage *thumbnail;
 @property (nonatomic) BOOL selected;
 @property (nonatomic) BOOL hovered;
@@ -45,9 +46,10 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     NSButton *_deleteBtn;
 }
 
-- (instancetype)initWithFrame:(NSRect)frameRect item:(CSClipboardItem *)item {
+- (instancetype)initWithFrame:(NSRect)frameRect item:(CSClipboardItem *)item index:(NSUInteger)index {
     if ((self = [super initWithFrame:frameRect])) {
         _item = item;
+        _rowIndex = index;
         self.wantsLayer = YES;
         NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
                                                             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
@@ -68,34 +70,31 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 
 - (BOOL)isFlipped { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 
 - (NSButton *)actionButtonWithSymbol:(NSString *)symbol tooltip:(NSString *)tip action:(SEL)action {
     NSButton *btn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
     btn.bordered = NO;
     btn.bezelStyle = NSBezelStyleInline;
     btn.wantsLayer = YES;
-    btn.layer.cornerRadius = 5.0;
-    btn.image = [CSTheme symbol:symbol size:10.5 weight:NSFontWeightMedium];
+    btn.layer.cornerRadius = 11.0;
+    btn.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.10].CGColor;
+    btn.image = [CSTheme symbol:symbol size:10.0 weight:NSFontWeightSemibold];
     btn.imagePosition = NSImageOnly;
     btn.toolTip = tip;
     btn.target = self;
     btn.action = action;
-    __block NSColor *tint = nil;
-    [CSTheme drawForView:self block:^{
-        tint = [CSTheme mutedText];
-    }];
-    btn.contentTintColor = tint ?: [NSColor secondaryLabelColor];
+    btn.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.86];
     return btn;
 }
 
 - (void)layoutButtons {
     CGFloat w = NSWidth(self.bounds);
-    CGFloat y = 8.0;
-    CGFloat x = w - 8.0 - 22.0;
+    CGFloat y = floor((NSHeight(self.bounds) - 22.0) * 0.5);
+    CGFloat x = w - 9.0 - 22.0;
     _deleteBtn.frame = NSMakeRect(x, y, 22.0, 22.0);
     if (_editBtn != nil) {
-        _editBtn.frame = NSMakeRect(x - 24.0, y, 22.0, 22.0);
+        _editBtn.frame = NSMakeRect(x - 26.0, y, 22.0, 22.0);
     }
 }
 
@@ -111,17 +110,20 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 }
 
 - (void)setSelected:(BOOL)selected {
+    if (_selected == selected) return;
     _selected = selected;
     self.needsDisplay = YES;
 }
 
 - (void)setHovered:(BOOL)hovered {
+    if (_hovered == hovered) return;
     _hovered = hovered;
     [self updateButtonVisibility];
     self.needsDisplay = YES;
 }
 
 - (void)mouseEntered:(NSEvent *)event {
+    (void)event;
     self.hovered = YES;
     if (self.onHover != nil) {
         self.onHover();
@@ -129,6 +131,7 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 }
 
 - (void)mouseExited:(NSEvent *)event {
+    (void)event;
     self.hovered = NO;
 }
 
@@ -139,40 +142,62 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     }
 }
 
-- (void)editClicked:(id)sender { if (self.onEdit) self.onEdit(); }
-- (void)deleteClicked:(id)sender { if (self.onDelete) self.onDelete(); }
+- (void)editClicked:(id)sender { (void)sender; if (self.onEdit) self.onEdit(); }
+- (void)deleteClicked:(id)sender { (void)sender; if (self.onDelete) self.onDelete(); }
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     [CSTheme drawForView:self block:^{
         NSRect card = NSInsetRect(self.bounds, 0.5, 0.5);
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:card xRadius:9.0 yRadius:9.0];
-
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:card xRadius:10.0 yRadius:10.0];
         NSColor *accent = [CSTheme accent];
-        NSColor *fill = [NSColor colorWithWhite:1.0 alpha:0.045];
-        NSColor *border = [NSColor colorWithWhite:1.0 alpha:0.08];
-        if (self.selected || self.hovered) {
-            fill = [accent colorWithAlphaComponent:self.hovered ? 0.16 : 0.11];
-            border = [accent colorWithAlphaComponent:self.hovered ? 0.72 : 0.45];
-        }
+        BOOL active = (self.selected || self.hovered);
+
+        NSColor *fill = active
+            ? [accent colorWithAlphaComponent:self.hovered ? 0.18 : 0.13]
+            : [NSColor colorWithWhite:1.0 alpha:0.05];
+        NSColor *border = active
+            ? [accent colorWithAlphaComponent:self.hovered ? 0.78 : 0.56]
+            : [NSColor colorWithWhite:1.0 alpha:0.09];
         [fill setFill];
         [path fill];
-        path.lineWidth = (self.selected || self.hovered) ? 1.15 : 0.8;
+        path.lineWidth = active ? 1.2 : 0.8;
         [border setStroke];
         [path stroke];
 
+        // Subtle inner top specular edge for tactile depth
+        if (active) {
+            NSBezierPath *topHi = [NSBezierPath bezierPath];
+            [topHi moveToPoint:NSMakePoint(NSMinX(card) + 12.0, NSMinY(card) + 0.6)];
+            [topHi lineToPoint:NSMakePoint(NSMaxX(card) - 12.0, NSMinY(card) + 0.6)];
+            [[NSColor colorWithWhite:1.0 alpha:0.16] setStroke];
+            topHi.lineWidth = 0.8;
+            [topHi stroke];
+
+            // Signature Seafoam left indicator pill
+            NSRect ind = NSMakeRect(4.0, floor((NSHeight(self.bounds) - 28.0) * 0.5), 2.5, 28.0);
+            NSBezierPath *indPath = [NSBezierPath bezierPathWithRoundedRect:ind xRadius:1.25 yRadius:1.25];
+            [accent setFill];
+            [indPath fill];
+        }
+
         NSString *age = FormatShortAge(self.item.createdAt);
         NSDictionary *ageAttrs = @{
-            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10.0 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName: [CSTheme mutedText]
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9.5 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: [NSColor colorWithWhite:1.0 alpha:0.48]
         };
         NSSize ageSize = [age sizeWithAttributes:ageAttrs];
         BOOL showActions = self.hovered;
+        BOOL hasKeycap = (self.rowIndex < 9);
+        CGFloat metaRightReserve = showActions
+            ? (self.item.isImageOrVideo ? 62.0 : 38.0)
+            : (MAX(ageSize.width, hasKeycap ? 17.0 : 0.0) + 18.0);
 
         if (self.item.isImageOrVideo) {
-            // Thumbnail on left
-            NSRect thumbRect = NSMakeRect(9.0, 9.0, 46.0, 36.0);
-            NSBezierPath *thumbClip = [NSBezierPath bezierPathWithRoundedRect:thumbRect xRadius:6.0 yRadius:6.0];
+            // Crisp rounded thumbnail on left
+            CGFloat tx = active ? 12.0 : 9.0;
+            NSRect thumbRect = NSMakeRect(tx, 9.0, 54.0, 40.0);
+            NSBezierPath *thumbClip = [NSBezierPath bezierPathWithRoundedRect:thumbRect xRadius:7.0 yRadius:7.0];
             [[NSColor colorWithWhite:1.0 alpha:0.06] setFill];
             [thumbClip fill];
             if (self.thumbnail != nil) {
@@ -189,7 +214,7 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
             } else {
                 NSString *sym = self.item.isVideoFile ? @"film" : @"photo";
                 NSColor *symColor = self.item.isVideoFile ? [CSTheme videoAccent] : accent;
-                NSImage *icon = [CSTheme tintedSymbol:sym pointSize:14.0 weight:NSFontWeightMedium color:symColor];
+                NSImage *icon = [CSTheme tintedSymbol:sym pointSize:15.0 weight:NSFontWeightMedium color:symColor];
                 if (icon != nil) {
                     [icon drawInRect:NSMakeRect(NSMidX(thumbRect) - icon.size.width * 0.5,
                                                 NSMidY(thumbRect) - icon.size.height * 0.5,
@@ -197,66 +222,82 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
                             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0 respectFlipped:YES hints:nil];
                 }
             }
-            [[NSColor colorWithWhite:1.0 alpha:0.12] setStroke];
-            thumbClip.lineWidth = 0.8;
+            [[NSColor colorWithWhite:1.0 alpha:0.16] setStroke];
+            thumbClip.lineWidth = 0.9;
             [thumbClip stroke];
 
-            CGFloat textX = 64.0;
-            CGFloat rightReserve = showActions ? 58.0 : (ageSize.width + 16.0);
-            CGFloat textW = MAX(60.0, NSWidth(self.bounds) - textX - rightReserve);
+            CGFloat textX = tx + 63.0;
+            CGFloat textW = MAX(60.0, NSWidth(self.bounds) - textX - metaRightReserve);
 
             NSMutableParagraphStyle *trunc = [[NSMutableParagraphStyle alloc] init];
             trunc.lineBreakMode = NSLineBreakByTruncatingTail;
 
             NSString *title = self.item.previewText.length > 0 ? self.item.previewText
                             : (self.item.isVideoFile ? @"Recording" : @"Screenshot");
-            [title drawInRect:NSMakeRect(textX, 11.0, textW, 17.0) withAttributes:@{
-                NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+            [title drawInRect:NSMakeRect(textX, 12.0, textW, 18.0) withAttributes:@{
+                NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
                 NSForegroundColorAttributeName: [CSTheme text],
                 NSParagraphStyleAttributeName: trunc
             }];
 
             NSString *sub = (self.item.pixelWidth > 0 && self.item.pixelHeight > 0)
-                ? [NSString stringWithFormat:@"%lu×%lu · %@", (unsigned long)self.item.pixelWidth, (unsigned long)self.item.pixelHeight, age]
-                : (self.item.isVideoFile ? [NSString stringWithFormat:@"Video · %@", age] : age);
-            [sub drawInRect:NSMakeRect(textX, 29.0, textW, 14.0) withAttributes:@{
+                ? [NSString stringWithFormat:@"%lu × %lu", (unsigned long)self.item.pixelWidth, (unsigned long)self.item.pixelHeight]
+                : (self.item.isVideoFile ? @"Video clip" : @"Image");
+            [sub drawInRect:NSMakeRect(textX, 31.0, textW, 14.0) withAttributes:@{
                 NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightRegular],
                 NSForegroundColorAttributeName: [CSTheme mutedText],
                 NSParagraphStyleAttributeName: trunc
             }];
-
-            if (!showActions) {
-                [age drawAtPoint:NSMakePoint(NSWidth(self.bounds) - 10.0 - ageSize.width, 13.0) withAttributes:ageAttrs];
-            }
         } else {
-            // Text items get full readable width with up to 2 clean wrapped lines (centered when 1 line).
-            CGFloat textX = 11.0;
-            CGFloat rightReserve = showActions ? 36.0 : (ageSize.width + 16.0);
-            CGFloat textW = MAX(80.0, NSWidth(self.bounds) - textX - rightReserve);
+            // Text items get full readable width with clean 2-line wrapping, vertically centered when 1 line.
+            CGFloat textX = active ? 13.0 : 11.0;
+            CGFloat textW = MAX(80.0, NSWidth(self.bounds) - textX - metaRightReserve);
 
             NSMutableParagraphStyle *wrap = [[NSMutableParagraphStyle alloc] init];
             wrap.lineBreakMode = NSLineBreakByWordWrapping;
             wrap.lineSpacing = 1.5;
             NSDictionary *textAttrs = @{
-                NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+                NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
                 NSForegroundColorAttributeName: [CSTheme text],
                 NSParagraphStyleAttributeName: wrap
             };
 
             NSString *text = [self.item.previewText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (text.length == 0) text = @"Copied text";
-            NSRect measured = [text boundingRectWithSize:NSMakeSize(textW, 36.0)
+            NSRect measured = [text boundingRectWithSize:NSMakeSize(textW, 38.0)
                                                  options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine)
                                               attributes:textAttrs];
-            CGFloat drawH = MIN(36.0, MAX(16.0, ceil(NSHeight(measured))));
+            CGFloat drawH = MIN(38.0, MAX(17.0, ceil(NSHeight(measured))));
             CGFloat drawY = floor((NSHeight(self.bounds) - drawH) * 0.5);
             [text drawWithRect:NSMakeRect(textX, drawY, textW, drawH)
                        options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine)
                     attributes:textAttrs];
+        }
 
-            if (!showActions) {
+        // Right-edge compact age + keycap shortcut badge (1–9) when not hovering
+        if (!showActions) {
+            CGFloat rightX = NSWidth(self.bounds) - 10.0;
+            if (hasKeycap) {
+                NSRect cap = NSMakeRect(rightX - 16.0, 12.0, 16.0, 16.0);
+                NSBezierPath *capPath = [NSBezierPath bezierPathWithRoundedRect:cap xRadius:4.0 yRadius:4.0];
+                [[NSColor colorWithWhite:1.0 alpha:(active ? 0.14 : 0.08)] setFill];
+                [capPath fill];
+                [[NSColor colorWithWhite:1.0 alpha:(active ? 0.24 : 0.14)] setStroke];
+                capPath.lineWidth = 0.7;
+                [capPath stroke];
+                NSString *num = [NSString stringWithFormat:@"%lu", (unsigned long)(self.rowIndex + 1)];
+                NSDictionary *numAttrs = @{
+                    NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9.0 weight:NSFontWeightSemibold],
+                    NSForegroundColorAttributeName: [NSColor colorWithWhite:1.0 alpha:(active ? 0.90 : 0.60)]
+                };
+                NSSize nsz = [num sizeWithAttributes:numAttrs];
+                [num drawAtPoint:NSMakePoint(round(NSMidX(cap) - nsz.width * 0.5),
+                                             round(NSMidY(cap) - nsz.height * 0.5))
+                  withAttributes:numAttrs];
+                [age drawAtPoint:NSMakePoint(rightX - ageSize.width, 33.0) withAttributes:ageAttrs];
+            } else {
                 CGFloat ageY = floor((NSHeight(self.bounds) - ageSize.height) * 0.5);
-                [age drawAtPoint:NSMakePoint(NSWidth(self.bounds) - 10.0 - ageSize.width, ageY) withAttributes:ageAttrs];
+                [age drawAtPoint:NSMakePoint(rightX - ageSize.width, ageY) withAttributes:ageAttrs];
             }
         }
     }];
@@ -270,8 +311,10 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 @end
 
 @implementation ClipboardHistoryWindow {
+    NSTextField *_countLabel;
     NSView *_searchContainer;
     NSTextField *_searchField;
+    NSTextField *_shortcutBadge;
     NSButton *_searchClearBtn;
     NSScrollView *_scrollView;
     CSFlippedDocumentView *_docView;
@@ -331,6 +374,8 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     NSButton *btn = [[NSButton alloc] initWithFrame:NSZeroRect];
     btn.bordered = NO;
     btn.bezelStyle = NSBezelStyleInline;
+    btn.wantsLayer = YES;
+    btn.layer.cornerRadius = 6.0;
     btn.image = [CSTheme symbol:symbol size:11.5 weight:NSFontWeightMedium];
     btn.imagePosition = NSImageOnly;
     btn.toolTip = tip;
@@ -343,54 +388,60 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kWidth, kHeight)];
     content.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     content.wantsLayer = YES;
-    content.layer.cornerRadius = 14.0;
+    content.layer.cornerRadius = 16.0;
     content.layer.masksToBounds = YES;
     content.layer.borderWidth = 1.0;
 
-    __block NSColor *hudBg = nil;
-    __block NSColor *hudBorder = nil;
     __block NSColor *accent = nil;
     __block NSColor *text = nil;
     __block NSColor *muted = nil;
-    __block NSColor *subtle = nil;
-    __block NSColor *ctrlBg = nil;
-    __block NSColor *ctrlBorder = nil;
     [CSTheme drawForView:content block:^{
-        hudBg = [CSTheme hudSurface];
-        hudBorder = [CSTheme hudBorder];
         accent = [CSTheme accent];
         text = [CSTheme text];
         muted = [CSTheme mutedText];
-        subtle = [CSTheme subtleBorder];
-        ctrlBg = [CSTheme controlSurface];
-        ctrlBorder = [CSTheme border];
     }];
 
-    content.layer.backgroundColor = hudBg.CGColor;
-    content.layer.borderColor = hudBorder.CGColor;
+    content.layer.backgroundColor = [NSColor colorWithSRGBRed:0.045 green:0.064 blue:0.064 alpha:0.96].CGColor;
+    content.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.15].CGColor;
+
+    // Top inner specular highlight hairline
+    [content addSubview:[CSControls fillViewWithFrame:NSMakeRect(16.0, kHeight - 1.5, kWidth - 32.0, 1.0)
+                                               color:[NSColor colorWithWhite:1.0 alpha:0.14]]];
 
     CGFloat innerW = kWidth - kPad * 2.0;
 
-    // Slim Header (y: 374..412)
-    NSImageView *iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(kPad, 385.0, 16.0, 16.0)];
-    iconView.image = [CSTheme tintedSymbol:@"doc.on.clipboard" pointSize:13.0 weight:NSFontWeightSemibold color:accent];
-    [content addSubview:iconView];
+    // Refined Header (44pt tall, y: 384..428)
+    NSView *iconBadge = [[NSView alloc] initWithFrame:NSMakeRect(kPad, 394.0, 24.0, 24.0)];
+    iconBadge.wantsLayer = YES;
+    iconBadge.layer.cornerRadius = 7.0;
+    iconBadge.layer.backgroundColor = [accent colorWithAlphaComponent:0.16].CGColor;
+    iconBadge.layer.borderWidth = 1.0;
+    iconBadge.layer.borderColor = [accent colorWithAlphaComponent:0.32].CGColor;
+    NSImageView *iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(4.0, 4.0, 16.0, 16.0)];
+    iconView.image = [CSTheme tintedSymbol:@"doc.on.clipboard" pointSize:12.0 weight:NSFontWeightSemibold color:accent];
+    [iconBadge addSubview:iconView];
+    [content addSubview:iconBadge];
 
-    NSTextField *title = [CSControls labelWithString:@"Clipboard" size:13.0 weight:NSFontWeightSemibold color:text];
-    title.frame = NSMakeRect(kPad + 22.0, 384.0, 120.0, 18.0);
+    NSTextField *title = [CSControls labelWithString:@"Clipboard" size:13.5 weight:NSFontWeightSemibold color:text];
+    title.frame = NSMakeRect(kPad + 32.0, 397.0, 74.0, 18.0);
     [content addSubview:title];
+
+    _countLabel = [CSControls labelWithString:@"" size:10.5 weight:NSFontWeightMedium color:muted];
+    _countLabel.font = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+    _countLabel.frame = NSMakeRect(kPad + 104.0, 398.0, 44.0, 15.0);
+    [content addSubview:_countLabel];
 
     NSButton *closeBtn = [self headerIconButton:@"xmark" tooltip:@"Close (Esc)" action:@selector(closeClicked:)];
     closeBtn.contentTintColor = muted;
-    closeBtn.frame = NSMakeRect(kWidth - kPad - 22.0, 382.0, 22.0, 22.0);
+    closeBtn.frame = NSMakeRect(kWidth - kPad - 24.0, 394.0, 24.0, 24.0);
     [content addSubview:closeBtn];
 
     NSButton *settingsBtn = [self headerIconButton:@"gearshape" tooltip:@"Clipboard Settings" action:@selector(settingsClicked:)];
     settingsBtn.contentTintColor = muted;
-    settingsBtn.frame = NSMakeRect(NSMinX(closeBtn.frame) - 26.0, 382.0, 22.0, 22.0);
+    settingsBtn.frame = NSMakeRect(NSMinX(closeBtn.frame) - 26.0, 394.0, 24.0, 24.0);
     [content addSubview:settingsBtn];
 
-    _clearButton = [[NSButton alloc] initWithFrame:NSMakeRect(NSMinX(settingsBtn.frame) - 46.0, 383.0, 40.0, 20.0)];
+    _clearButton = [[NSButton alloc] initWithFrame:NSMakeRect(NSMinX(settingsBtn.frame) - 46.0, 395.0, 40.0, 22.0)];
     _clearButton.bordered = NO;
     _clearButton.title = @"Clear";
     _clearButton.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
@@ -400,27 +451,28 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     _clearButton.toolTip = @"Clear clipboard history";
     [content addSubview:_clearButton];
 
-    [content addSubview:[CSControls fillViewWithFrame:NSMakeRect(0, 373.0, kWidth, 1.0) color:subtle]];
+    [content addSubview:[CSControls fillViewWithFrame:NSMakeRect(0, 383.0, kWidth, 1.0)
+                                               color:[NSColor colorWithWhite:1.0 alpha:0.08]]];
 
-    // Compact rounded search bar (y: 339..365)
-    _searchContainer = [[NSView alloc] initWithFrame:NSMakeRect(kPad, 339.0, innerW, 26.0)];
+    // Sleek recessed search pill (30pt tall, y: 344..374)
+    _searchContainer = [[NSView alloc] initWithFrame:NSMakeRect(kPad, 344.0, innerW, 30.0)];
     _searchContainer.wantsLayer = YES;
-    _searchContainer.layer.cornerRadius = CSRadiusSmall;
+    _searchContainer.layer.cornerRadius = 8.0;
     _searchContainer.layer.borderWidth = 1.0;
-    _searchContainer.layer.backgroundColor = ctrlBg.CGColor;
-    _searchContainer.layer.borderColor = ctrlBorder.CGColor;
+    _searchContainer.layer.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.28].CGColor;
+    _searchContainer.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.11].CGColor;
 
-    NSImageView *searchIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(8.0, 6.0, 13.0, 14.0)];
-    searchIcon.image = [CSTheme tintedSymbol:@"magnifyingglass" pointSize:11.0 weight:NSFontWeightMedium color:muted];
+    NSImageView *searchIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(9.0, 8.0, 13.0, 14.0)];
+    searchIcon.image = [CSTheme tintedSymbol:@"magnifyingglass" pointSize:11.5 weight:NSFontWeightMedium color:muted];
     searchIcon.imageScaling = NSImageScaleProportionallyDown;
     [_searchContainer addSubview:searchIcon];
 
-    _searchField = [[NSTextField alloc] initWithFrame:NSMakeRect(24.0, 5.0, innerW - 44.0, 16.0)];
+    _searchField = [[NSTextField alloc] initWithFrame:NSMakeRect(27.0, 6.0, innerW - 76.0, 17.0)];
     _searchField.bordered = NO;
     _searchField.drawsBackground = NO;
     _searchField.focusRingType = NSFocusRingTypeNone;
-    _searchField.placeholderString = @"Filter…";
-    _searchField.font = [NSFont systemFontOfSize:11.5];
+    _searchField.placeholderString = @"Type to filter…";
+    _searchField.font = [NSFont systemFontOfSize:12.0];
     _searchField.textColor = text;
     _searchField.cell.usesSingleLineMode = YES;
     _searchField.cell.scrollable = YES;
@@ -428,9 +480,17 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     [_searchField setAccessibilityLabel:@"Filter clipboard history"];
     [_searchContainer addSubview:_searchField];
 
-    _searchClearBtn = [[NSButton alloc] initWithFrame:NSMakeRect(innerW - 21.0, 5.0, 16.0, 16.0)];
+    _shortcutBadge = [CSControls labelWithString:@"⌘1–9" size:9.5 weight:NSFontWeightSemibold color:[NSColor colorWithWhite:1.0 alpha:0.46]];
+    _shortcutBadge.alignment = NSTextAlignmentCenter;
+    _shortcutBadge.wantsLayer = YES;
+    _shortcutBadge.layer.cornerRadius = 4.0;
+    _shortcutBadge.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.07].CGColor;
+    _shortcutBadge.frame = NSMakeRect(innerW - 44.0, 7.0, 36.0, 16.0);
+    [_searchContainer addSubview:_shortcutBadge];
+
+    _searchClearBtn = [[NSButton alloc] initWithFrame:NSMakeRect(innerW - 24.0, 7.0, 16.0, 16.0)];
     _searchClearBtn.bordered = NO;
-    _searchClearBtn.image = [CSTheme tintedSymbol:@"xmark.circle.fill" pointSize:11.0 weight:NSFontWeightMedium color:muted];
+    _searchClearBtn.image = [CSTheme tintedSymbol:@"xmark.circle.fill" pointSize:11.5 weight:NSFontWeightMedium color:muted];
     _searchClearBtn.imagePosition = NSImageOnly;
     _searchClearBtn.hidden = YES;
     _searchClearBtn.target = self;
@@ -438,13 +498,13 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     [_searchContainer addSubview:_searchClearBtn];
     [content addSubview:_searchContainer];
 
-    // Scroll list (y: 28..331)
-    _scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(kPad, 28.0, innerW, 303.0)];
+    // Scroll list (y: 36..336)
+    _scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(kPad, 36.0, innerW, 300.0)];
     _scrollView.drawsBackground = NO;
     _scrollView.hasVerticalScroller = YES;
     _scrollView.autohidesScrollers = YES;
     _scrollView.borderType = NSNoBorder;
-    _docView = [[CSFlippedDocumentView alloc] initWithFrame:NSMakeRect(0, 0, innerW, 303.0)];
+    _docView = [[CSFlippedDocumentView alloc] initWithFrame:NSMakeRect(0, 0, innerW, 300.0)];
     _scrollView.documentView = _docView;
     [content addSubview:_scrollView];
 
@@ -453,22 +513,30 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     _emptyLabel.font = [NSFont systemFontOfSize:12.0];
     _emptyLabel.textColor = muted;
     _emptyLabel.selectable = NO;
-    _emptyLabel.frame = NSMakeRect(kPad + 20.0, 178.0, innerW - 40.0, 44.0);
+    _emptyLabel.frame = NSMakeRect(kPad + 24.0, 184.0, innerW - 48.0, 44.0);
     _emptyLabel.hidden = YES;
     [content addSubview:_emptyLabel];
 
     _enableButton = [CSButton buttonWithTitle:@"Enable Clipboard History" symbol:nil kind:CSButtonKindPrimary
                                        target:self action:@selector(enableClipboard:)];
-    _enableButton.frame = NSMakeRect(floor((kWidth - 182.0) * 0.5), 136.0, 182.0, 30.0);
+    _enableButton.frame = NSMakeRect(floor((kWidth - 182.0) * 0.5), 140.0, 182.0, 30.0);
     _enableButton.hidden = YES;
     [content addSubview:_enableButton];
 
-    // Subtle bottom hint (y: 6..22)
-    NSTextField *hint = [CSControls labelWithString:@"Click or ↩ to copy · Esc to close"
-                                               size:10.0 weight:NSFontWeightMedium color:muted];
-    hint.alignment = NSTextAlignmentCenter;
-    hint.frame = NSMakeRect(kPad, 7.0, innerW, 14.0);
-    [content addSubview:hint];
+    // Clean Footer Bar (28pt tall, y: 0..28)
+    [content addSubview:[CSControls fillViewWithFrame:NSMakeRect(0, 28.0, kWidth, 1.0)
+                                               color:[NSColor colorWithWhite:1.0 alpha:0.08]]];
+
+    NSTextField *leftHint = [CSControls labelWithString:@"Click or ↩ to copy"
+                                                   size:10.0 weight:NSFontWeightMedium color:[NSColor colorWithWhite:1.0 alpha:0.46]];
+    leftHint.frame = NSMakeRect(kPad, 7.0, 140.0, 14.0);
+    [content addSubview:leftHint];
+
+    NSTextField *rightHint = [CSControls labelWithString:@"⌘1–9 quick · Esc"
+                                                    size:10.0 weight:NSFontWeightMedium color:[NSColor colorWithWhite:1.0 alpha:0.46]];
+    rightHint.alignment = NSTextAlignmentRight;
+    rightHint.frame = NSMakeRect(kWidth - kPad - 130.0, 7.0, 130.0, 14.0);
+    [content addSubview:rightHint];
 
     self.contentView = content;
 }
@@ -493,6 +561,7 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 
     _searchField.stringValue = @"";
     _searchClearBtn.hidden = YES;
+    _shortcutBadge.hidden = NO;
     [self reloadItems];
     [self orderFrontRegardless];
     [self makeKeyWindow];
@@ -579,7 +648,7 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
         for (NSUInteger i = 0; i < _filteredItems.count; i++) {
             CSClipboardItem *item = _filteredItems[i];
             NSRect rowFrame = NSMakeRect(0, i * (kRowHeight + kRowGap), rowW, kRowHeight);
-            CSClipboardRowView *row = [[CSClipboardRowView alloc] initWithFrame:rowFrame item:item];
+            CSClipboardRowView *row = [[CSClipboardRowView alloc] initWithFrame:rowFrame item:item index:i];
             if (item.thumbFilename.length > 0) {
                 row.thumbnail = [history loadThumbnailForItem:item];
             }
@@ -595,6 +664,9 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
         [self selectRowAtIndex:MIN(MAX(0, _selectedIndex), (NSInteger)_filteredItems.count - 1) scrollToVisible:NO];
     }
 
+    _countLabel.stringValue = _allItems.count > 0
+        ? [NSString stringWithFormat:@"%lu", (unsigned long)_allItems.count]
+        : @"";
     _clearButton.enabled = _allItems.count > 0;
 }
 
@@ -670,6 +742,7 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
     (void)sender;
     _searchField.stringValue = @"";
     _searchClearBtn.hidden = YES;
+    _shortcutBadge.hidden = NO;
     _selectedIndex = 0;
     [self applyFilterAndRebuild];
 }
@@ -690,7 +763,9 @@ static NSString *FormatShortAge(NSTimeInterval createdAt) {
 
 - (void)controlTextDidChange:(NSNotification *)obj {
     if (obj.object == _searchField) {
-        _searchClearBtn.hidden = (_searchField.stringValue.length == 0);
+        BOOL empty = (_searchField.stringValue.length == 0);
+        _searchClearBtn.hidden = empty;
+        _shortcutBadge.hidden = !empty;
         _selectedIndex = 0;
         [self applyFilterAndRebuild];
     }

@@ -246,6 +246,7 @@ static BOOL WasOpenedAtLogin(void) {
 /// Hands memory back once there is nothing left to edit.
 - (void)trimMemoryIfIdle {
     if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _clipboardWindow == nil && _quickTextOverlay == nil) {
+        [[NSURLCache sharedURLCache] removeAllCachedResponses];
         malloc_zone_pressure_relief(NULL, 0);
     }
 }

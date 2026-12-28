@@ -464,9 +464,9 @@ static int RunSaveTest(void) {
 
         // Verify Max 1280px downscaling
         NSBitmapImageRep *bigRep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2000 pixelsHigh:1000
-            bitsPerSample:8 samplesPerPixel:4 hasAlpha:NO isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
             bytesPerRow:0 bitsPerPixel:0];
-        memset(bigRep.bitmapData, 0x60, (size_t)bigRep.bytesPerRow * 1000);
+        memset(bigRep.bitmapData, 0xFF, (size_t)bigRep.bytesPerRow * 1000);
         NSImage *bigImg = [[NSImage alloc] initWithSize:NSMakeSize(2000, 1000)];
         [bigImg addRepresentation:bigRep];
         NSData *scaledData = [CSImageOutput dataForImage:bigImg extension:@"jpg" quality:0.85 scaleMode:CSImageScaleModeMax1280 optimize:YES];
@@ -2449,15 +2449,38 @@ static int RunUIPolishTest(void) {
             }
         }
 
-        // 10. QuickTextOverlay lightweight pill + region highlight + small-crop bounding box remap in [0, 1].
+        // 10. QuickTextOverlay lightweight pill (Lines | Words + All), word-level bounding boxes, remap in [0, 1].
         for (CSTextObservation *o in res.observations) {
             CHECK(NSMinX(o.boundingBox) >= 0.0 && NSMinY(o.boundingBox) >= 0.0 &&
                   NSMaxX(o.boundingBox) <= 1.001 && NSMaxY(o.boundingBox) <= 1.001,
                   "small-crop remapped boundingBox stays in [0,1]: %s", NSStringFromRect(o.boundingBox).UTF8String);
+            for (CSTextWord *wd in o.words) {
+                CHECK(NSMinX(wd.boundingBox) >= 0.0 && NSMinY(wd.boundingBox) >= 0.0 &&
+                      NSMaxX(wd.boundingBox) <= 1.001 && NSMaxY(wd.boundingBox) <= 1.001,
+                      "word boundingBox stays in [0,1]: %s", NSStringFromRect(wd.boundingBox).UTF8String);
+            }
         }
+        NSArray<CSTextWord *> *w0 = @[
+            [[CSTextWord alloc] initWithText:@"Visit" boundingBox:NSMakeRect(0.06, 0.72, 0.14, 0.16)],
+            [[CSTextWord alloc] initWithText:@"https://choxieshoot.local" boundingBox:NSMakeRect(0.22, 0.72, 0.56, 0.16)],
+            [[CSTextWord alloc] initWithText:@"today" boundingBox:NSMakeRect(0.80, 0.72, 0.14, 0.16)]
+        ];
+        NSArray<CSTextWord *> *w1 = @[
+            [[CSTextWord alloc] initWithText:@"Order" boundingBox:NSMakeRect(0.06, 0.30, 0.16, 0.16)],
+            [[CSTextWord alloc] initWithText:@"#4242" boundingBox:NSMakeRect(0.24, 0.30, 0.18, 0.16)],
+            [[CSTextWord alloc] initWithText:@"$149.99" boundingBox:NSMakeRect(0.45, 0.30, 0.24, 0.16)]
+        ];
+        CSTextRecognitionResult *wordRes = [[CSTextRecognitionResult alloc] initWithObservations:@[
+            [[CSTextObservation alloc] initWithText:@"Visit https://choxieshoot.local today"
+                                        boundingBox:NSMakeRect(0.06, 0.72, 0.88, 0.16) confidence:0.99 lineIndex:0 words:w0],
+            [[CSTextObservation alloc] initWithText:@"Order #4242 $149.99"
+                                        boundingBox:NSMakeRect(0.06, 0.30, 0.63, 0.16) confidence:0.97 lineIndex:1 words:w1]
+        ] fullText:@"Visit https://choxieshoot.local today\nOrder #4242 $149.99" barcodes:@[qr]];
         QuickTextOverlay *qto = [[QuickTextOverlay alloc] initWithScreenRect:NSMakeRect(200, 300, 420, 140)
                                                                        image:SampleImage(420, 140)];
-        [qto presentResultForTesting:snapRes];
+        [qto presentResultForTesting:wordRes];
+        qto.selectionMode = CSQuickTextModeWords;
+        CHECK(qto.selectionMode == CSQuickTextModeWords, "QuickTextOverlay switches to Words mode");
         NSView *pill = [qto resultPillViewForTesting];
         NSView *region = [qto regionOverlayViewForTesting];
         [pill layoutSubtreeIfNeeded];
@@ -2484,8 +2507,12 @@ static int RunUIPolishTest(void) {
         if (dir != nil) {
             NSBitmapImageRep *pillRep = [pill bitmapImageRepForCachingDisplayInRect:pill.bounds];
             [pill cacheDisplayInRect:pill.bounds toBitmapImageRep:pillRep];
-            NSData *pillPng = [pillRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            [pillPng writeToFile:[dir stringByAppendingPathComponent:@"quick_text_overlay.png"] atomically:YES];
+            [[pillRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                writeToFile:[dir stringByAppendingPathComponent:@"quick_text_pill_v2.png"] atomically:YES];
+            [region setValue:@(4) forKey:@"_hoveredIndex"];
+            [region cacheDisplayInRect:region.bounds toBitmapImageRep:regRep];
+            [[regRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                writeToFile:[dir stringByAppendingPathComponent:@"quick_text_region_words.png"] atomically:YES];
         }
         [qto dismiss];
     }
@@ -2644,7 +2671,7 @@ static int RunClipboardTest(void) {
             NSBitmapImageRep *rep = [root bitmapImageRepForCachingDisplayInRect:root.bounds];
             [root cacheDisplayInRect:root.bounds toBitmapImageRep:rep];
             NSData *pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            [pngData writeToFile:[dir stringByAppendingPathComponent:@"clipboard_overlay.png"] atomically:YES];
+            [pngData writeToFile:[dir stringByAppendingPathComponent:@"clipboard_overlay_v2.png"] atomically:YES];
         }
         [win close];
     }

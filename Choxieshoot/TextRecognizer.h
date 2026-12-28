@@ -2,6 +2,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// A single recognized word/token inside a line observation.
+/// `boundingBox` is normalized in [0, 1] with a bottom-left origin.
+@interface CSTextWord : NSObject
+
+@property (nonatomic, copy, readonly) NSString *text;
+@property (nonatomic, readonly) NSRect boundingBox;
+
+- (instancetype)initWithText:(NSString *)text boundingBox:(NSRect)boundingBox;
+- (NSRect)rectInBounds:(NSRect)bounds;
+
+@end
+
 /// A single recognized text region on the screenshot.
 /// `boundingBox` is normalized in [0, 1] with a bottom-left origin (matching AppKit view coordinates).
 @interface CSTextObservation : NSObject
@@ -10,11 +22,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSRect boundingBox;
 @property (nonatomic, readonly) float confidence;
 @property (nonatomic, readonly) NSInteger lineIndex;
+@property (nonatomic, copy, readonly) NSArray<CSTextWord *> *words;
 
 - (instancetype)initWithText:(NSString *)text
                  boundingBox:(NSRect)boundingBox
                   confidence:(float)confidence
                    lineIndex:(NSInteger)lineIndex;
+
+- (instancetype)initWithText:(NSString *)text
+                 boundingBox:(NSRect)boundingBox
+                  confidence:(float)confidence
+                   lineIndex:(NSInteger)lineIndex
+                       words:(NSArray<CSTextWord *> *)words;
 
 /// Converts the normalized bounding box into the given view bounds (bottom-left origin).
 - (NSRect)rectInBounds:(NSRect)bounds;
