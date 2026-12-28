@@ -334,6 +334,8 @@ static const CGFloat kCompactThreshold = 1230.0;
 @property (nonatomic) BOOL ocrActive;
 @property (nonatomic) CGFloat dividerX1;
 @property (nonatomic) CGFloat dividerX2;
+@property (nonatomic) CGFloat topDividerX1;
+@property (nonatomic) CGFloat topDividerX2;
 
 @end
 
@@ -381,6 +383,13 @@ static const CGFloat kCompactThreshold = 1230.0;
     }
     if (self.dividerX2 > 0.0) {
         NSRectFill(NSMakeRect(self.dividerX2, floor((h - 16.0) * 0.5), 1.0, 16.0));
+    }
+    CGFloat topCenter = h - 28.0;
+    if (self.topDividerX1 > 0.0) {
+        NSRectFill(NSMakeRect(self.topDividerX1, floor(topCenter - 8.0), 1.0, 16.0));
+    }
+    if (self.topDividerX2 > 0.0) {
+        NSRectFill(NSMakeRect(self.topDividerX2, floor(topCenter - 8.0), 1.0, 16.0));
     }
 }
 
@@ -878,6 +887,8 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     self.colorLabel.hidden = YES;
 
     if (!compact) {
+        self.topDividerX1 = 0.0;
+        self.topDividerX2 = 0.0;
         [self layoutSingleRowWithHeight:height width:width];
     } else {
         self.dividerX1 = 0.0;
@@ -933,10 +944,10 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
     CGFloat topRowCenter = height - 28.0;
     CGFloat bottomRowCenter = 24.0;
 
-    // Top row: all drawing tools + style modifiers + undo/redo centered with clear inter-group gap
+    // Top row: drawing tools | style modifiers | undo/redo centered with subtle hairline dividers
     NSInteger count = self.toolButtons.count + 3;
-    CGFloat toolsContentW = count * kToolSize + (count - 1) * kToolSpacing + 6.0;
-    CGFloat historyW = 12.0 + kActionSize + kActionSpacing + kActionSize;
+    CGFloat toolsContentW = count * kToolSize + (count - 1) * kToolSpacing + 14.0;
+    CGFloat historyW = 14.0 + kActionSize + kActionSpacing + kActionSize;
     CGFloat topTotalW = toolsContentW + historyW;
     CGFloat topX = MAX(kMargin, floor((width - topTotalW) / 2.0));
     CGFloat toolY = floor(topRowCenter - kToolSize / 2.0);
@@ -945,13 +956,16 @@ static void ToolTypeExplainInfo(ToolType type, NSString **outTitle, NSString **o
         button.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
         topX += kToolSize + kToolSpacing;
     }
-    topX += 6.0;
+    self.topDividerX1 = topX + 5.0;
+    topX += 14.0;
     self.fillButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.dashedButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
     topX += kToolSize + kToolSpacing;
     self.shadowButton.frame = NSMakeRect(topX, toolY, kToolSize, kToolSize);
-    topX += kToolSize + 12.0;
+    topX += kToolSize;
+    self.topDividerX2 = topX + 7.0;
+    topX += 14.0;
 
     CGFloat histY = floor(topRowCenter - kActionSize / 2.0);
     self.undoButton.frame = NSMakeRect(topX, histY, kActionSize, kActionSize);

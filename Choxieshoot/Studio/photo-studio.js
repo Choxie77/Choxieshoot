@@ -6,7 +6,8 @@
     Icons, STUDIO_BACKDROPS, drawStudioBackdrop, extractDominantColors,
     el, showToast, toggleTheme, API, openShareModal, openShortcutsModal,
     triggerDownload, createSliderRow, createSwitchRow, createSegments,
-    getComplexityMode, createComplexitySwitch
+    getComplexityMode, createComplexitySwitch,
+    syncSlidingIndicator, installCommandPalette, openCommandPalette
   } = window.CSStudio;
 
   const SIMPLE_TOOLS = new Set(["select", "arrow", "rect", "text", "highlighter", "redact", "crop"]);
@@ -259,6 +260,12 @@
     }
     syncUndoBtns();
 
+    const cmdkBtn = el("button", {
+      type: "button", class: "btn btn-ghost btn-sm cmdk-trigger",
+      "aria-label": "Command palette", "data-tip": "Command palette (⌘K)",
+      html: `${Icons.search}<kbd class="cmdk-kbd">⌘K</kbd>`,
+      onClick: () => openCommandPalette()
+    });
     const topbar = el("header", { class: "topbar" }, [
       el("div", { class: "topbar-group topbar-left" }, [
         el("a", { class: "nav-back-link", href: "/", html: `${Icons.arrowLeft}<span>Library</span>` }),
@@ -268,6 +275,7 @@
         dimReadout
       ]),
       el("div", { class: "topbar-group topbar-right" }, [
+        cmdkBtn,
         modeSwitch,
         el("span", { class: "bar-divider" }),
         undoBtn, redoBtn, compareBtn,
@@ -447,7 +455,8 @@
     const compareDivider = el("div", { class: "compare-divider", style: { display: "none" } }, [compareHandle]);
     const beforeTag = el("span", { class: "compare-tag before", text: "Before", style: { display: "none" } });
     const afterTag = el("span", { class: "compare-tag after", text: "After", style: { display: "none" } });
-    const canvasShell = el("div", { class: "photo-canvas-shell cursor-default" }, [canvas, compareDivider, beforeTag, afterTag]);
+    const layerQuickBar = el("div", { class: "layer-quick-bar", style: { display: "none" } });
+    const canvasShell = el("div", { class: "photo-canvas-shell cursor-default" }, [canvas, compareDivider, beforeTag, afterTag, layerQuickBar]);
     const viewport = el("div", { class: "stage-viewport" }, [canvasShell]);
 
     function syncCompareUI() {
@@ -519,8 +528,13 @@
 
     function syncTabs() {
       Object.keys(tabBtns).forEach((k) => tabBtns[k].classList.toggle("is-active", k === state.activeTab));
+      syncSlidingIndicator(tabsBar, tabBtns[state.activeTab]);
+      inspectorBody.classList.remove("is-tab-entering");
+      void inspectorBody.offsetWidth;
+      inspectorBody.classList.add("is-tab-entering");
       syncInspectorUI();
     }
+    window.addEventListener("resize", () => syncSlidingIndicator(tabsBar, tabBtns[state.activeTab]));
 
     function syncInspectorUI() {
       inspectorBody.innerHTML = "";
@@ -1580,6 +1594,22 @@
         c.stroke();
       }
 
+      // Smart center alignment snap guides during drag
+      if (!showBeforeOnly && (activeSnapGuides.x || activeSnapGuides.y)) {
+        c.save();
+        c.translate(m.imgX, m.imgY);
+        c.strokeStyle = "#20CBB3";
+        c.lineWidth = Math.max(1, 1.2 / Math.max(0.2, stageScale));
+        c.setLineDash([4 / Math.max(0.2, stageScale), 4 / Math.max(0.2, stageScale)]);
+        if (activeSnapGuides.x) {
+          c.beginPath(); c.moveTo(m.imgW / 2, 0); c.lineTo(m.imgW / 2, m.imgH); c.stroke();
+        }
+        if (activeSnapGuides.y) {
+          c.beginPath(); c.moveTo(0, m.imgH / 2); c.lineTo(m.imgW, m.imgH / 2); c.stroke();
+        }
+        c.restore();
+      }
+
       // Active crop preview overlay
       if (activeCropDraft) {
         c.save();
@@ -1638,6 +1668,87 @@
         : "";
       zoomReadout.textContent = `${Math.round(stageScale * 100)}%`;
       dimReadout.textContent = `${Math.round(m.rawW)} × ${Math.round(m.rawH)}`;
+      updateLayerQuickBar(m);
+    }
+
+    let activeSnapGuides = { x: false, y: false };
+    let spaceHeld = false;
+    let panState = null;
+
+    function cloneLayerWithNewId(src) {
+      const copy = JSON.parse(JSON.stringify(src));
+      copy.id = makeId();
+      if (!String(copy.name || "").endsWith(" copy")) copy.name = `${copy.name || copy.type} copy`;
+      return copy;
+    }
+
+    function updateLayerQuickBar(metrics) {
+      const sel = state.layers.find((l) => l.id === state.selectedLayerId);
+      if (!sel || state.tool !== "select" || dragState || activeTextEditor || sel.visible === false) {
+        layerQuickBar.style.display = "none";
+        return;
+      }
+      const b = layerBounds(sel);
+      if (!b) { layerQuickBar.style.display = "none"; return; }
+      const m = metrics || computeOutputMetrics(1);
+      const cx = (m.imgX + b.x + b.w / 2) * stageScale;
+      const topY = (m.imgY + b.y) * stageScale;
+      const shellW = Math.max(200, m.rawW * stageScale);
+      const left = Math.max(8, Math.min(shellW - 180, cx));
+      const top = topY > 44 ? topY - 38 : Math.min(m.rawH * stageScale - 36, (m.imgY + b.y + b.h) * stageScale + 10);
+      layerQuickBar.innerHTML = "";
+      if (sel.type === "text" || sel.type === "callout") {
+        layerQuickBar.appendChild(el("button", {
+          type: "button", class: "quick-bar-btn", text: "Edit",
+          onPointerDown: (ev) => ev.stopPropagation(),
+          onClick: (ev) => {
+            ev.stopPropagation();
+            openInlineTextEditor({ x: sel.x, y: sel.y }, ev, sel.type === "callout", sel);
+          }
+        }));
+      }
+      layerQuickBar.appendChild(el("button", {
+        type: "button", class: "quick-bar-btn", "data-tip": "Duplicate (⌥+Drag)", html: Icons.duplicate,
+        "aria-label": "Duplicate layer",
+        onPointerDown: (ev) => ev.stopPropagation(),
+        onClick: (ev) => {
+          ev.stopPropagation();
+          pushHistory();
+          const dup = cloneLayerWithNewId(sel);
+          shiftLayer(dup, 18, 18);
+          state.layers.push(dup);
+          state.selectedLayerId = dup.id;
+          if (state.activeTab === "layers") syncInspectorUI();
+          scheduleRender();
+          showToast("Layer duplicated");
+        }
+      }));
+      layerQuickBar.appendChild(el("button", {
+        type: "button", class: "quick-bar-btn", "data-tip": "Bring forward", html: Icons.up,
+        "aria-label": "Bring forward",
+        onPointerDown: (ev) => ev.stopPropagation(),
+        onClick: (ev) => {
+          ev.stopPropagation();
+          const idx = state.layers.findIndex((l) => l.id === sel.id);
+          if (idx >= 0 && idx < state.layers.length - 1) {
+            pushHistory();
+            const tmp = state.layers[idx];
+            state.layers[idx] = state.layers[idx + 1];
+            state.layers[idx + 1] = tmp;
+            if (state.activeTab === "layers") syncInspectorUI();
+            scheduleRender();
+          }
+        }
+      }));
+      layerQuickBar.appendChild(el("button", {
+        type: "button", class: "quick-bar-btn is-danger", "data-tip": "Delete (⌫)", html: Icons.trash,
+        "aria-label": "Delete layer",
+        onPointerDown: (ev) => ev.stopPropagation(),
+        onClick: (ev) => { ev.stopPropagation(); deleteLayer(sel.id); }
+      }));
+      layerQuickBar.style.left = `${left}px`;
+      layerQuickBar.style.top = `${top}px`;
+      layerQuickBar.style.display = "inline-flex";
     }
 
     function scheduleRender() {
@@ -1840,13 +1951,27 @@
         const hit = hitTestLayer(pt);
         if (hit) {
           pushHistory();
-          state.selectedLayerId = hit.id;
-          dragState = { mode: "move", layer: hit, last: pt };
+          let target = hit;
+          if (e.altKey) {
+            target = cloneLayerWithNewId(hit);
+            state.layers.push(target);
+            showToast("Duplicated layer");
+          }
+          state.selectedLayerId = target.id;
+          dragState = {
+            mode: "move",
+            layer: target,
+            startPt: pt,
+            originSnapshot: JSON.parse(JSON.stringify(target))
+          };
+          layerQuickBar.style.display = "none";
           canvas.setPointerCapture(e.pointerId);
           if (state.activeTab === "layers") syncInspectorUI();
+          scheduleRender();
         } else {
           state.selectedLayerId = "base";
           if (state.activeTab === "layers") syncInspectorUI();
+          scheduleRender();
         }
         return;
       }
@@ -1914,8 +2039,33 @@
       if (!dragState) return;
       const pt = pointerToImage(e);
       if (dragState.mode === "move") {
-        shiftLayer(dragState.layer, pt.x - dragState.last.x, pt.y - dragState.last.y);
-        dragState.last = pt;
+        const l = dragState.layer;
+        const orig = dragState.originSnapshot;
+        let dx = pt.x - dragState.startPt.x;
+        let dy = pt.y - dragState.startPt.y;
+        // Reset geometry from snapshot before applying delta so snapping never drifts.
+        if (orig.points) l.points = orig.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+        if (orig.x != null) { l.x = orig.x + dx; l.y = orig.y + dy; }
+        if (orig.x1 != null) { l.x1 = orig.x1 + dx; l.y1 = orig.y1 + dy; l.x2 = orig.x2 + dx; l.y2 = orig.y2 + dy; }
+
+        activeSnapGuides = { x: false, y: false };
+        if (!e.shiftKey && !e.metaKey) {
+          const m = computeOutputMetrics(1);
+          const b = layerBounds(l);
+          if (b) {
+            const thresh = 6 / Math.max(0.25, stageScale);
+            const cx = b.x + b.w / 2;
+            const cy = b.y + b.h / 2;
+            if (Math.abs(cx - m.imgW / 2) <= thresh) {
+              shiftLayer(l, m.imgW / 2 - cx, 0);
+              activeSnapGuides.x = true;
+            }
+            if (Math.abs(cy - m.imgH / 2) <= thresh) {
+              shiftLayer(l, 0, m.imgH / 2 - cy);
+              activeSnapGuides.y = true;
+            }
+          }
+        }
       } else if (dragState.mode === "crop" && activeCropDraft) {
         activeCropDraft.x2 = pt.x;
         activeCropDraft.y2 = pt.y;
@@ -1941,8 +2091,29 @@
       if (!dragState) return;
       const finished = dragState;
       dragState = null;
+      activeSnapGuides = { x: false, y: false };
       if (finished.mode === "draw" && state.activeTab === "layers") syncInspectorUI();
       scheduleRender();
+    });
+
+    // Space + Drag smooth canvas panning
+    viewport.addEventListener("pointerdown", (e) => {
+      if (!spaceHeld || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      panState = { x: e.clientX, y: e.clientY, sl: viewport.scrollLeft, st: viewport.scrollTop };
+      canvasShell.classList.add("cursor-grabbing");
+      viewport.setPointerCapture(e.pointerId);
+    }, true);
+    viewport.addEventListener("pointermove", (e) => {
+      if (!panState) return;
+      viewport.scrollLeft = panState.sl - (e.clientX - panState.x);
+      viewport.scrollTop = panState.st - (e.clientY - panState.y);
+    });
+    viewport.addEventListener("pointerup", () => {
+      if (!panState) return;
+      panState = null;
+      canvasShell.classList.remove("cursor-grabbing");
     });
 
     viewport.addEventListener("wheel", (e) => {
@@ -1952,8 +2123,20 @@
       }
     }, { passive: false });
     window.addEventListener("resize", () => { if (state.fitMode) scheduleRender(); });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === " ") {
+        spaceHeld = false;
+        panState = null;
+        canvasShell.classList.remove("cursor-grab", "cursor-grabbing");
+      }
+    });
     window.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
+      if (e.key === " " && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        if (!spaceHeld) { spaceHeld = true; canvasShell.classList.add("cursor-grab"); }
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "?") { openShortcutsModal("photo"); return; }
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -1979,6 +2162,37 @@
       const map = { v: "select", b: "brush", h: "highlighter", a: "arrow", r: "rect", e: "ellipse", t: "text", c: "callout", m: "loupe", n: "step", p: "redact", s: "spotlight", k: "crop", i: "dropper", x: "eraser" };
       if (!mod && map[e.key.toLowerCase()]) setTool(map[e.key.toLowerCase()]);
     });
+
+    installCommandPalette(() => [
+      { group: "Actions", label: "Save / Export image", shortcut: "⌘S", icon: Icons.save, run: () => exportBtn.click() },
+      { group: "Actions", label: "Copy PNG to clipboard", shortcut: "⌘C", icon: Icons.copy, run: () => copyTopBtn.click() },
+      { group: "Actions", label: "Share or create public link", icon: Icons.share, run: () => openShare() },
+      { group: "Actions", label: "Undo", shortcut: "⌘Z", icon: Icons.undo, run: undo },
+      { group: "Actions", label: "Redo", shortcut: "⇧⌘Z", icon: Icons.redo, run: redo },
+      { group: "Actions", label: "Toggle before / after compare", shortcut: "\\", icon: Icons.split, run: () => compareBtn.click() },
+      { group: "Actions", label: "Reset color adjustments", icon: Icons.rotate, run: () => {
+        pushHistory();
+        Object.assign(state.adj, { exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, warmth: 0, tint: 0, highlights: 0, shadows: 0, sharpen: 0, clarity: 0, fade: 0, vignette: 0, grain: 0, splitStrength: 0, curve: [0, 0.25, 0.5, 0.75, 1] });
+        filteredDirty = true; syncInspectorUI(); scheduleRender(); showToast("Adjustments reset");
+      } },
+      ...TOOLS.map((t) => ({ group: "Tools", label: `Tool: ${t.label}`, icon: Icons[t.icon], run: () => setTool(t.id) })),
+      ...COLOR_LOOKS.map((lk) => ({ group: "Color looks", label: `Look: ${lk.name}`, run: () => {
+        pushHistory();
+        Object.assign(state.adj, { exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, warmth: 0, tint: 0, highlights: 0, shadows: 0, sharpen: 0, clarity: 0, fade: 0, vignette: 0, grain: 0, splitStrength: 0 }, lk.vals);
+        state.look = lk.id;
+        filteredDirty = true; syncInspectorUI(); scheduleRender(); showToast(`Applied ${lk.name}`);
+      } })),
+      { group: "View", label: "Zoom to Fit", shortcut: "0", run: () => { state.fitMode = true; scheduleRender(); } },
+      { group: "View", label: "Zoom to 100%", shortcut: "1", run: () => { state.fitMode = false; state.zoom = 1; scheduleRender(); } },
+      { group: "View", label: `Switch to ${state.complexity === "simple" ? "Advanced" : "Simple"} mode`, run: () => {
+        state.complexity = state.complexity === "simple" ? "advanced" : "simple";
+        modeSwitch.setMode(state.complexity);
+        applyComplexityMode();
+      } },
+      { group: "View", label: "Toggle light / dark theme", icon: Icons.sun, run: () => { toggleTheme(); syncThemeIcon(); syncInspectorUI(); } },
+      { group: "View", label: "Keyboard shortcuts", shortcut: "?", icon: Icons.help, run: () => openShortcutsModal("photo") },
+      { group: "Navigate", label: "Back to Library", icon: Icons.arrowLeft, run: () => { location.href = "/"; } }
+    ]);
 
     sourceImg.onload = () => {
       autoColors = extractDominantColors(sourceImg);

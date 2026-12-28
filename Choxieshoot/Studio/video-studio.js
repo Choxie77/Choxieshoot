@@ -7,7 +7,8 @@
     el, formatTime, formatClock, showToast, toggleTheme, API,
     openShareModal, openShortcutsModal, triggerDownload,
     createSliderRow, createSwitchRow, createSegments,
-    getComplexityMode, setComplexityMode, createComplexitySwitch
+    getComplexityMode, setComplexityMode, createComplexitySwitch,
+    syncSlidingIndicator, installCommandPalette, openCommandPalette
   } = window.CSStudio;
 
   const VIDEO_LOOKS = [
@@ -689,6 +690,12 @@
     function syncUndoBtns() { undoBtn.disabled = !undoStack.length; redoBtn.disabled = !redoStack.length; }
     syncUndoBtns();
 
+    const cmdkBtn = el("button", {
+      type: "button", class: "btn btn-ghost btn-sm cmdk-trigger",
+      "aria-label": "Command palette", "data-tip": "Command palette (⌘K)",
+      html: `${Icons.search}<kbd class="cmdk-kbd">⌘K</kbd>`,
+      onClick: () => openCommandPalette()
+    });
     const topbar = el("header", { class: "topbar" }, [
       el("div", { class: "topbar-group topbar-left" }, [
         el("a", { class: "nav-back-link", href: "/", html: `${Icons.arrowLeft}<span>Library</span>` }),
@@ -698,6 +705,7 @@
         metaReadout
       ]),
       el("div", { class: "topbar-group topbar-right" }, [
+        cmdkBtn,
         modeSwitch,
         el("span", { class: "bar-divider" }),
         undoBtn, redoBtn, frameShotBtn,
@@ -893,8 +901,13 @@
 
     function syncTabs() {
       Object.keys(tabBtns).forEach((k) => tabBtns[k].classList.toggle("is-active", k === state.activeTab));
+      syncSlidingIndicator(tabsBar, tabBtns[state.activeTab]);
+      inspectorBody.classList.remove("is-tab-entering");
+      void inspectorBody.offsetWidth;
+      inspectorBody.classList.add("is-tab-entering");
       syncInspectorUI();
     }
+    window.addEventListener("resize", () => syncSlidingIndicator(tabsBar, tabBtns[state.activeTab]));
 
     function applyComplexityMode() {
       const isSimple = state.complexity === "simple";
@@ -1638,17 +1651,23 @@
     const waveCanvas = el("canvas", { class: "waveform-canvas" });
     const segsLayer = el("div", { class: "timeline-segments" });
     const playhead = el("div", { class: "timeline-playhead", style: { left: "0%" } });
+    const hoverLine = el("div", { class: "timeline-hover-line" });
     const hoverTip = el("div", { class: "timeline-hover-tip" });
-    const trackArea = el("div", { class: "timeline-track-area" }, [ruler, filmCanvas, waveCanvas, segsLayer, playhead, hoverTip]);
+    const trackArea = el("div", { class: "timeline-track-area" }, [ruler, filmCanvas, waveCanvas, segsLayer, playhead, hoverLine, hoverTip]);
 
     trackArea.addEventListener("pointermove", (e) => {
       const r = trackArea.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      hoverLine.classList.add("is-visible");
+      hoverLine.style.left = `${(ratio * 100).toFixed(2)}%`;
       hoverTip.classList.add("is-visible");
       hoverTip.style.left = `${(ratio * 100).toFixed(2)}%`;
       hoverTip.textContent = formatTime(ratio * duration);
     });
-    trackArea.addEventListener("pointerleave", () => { hoverTip.classList.remove("is-visible"); });
+    trackArea.addEventListener("pointerleave", () => {
+      hoverLine.classList.remove("is-visible");
+      hoverTip.classList.remove("is-visible");
+    });
 
     let filmFrames = [];
     function generateFilmstripAsync() {
@@ -1801,6 +1820,44 @@
     generateFilmstripAsync();
     loadWaveformAsync();
     window.addEventListener("resize", () => { fitStageCanvas(); drawRuler(); drawFilmstrip(); drawWaveform(); });
+    function addChapterAtPlayhead() {
+      const t = Number((video.currentTime || 0).toFixed(1));
+      const title = `Chapter ${state.chapters.length + 1}`;
+      state.chapters.push({ time: t, title });
+      state.chapters.sort((a, b) => a.time - b.time);
+      schedulePersistState();
+      renderTimeline();
+      if (state.activeTab === "motion") syncInspectorUI();
+      showToast(`Chapter added at ${formatClock(t)}`);
+    }
+
+    installCommandPalette(() => [
+      { group: "Actions", label: video.paused ? "Play video" : "Pause video", shortcut: "Space", icon: video.paused ? Icons.play : Icons.pause, run: togglePlay },
+      { group: "Actions", label: "Split clip at playhead", shortcut: "S", icon: Icons.scissors, run: splitAtPlayhead },
+      { group: "Actions", label: "Remove / Restore selected clip", shortcut: "Delete", icon: Icons.trash, run: toggleRemoveSelected },
+      { group: "Actions", label: "Reset all cuts", icon: Icons.rotate, run: () => {
+        pushHistory();
+        state.segments = [{ start: 0, end: duration, removed: false }];
+        state.selectedSegIdx = 0;
+        renderTimeline();
+        showToast("Restored full clip");
+      } },
+      { group: "Actions", label: "Add chapter marker at playhead", shortcut: "M", icon: Icons.plus, run: addChapterAtPlayhead },
+      { group: "Actions", label: "Auto-normalize audio volume", icon: Icons.volume, run: autoNormalizeVolume },
+      { group: "Actions", label: "Detect silent pauses", icon: Icons.scissors, run: detectSilences },
+      { group: "Actions", label: "Open current frame in Photo Studio", icon: Icons.frame, run: () => frameShotBtn.click() },
+      { group: "Actions", label: "Share or create watch link", icon: Icons.share, run: openShare },
+      { group: "Actions", label: "Save / Export video", shortcut: "⌘S", icon: Icons.save, run: () => exportTopBtn.click() },
+      { group: "View", label: `Switch to ${state.complexity === "simple" ? "Advanced" : "Simple"} mode`, run: () => {
+        state.complexity = setComplexityMode(state.complexity === "simple" ? "advanced" : "simple");
+        modeSwitch.setMode(state.complexity);
+        applyComplexityMode();
+      } },
+      { group: "View", label: "Toggle light / dark theme", icon: Icons.sun, run: () => { toggleTheme(); syncThemeIcon(); } },
+      { group: "View", label: "Keyboard shortcuts", shortcut: "?", icon: Icons.help, run: () => openShortcutsModal("video") },
+      { group: "Navigate", label: "Back to Library", icon: Icons.arrowLeft, run: () => { location.href = "/"; } }
+    ]);
+
     window.addEventListener("keydown", (e) => {
       if (e.target.matches("input, textarea, select")) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1812,6 +1869,7 @@
       if (k === "j") { video.currentTime = Math.max(0, video.currentTime - 2); return; }
       if (k === "k") { video.pause(); return; }
       if (k === "l") { video.currentTime = Math.min(duration, video.currentTime + 2); return; }
+      if (!mod && k === "m") { addChapterAtPlayhead(); return; }
       if (!mod && k === "s") splitAtPlayhead();
       if (e.key === "Backspace" || e.key === "Delete") toggleRemoveSelected();
       if (e.key === "ArrowLeft") video.currentTime = Math.max(0, video.currentTime - (e.shiftKey ? 0.5 : 1 / 30));

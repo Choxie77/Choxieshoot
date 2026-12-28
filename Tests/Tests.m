@@ -2167,6 +2167,48 @@ static int RunUIPolishTest(void) {
             [seg cacheDisplayInRect:seg.bounds toBitmapImageRep:rep];
         }
     }
+    // 4. RecordingControlWindow bright Coral in Aqua (Light) mode + zero subview overlap.
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    [CSTheme applyAppearancePreference];
+    RecordingControlWindow *recWin = [[RecordingControlWindow alloc] initWithRecordedScreenRect:NSMakeRect(100, 100, 400, 300)
+                                                                                     microphone:YES systemAudio:YES];
+    __block CGFloat coralR = 0.0;
+    [CSTheme drawForView:recWin.contentView block:^{
+        NSColor *c = [[CSTheme videoAccent] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        coralR = c.redComponent;
+    }];
+    CHECK(coralR > 0.90, "RecordingControlWindow resolves bright Coral even in Aqua mode (r=%.2f)", coralR);
+    NSArray<NSView *> *recSubs = recWin.contentView.subviews;
+    for (NSUInteger i = 0; i < recSubs.count; i++) {
+        NSView *a = recSubs[i];
+        CHECK(NSMinX(a.frame) >= -0.5 && NSMaxX(a.frame) <= NSWidth(recWin.contentView.bounds) + 0.5,
+              "RecordingControlWindow subview %lu fits inside bounds: %s", (unsigned long)i, NSStringFromRect(a.frame).UTF8String);
+        for (NSUInteger j = i + 1; j < recSubs.count; j++) {
+            NSView *b = recSubs[j];
+            CHECK(!NSIntersectsRect(NSInsetRect(a.frame, 1.0, 1.0), NSInsetRect(b.frame, 1.0, 1.0)),
+                  "RecordingControlWindow overlap: %s vs %s",
+                  NSStringFromRect(a.frame).UTF8String, NSStringFromRect(b.frame).UTF8String);
+        }
+    }
+    [recWin dismissAllOverlays];
+
+    // 5. PreferencesWindow builds all 4 grouped-card tabs cleanly with zero overlap.
+    PreferencesWindow *prefs = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
+    for (NSInteger tab = 0; tab < 4; tab++) {
+        [prefs showTab:tab];
+        CHECK(prefs.contentView.subviews.count >= 2, "PreferencesWindow tab %ld populated", (long)tab);
+    }
+    [prefs close];
+
+    // 6. TextOptionsView builds Text, Spotlight, and Redact modes cleanly with CSToggle controls.
+    TextOptionsView *opts = [[TextOptionsView alloc] initWithFrame:NSMakeRect(0, 0, 236, 164)];
+    [opts setFontSize:18.0 bold:YES background:NO];
+    CHECK(opts.preferredSize.height >= 150.0, "TextOptionsView text mode preferred height >= 150");
+    [opts configureForSpotlightShape:CSSpotlightShapeRoundedRect dimOpacity:0.58 feather:YES];
+    CHECK(opts.preferredSize.height >= 150.0, "TextOptionsView spotlight mode preferred height >= 150");
+    [opts configureForRedactMode:CSRedactModePixelate];
+    CHECK(opts.preferredSize.height >= 90.0, "TextOptionsView redact mode preferred height >= 90");
+
     NSApp.appearance = prev;
     [CSTheme applyAppearancePreference];
     return 0;

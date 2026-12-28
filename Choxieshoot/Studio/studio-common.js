@@ -769,10 +769,26 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  /* Slider helper with live accent fill progress, double-click reset & tabular readout */
+  /* Slider helper with live accent fill progress, non-default reset dot, double-click reset & tabular readout */
   function createSliderRow(opts) {
     const { label, min, max, step, value, defaultValue, unit, onInput, onChange } = opts;
+    const dv = defaultValue != null ? Number(defaultValue) : 0;
     const valNode = el("span", { class: "control-value", text: `${formatNum(value, step)}${unit || ""}` });
+    const resetDot = el("button", {
+      type: "button",
+      class: "slider-reset-dot",
+      "aria-label": `Reset ${label} to default`,
+      "data-tip": `Reset to ${formatNum(dv, step)}${unit || ""}`,
+      html: "↺",
+      onClick: (e) => {
+        e.stopPropagation();
+        input.value = dv;
+        syncPct(dv);
+        valNode.textContent = `${formatNum(dv, step)}${unit || ""}`;
+        if (onInput) onInput(dv);
+        if (onChange) onChange(dv);
+      }
+    });
     const input = el("input", {
       class: "slider",
       type: "range",
@@ -790,6 +806,7 @@
       input.style.setProperty("--pct", `${pct}%`);
       input.style.setProperty("--fill-start", `${fillStart}%`);
       input.style.setProperty("--fill-end", `${fillEnd}%`);
+      resetDot.classList.toggle("is-dirty", Math.abs(Number(v) - dv) > 1e-4);
     };
     syncPct(value);
     input.addEventListener("input", () => {
@@ -802,7 +819,6 @@
       if (onChange) onChange(Number(input.value));
     });
     input.addEventListener("dblclick", () => {
-      const dv = defaultValue != null ? defaultValue : 0;
       input.value = dv;
       syncPct(dv);
       valNode.textContent = `${formatNum(dv, step)}${unit || ""}`;
@@ -812,7 +828,7 @@
     const row = el("div", { class: "control-row" }, [
       el("div", { class: "control-inline" }, [
         el("span", { class: "control-label", text: label }),
-        valNode
+        el("span", { class: "slider-meta" }, [resetDot, valNode])
       ]),
       input
     ]);
@@ -879,16 +895,19 @@
     const existing = document.querySelector(".modal-backdrop.shortcuts-modal");
     if (existing) { existing.remove(); return; }
     const items = mode === "video" ? [
+      ["Command palette", "⌘K"], ["Save / Export", "⌘S"],
       ["Play / Pause", "Space"], ["Shuttle -2s / +2s", "J / L"],
       ["Pause", "K"], ["Frame step", "← / →"],
-      ["Split at playhead", "S"], ["Remove / Restore", "Delete"],
-      ["Trim In / Out", "I / O"], ["Undo / Redo", "⌘Z / ⇧⌘Z"],
-      ["Show shortcuts", "?"]
+      ["Split at playhead", "S"], ["Add chapter", "M"],
+      ["Remove / Restore", "Delete"], ["Trim In / Out", "I / O"],
+      ["Undo / Redo", "⌘Z / ⇧⌘Z"], ["Show shortcuts", "?"]
     ] : [
+      ["Command palette", "⌘K"], ["Save / Copy PNG", "⌘S / ⌘C"],
       ["Select / Move", "V"], ["Brush / Highlighter", "B / H"],
       ["Arrow / Rect / Ellipse", "A / R / E"], ["Text / Step / Callout", "T / N / C"],
       ["Magnifier Loupe", "M"], ["Redact / Spotlight", "P / S"],
       ["Crop / Eyedropper", "K / I"], ["Eraser", "X"],
+      ["Pan canvas", "Space + Drag"], ["Duplicate layer", "⌥ + Drag"],
       ["Hold peek original", "\\"], ["Nudge layer", "Arrows / ⇧"],
       ["Zoom fit / 100%", "0 / 1"], ["Undo / Redo", "⌘Z / ⇧⌘Z"]
     ];
@@ -912,6 +931,189 @@
     requestAnimationFrame(() => backdrop.classList.add("is-open"));
     const onKey = (e) => { if (e.key === "Escape") { close(); window.removeEventListener("keydown", onKey); } };
     window.addEventListener("keydown", onKey);
+  }
+
+  /* Sliding active indicator pill (compositor transform + width, 160ms ease-out) */
+  function syncSlidingIndicator(container, activeBtn) {
+    if (!container || !activeBtn) return;
+    const apply = () => {
+      if (!activeBtn.isConnected || activeBtn.offsetWidth === 0) {
+        container.classList.remove("has-indicator");
+        return;
+      }
+      container.style.setProperty("--ind-x", `${activeBtn.offsetLeft}px`);
+      container.style.setProperty("--ind-w", `${activeBtn.offsetWidth}px`);
+      container.classList.add("has-indicator");
+    };
+    requestAnimationFrame(apply);
+  }
+
+  /* Hold-to-confirm destructive action (850ms linear fill, keyboard double-press fallback) */
+  function attachHoldToConfirm(button, opts) {
+    const durationMs = (opts && opts.durationMs) || 850;
+    const onConfirm = (opts && opts.onConfirm) || (() => {});
+    button.classList.add("hold-confirm");
+    button.style.setProperty("--hold-dur", `${durationMs}ms`);
+    let holdTimer = null;
+    let completed = false;
+    let armedKey = false;
+    let armReset = null;
+
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      button.classList.remove("is-holding");
+    };
+
+    button.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      completed = false;
+      button.classList.add("is-holding");
+      holdTimer = setTimeout(() => {
+        completed = true;
+        button.classList.remove("is-holding");
+        onConfirm();
+      }, durationMs);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((evt) => {
+      button.addEventListener(evt, (e) => {
+        if (holdTimer) e.stopPropagation();
+        cancelHold();
+      });
+    });
+    button.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (completed) { completed = false; return; }
+      // Keyboard activation fallback (Enter/Space) uses 2-press arming.
+      if (e.detail === 0) {
+        if (!armedKey) {
+          armedKey = true;
+          button.classList.add("is-armed");
+          showToast("Press Enter again to delete");
+          clearTimeout(armReset);
+          armReset = setTimeout(() => { armedKey = false; button.classList.remove("is-armed"); }, 2600);
+          return;
+        }
+        armedKey = false;
+        button.classList.remove("is-armed");
+        onConfirm();
+      } else {
+        showToast("Hold to delete");
+      }
+    });
+  }
+
+  /* Instant Cmd+K Command Palette (0ms open/close — keyboard actions never animate) */
+  let cmdkProvider = null;
+  let cmdkOverlay = null;
+  function closeCommandPalette() {
+    if (cmdkOverlay) { cmdkOverlay.remove(); cmdkOverlay = null; }
+  }
+  function openCommandPalette() {
+    if (cmdkOverlay) { closeCommandPalette(); return; }
+    const all = (typeof cmdkProvider === "function" ? cmdkProvider() : []) || [];
+    if (!all.length) return;
+
+    const search = el("input", {
+      type: "text",
+      class: "cmdk-input",
+      placeholder: "Type a command or jump to…",
+      "aria-label": "Command palette search",
+      autocomplete: "off",
+      spellcheck: "false"
+    });
+    const listEl = el("div", { class: "cmdk-list", role: "listbox" });
+    const backdrop = el("div", { class: "cmdk-backdrop", role: "dialog", "aria-modal": "true", "aria-label": "Command palette" });
+    const card = el("div", { class: "cmdk-card" }, [
+      el("div", { class: "cmdk-head" }, [
+        el("span", { class: "cmdk-icon", html: Icons.search }),
+        search,
+        el("kbd", { class: "shortcut-kbd", text: "Esc" })
+      ]),
+      listEl
+    ]);
+    backdrop.appendChild(card);
+    backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) closeCommandPalette(); });
+
+    let filtered = all.slice();
+    let activeIdx = 0;
+
+    function runItem(item) {
+      closeCommandPalette();
+      if (item && typeof item.run === "function") item.run();
+    }
+
+    function renderList() {
+      const q = search.value.trim().toLowerCase();
+      filtered = q
+        ? all.filter((it) => (`${it.label} ${it.group || ""} ${it.keywords || ""}`).toLowerCase().includes(q))
+        : all.slice();
+      activeIdx = Math.max(0, Math.min(activeIdx, Math.max(0, filtered.length - 1)));
+      listEl.innerHTML = "";
+      if (!filtered.length) {
+        listEl.appendChild(el("div", { class: "cmdk-empty", text: `No commands match “${search.value.trim()}”` }));
+        return;
+      }
+      let lastGroup = null;
+      filtered.forEach((it, idx) => {
+        if (it.group && it.group !== lastGroup) {
+          lastGroup = it.group;
+          listEl.appendChild(el("div", { class: "cmdk-group-label", text: it.group }));
+        }
+        const row = el("button", {
+          type: "button",
+          role: "option",
+          "aria-selected": idx === activeIdx ? "true" : "false",
+          class: idx === activeIdx ? "cmdk-item is-active" : "cmdk-item",
+          onPointerEnter: () => {
+            if (activeIdx === idx) return;
+            activeIdx = idx;
+            listEl.querySelectorAll(".cmdk-item").forEach((n, i) => {
+              n.classList.toggle("is-active", i === activeIdx);
+              n.setAttribute("aria-selected", i === activeIdx ? "true" : "false");
+            });
+          },
+          onClick: () => runItem(it)
+        }, [
+          it.icon ? el("span", { class: "cmdk-item-icon", html: it.icon }) : null,
+          el("span", { class: "cmdk-item-label", text: it.label }),
+          it.shortcut ? el("kbd", { class: "shortcut-kbd", text: it.shortcut }) : null
+        ]);
+        listEl.appendChild(row);
+      });
+      const activeNode = listEl.querySelector(".cmdk-item.is-active");
+      if (activeNode) activeNode.scrollIntoView({ block: "nearest" });
+    }
+
+    search.addEventListener("input", () => { activeIdx = 0; renderList(); });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); activeIdx = (activeIdx + 1) % Math.max(1, filtered.length); renderList(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); activeIdx = (activeIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length); renderList(); }
+      else if (e.key === "Enter") { e.preventDefault(); if (filtered[activeIdx]) runItem(filtered[activeIdx]); }
+      else if (e.key === "Escape") { e.preventDefault(); closeCommandPalette(); }
+    });
+
+    document.body.appendChild(backdrop);
+    cmdkOverlay = backdrop;
+    renderList();
+    search.focus({ preventScroll: true });
+  }
+
+  let cmdkListenerInstalled = false;
+  function installCommandPalette(provider) {
+    cmdkProvider = provider;
+    if (cmdkListenerInstalled) return;
+    cmdkListenerInstalled = true;
+    window.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        openCommandPalette();
+      }
+    }, true);
   }
 
   /* Studio Complexity Mode: Simple (default) vs Advanced */
@@ -953,7 +1155,14 @@
         btns[i].classList.toggle("is-active", k === v);
         btns[i].setAttribute("aria-selected", k === v ? "true" : "false");
       });
+      const activeIdx = v === "advanced" ? 1 : 0;
+      syncSlidingIndicator(wrap, btns[activeIdx]);
     };
+    requestAnimationFrame(() => syncSlidingIndicator(wrap, btns[current === "advanced" ? 1 : 0]));
+    window.addEventListener("resize", () => {
+      const activeBtn = wrap.querySelector(".mode-switch-btn.is-active");
+      if (activeBtn) syncSlidingIndicator(wrap, activeBtn);
+    });
     return wrap;
   }
 
@@ -963,6 +1172,7 @@
     el, formatTime, formatClock, showToast, installTooltips,
     toggleTheme, API, QR, openShareModal, openShortcutsModal, copyText, triggerDownload,
     createSliderRow, createSwitchRow, createSegments,
-    getComplexityMode, setComplexityMode, createComplexitySwitch
+    getComplexityMode, setComplexityMode, createComplexitySwitch,
+    syncSlidingIndicator, attachHoldToConfirm, installCommandPalette, openCommandPalette
   };
 })();

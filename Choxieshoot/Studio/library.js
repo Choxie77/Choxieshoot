@@ -4,7 +4,8 @@
 
   const {
     Icons, el, formatClock, showToast, installTooltips,
-    toggleTheme, API, copyText
+    toggleTheme, API, copyText,
+    attachHoldToConfirm, installCommandPalette, openCommandPalette
   } = window.CSStudio;
 
   function formatRelative(iso) {
@@ -71,6 +72,15 @@
       onClick: () => fileInput.click()
     });
 
+    const cmdkBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm cmdk-trigger",
+      "data-tip": "Jump or run command (⌘K)",
+      "aria-label": "Command palette",
+      html: `${Icons.search}<kbd class="cmdk-kbd">⌘K</kbd>`,
+      onClick: () => openCommandPalette()
+    });
+
     const topbar = el("header", { class: "library-topbar" }, [
       el("div", { class: "library-topbar-inner" }, [
         el("div", { class: "topbar-group" }, [
@@ -78,7 +88,7 @@
           el("span", { class: "bar-divider" }),
           el("span", { class: "meta-readout", text: "Local Studio" })
         ]),
-        el("div", { class: "topbar-group" }, [themeBtn, importBtn])
+        el("div", { class: "topbar-group" }, [cmdkBtn, themeBtn, importBtn])
       ])
     ]);
 
@@ -258,7 +268,11 @@
       }
 
       const grid = el("div", { class: "library-grid" });
-      list.forEach((s) => grid.appendChild(buildCard(s)));
+      list.forEach((s, idx) => {
+        const card = buildCard(s);
+        card.style.setProperty("--card-idx", String(Math.min(idx, 7)));
+        grid.appendChild(card);
+      });
       gridWrap.appendChild(grid);
     }
 
@@ -307,32 +321,17 @@
       thumbStage.appendChild(el("span", { class: "media-duration-badge", text: badgeText }));
       thumbStage.appendChild(el("span", { class: isVideo ? "media-kind-badge is-video" : "media-kind-badge", text: isVideo ? "Video" : "Screenshot" }));
 
-      // Quick actions on hover
-      let armedDelete = false;
-      let armTimer = null;
+      // Quick actions on hover — Hold-to-confirm delete prevents accidental clicks
       const delBtn = el("button", {
         type: "button",
         class: "btn btn-sm card-action-btn",
-        "data-tip": "Delete session",
-        "aria-label": "Delete",
-        html: Icons.trash,
-        onClick: async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!armedDelete) {
-            armedDelete = true;
-            delBtn.classList.add("is-armed");
-            delBtn.setAttribute("data-tip", "Click again to delete");
-            delBtn.innerHTML = `<span>Delete?</span>`;
-            clearTimeout(armTimer);
-            armTimer = setTimeout(() => {
-              armedDelete = false;
-              delBtn.classList.remove("is-armed");
-              delBtn.setAttribute("data-tip", "Delete session");
-              delBtn.innerHTML = Icons.trash;
-            }, 3000);
-            return;
-          }
+        "data-tip": "Hold to delete",
+        "aria-label": "Hold to delete",
+        html: Icons.trash
+      });
+      attachHoldToConfirm(delBtn, {
+        durationMs: 850,
+        onConfirm: async () => {
           try {
             await API.deleteSession(s.id);
             state.sessions = state.sessions.filter((x) => x.id !== s.id);
@@ -423,6 +422,24 @@
 
       return el("article", { class: isVideo ? "media-card is-video" : "media-card" }, [thumbStage, body]);
     }
+
+    installCommandPalette(() => [
+      { group: "Actions", label: "Import image or video…", icon: Icons.upload, run: () => fileInput.click() },
+      { group: "Filter", label: "Show all captures", run: () => filterBtns[0].click() },
+      { group: "Filter", label: "Show videos only", run: () => filterBtns[1].click() },
+      { group: "Filter", label: "Show screenshots only", run: () => filterBtns[2].click() },
+      { group: "View", label: "Toggle light / dark theme", icon: Icons.sun, run: () => {
+        const next = toggleTheme();
+        themeBtn.innerHTML = next === "light" ? Icons.moon : Icons.sun;
+      } },
+      ...state.sessions.slice(0, 20).map((s) => ({
+        group: "Captures",
+        label: s.title || (s.kind === "video" ? "Recording" : "Screenshot"),
+        keywords: `${s.kind} ${s.transcriptText || ""}`,
+        icon: s.kind === "video" ? Icons.play : Icons.frame,
+        run: () => { location.href = s.studioURL || `/studio/${s.id}`; }
+      }))
+    ]);
 
     // Fetch sessions
     try {

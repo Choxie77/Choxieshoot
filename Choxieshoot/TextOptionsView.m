@@ -13,15 +13,18 @@
 @property (nonatomic, strong) NSView *textGroup;
 @property (nonatomic, strong) NSSlider *sizeSlider;
 @property (nonatomic, strong) NSTextField *sizeValueLabel;
-@property (nonatomic, strong) NSButton *boldCheckbox;
-@property (nonatomic, strong) NSButton *backgroundCheckbox;
+@property (nonatomic, strong) NSTextField *boldLabel;
+@property (nonatomic, strong) CSToggle *boldToggle;
+@property (nonatomic, strong) NSTextField *backgroundLabel;
+@property (nonatomic, strong) CSToggle *backgroundToggle;
 
 // Spotlight controls
 @property (nonatomic, strong) NSView *spotlightGroup;
 @property (nonatomic, strong) CSSegments *spotlightShapeSegment;
 @property (nonatomic, strong) NSSlider *spotlightDimSlider;
 @property (nonatomic, strong) NSTextField *spotlightDimValueLabel;
-@property (nonatomic, strong) NSButton *spotlightFeatherCheckbox;
+@property (nonatomic, strong) NSTextField *spotlightFeatherLabel;
+@property (nonatomic, strong) CSToggle *spotlightFeatherToggle;
 
 // Contextual segmented control (Redact / Arrow / Rect / Callout / Loupe)
 @property (nonatomic, strong) NSView *contextGroup;
@@ -54,12 +57,12 @@
 
 - (NSSize)preferredSize {
     if (!self.spotlightGroup.hidden) {
-        return NSMakeSize(232.0, 154.0);
+        return NSMakeSize(236.0, 162.0);
     }
     if (!self.textGroup.hidden) {
-        return NSMakeSize(232.0, 138.0);
+        return NSMakeSize(236.0, 164.0);
     }
-    return NSMakeSize(232.0, 98.0);
+    return NSMakeSize(236.0, 98.0);
 }
 
 - (void)build {
@@ -139,16 +142,18 @@
     self.contextGroup.frame = NSMakeRect(0, groupY, w, groupH);
 
     // Subviews inside textGroup
-    if (groupH >= 64.0) {
+    if (groupH >= 74.0) {
         self.sizeSlider.frame = NSMakeRect(50.0, groupH - 28.0, w - 106.0, 20.0);
         self.sizeValueLabel.frame = NSMakeRect(w - 54.0, groupH - 25.0, 42.0, 14.0);
         for (NSView *v in self.textGroup.subviews) {
-            if ([v isKindOfClass:[NSTextField class]] && v != self.sizeValueLabel) {
+            if ([v isKindOfClass:[NSTextField class]] && v != self.sizeValueLabel && v != self.boldLabel && v != self.backgroundLabel) {
                 v.frame = NSMakeRect(12.0, groupH - 25.0, 36.0, 14.0);
             }
         }
-        self.boldCheckbox.frame = NSMakeRect(12.0, 6.0, 98.0, 20.0);
-        self.backgroundCheckbox.frame = NSMakeRect(114.0, 6.0, 108.0, 20.0);
+        self.boldLabel.frame = NSMakeRect(12.0, 34.0, w - 72.0, 16.0);
+        self.boldToggle.frame = NSMakeRect(w - 48.0, 31.0, 36.0, 21.0);
+        self.backgroundLabel.frame = NSMakeRect(12.0, 7.0, w - 72.0, 16.0);
+        self.backgroundToggle.frame = NSMakeRect(w - 48.0, 4.0, 36.0, 21.0);
     }
 
     // Subviews inside spotlightGroup
@@ -157,11 +162,12 @@
         self.spotlightDimSlider.frame = NSMakeRect(48.0, groupH - 54.0, w - 104.0, 20.0);
         self.spotlightDimValueLabel.frame = NSMakeRect(w - 54.0, groupH - 51.0, 42.0, 14.0);
         for (NSView *v in self.spotlightGroup.subviews) {
-            if ([v isKindOfClass:[NSTextField class]] && v != self.spotlightDimValueLabel) {
+            if ([v isKindOfClass:[NSTextField class]] && v != self.spotlightDimValueLabel && v != self.spotlightFeatherLabel) {
                 v.frame = NSMakeRect(12.0, groupH - 51.0, 34.0, 14.0);
             }
         }
-        self.spotlightFeatherCheckbox.frame = NSMakeRect(12.0, 4.0, w - 24.0, 20.0);
+        self.spotlightFeatherLabel.frame = NSMakeRect(12.0, 8.0, w - 72.0, 16.0);
+        self.spotlightFeatherToggle.frame = NSMakeRect(w - 48.0, 5.0, 36.0, 21.0);
     }
 
     // Subviews inside contextGroup (compact 1-row)
@@ -195,15 +201,25 @@
     self.sizeValueLabel.alignment = NSTextAlignmentRight;
     [self.textGroup addSubview:self.sizeValueLabel];
 
-    self.boldCheckbox = [CSCheck checkWithTitle:@"Bold" target:self action:@selector(styleChanged:)];
-    self.boldCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
-    self.boldCheckbox.state = NSControlStateValueOn;
-    [self.textGroup addSubview:self.boldCheckbox];
+    self.boldLabel = [NSTextField labelWithString:@"Bold"];
+    self.boldLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    self.boldLabel.textColor = [CSTheme text];
+    [self.textGroup addSubview:self.boldLabel];
 
-    self.backgroundCheckbox = [CSCheck checkWithTitle:@"Background" target:self action:@selector(styleChanged:)];
-    self.backgroundCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
-    self.backgroundCheckbox.state = NSControlStateValueOff;
-    [self.textGroup addSubview:self.backgroundCheckbox];
+    self.boldToggle = [CSToggle toggleWithTarget:self action:@selector(styleChanged:)];
+    self.boldToggle.on = YES;
+    [self.boldToggle setAccessibilityLabel:@"Bold"];
+    [self.textGroup addSubview:self.boldToggle];
+
+    self.backgroundLabel = [NSTextField labelWithString:@"Background"];
+    self.backgroundLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    self.backgroundLabel.textColor = [CSTheme text];
+    [self.textGroup addSubview:self.backgroundLabel];
+
+    self.backgroundToggle = [CSToggle toggleWithTarget:self action:@selector(styleChanged:)];
+    self.backgroundToggle.on = NO;
+    [self.backgroundToggle setAccessibilityLabel:@"Background"];
+    [self.textGroup addSubview:self.backgroundToggle];
 }
 
 - (void)buildSpotlightGroup {
@@ -237,12 +253,15 @@
     self.spotlightDimValueLabel.alignment = NSTextAlignmentRight;
     [self.spotlightGroup addSubview:self.spotlightDimValueLabel];
 
-    self.spotlightFeatherCheckbox = [CSCheck checkWithTitle:@"Soft edge"
-                                                         target:self
-                                                         action:@selector(spotlightChanged:)];
-    self.spotlightFeatherCheckbox.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
-    self.spotlightFeatherCheckbox.state = NSControlStateValueOn;
-    [self.spotlightGroup addSubview:self.spotlightFeatherCheckbox];
+    self.spotlightFeatherLabel = [NSTextField labelWithString:@"Soft edge"];
+    self.spotlightFeatherLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    self.spotlightFeatherLabel.textColor = [CSTheme text];
+    [self.spotlightGroup addSubview:self.spotlightFeatherLabel];
+
+    self.spotlightFeatherToggle = [CSToggle toggleWithTarget:self action:@selector(spotlightChanged:)];
+    self.spotlightFeatherToggle.on = YES;
+    [self.spotlightFeatherToggle setAccessibilityLabel:@"Soft edge"];
+    [self.spotlightGroup addSubview:self.spotlightFeatherToggle];
 }
 
 - (void)buildContextGroup {
@@ -336,8 +355,8 @@
     self.contextGroup.hidden = YES;
     self.sizeSlider.doubleValue = fontSize;
     self.sizeValueLabel.stringValue = [NSString stringWithFormat:@"%ld pt", (long)lround(fontSize)];
-    self.boldCheckbox.state = bold ? NSControlStateValueOn : NSControlStateValueOff;
-    self.backgroundCheckbox.state = background ? NSControlStateValueOn : NSControlStateValueOff;
+    self.boldToggle.on = bold;
+    self.backgroundToggle.on = background;
     self.hintLabel.stringValue = @"Click canvas to type. Return commits;\nShift+Return adds line. Double-click edits.";
     [self layoutControls];
     self.updating = NO;
@@ -352,7 +371,7 @@
     self.spotlightShapeSegment.selectedIndex = (NSInteger)shape;
     self.spotlightDimSlider.doubleValue = dimOpacity;
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dimOpacity * 100.0)];
-    self.spotlightFeatherCheckbox.state = feather ? NSControlStateValueOn : NSControlStateValueOff;
+    self.spotlightFeatherToggle.on = feather;
     self.hintLabel.stringValue = @"Drag to highlight regions. Click to adjust.";
     [self layoutControls];
     self.updating = NO;
@@ -451,6 +470,7 @@
 }
 
 - (void)styleChanged:(id)sender {
+    if ([sender isKindOfClass:[NSView class]]) { ((NSView *)sender).needsDisplay = YES; }
     [self notifyChange];
 }
 
@@ -459,20 +479,21 @@
         return;
     }
     self.onChange((CGFloat)self.sizeSlider.doubleValue,
-                  self.boldCheckbox.state == NSControlStateValueOn,
-                  self.backgroundCheckbox.state == NSControlStateValueOn);
+                  self.boldToggle.on,
+                  self.backgroundToggle.on);
 }
 
 - (void)spotlightChanged:(id)sender {
     if (self.updating) {
         return;
     }
+    if ([sender isKindOfClass:[NSView class]]) { ((NSView *)sender).needsDisplay = YES; }
     CGFloat dim = (CGFloat)self.spotlightDimSlider.doubleValue;
     self.spotlightDimValueLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)lround(dim * 100.0)];
     if (self.onSpotlightChange != nil) {
         self.onSpotlightChange((CSSpotlightShape)self.spotlightShapeSegment.selectedIndex,
                                dim,
-                               self.spotlightFeatherCheckbox.state == NSControlStateValueOn);
+                               self.spotlightFeatherToggle.on);
     }
 }
 

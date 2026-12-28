@@ -39,7 +39,6 @@ static const CGFloat kMinContentWidth = 720.0;
 @property (nonatomic, strong) NSTextField *headerSizeLabel;
 @property (nonatomic, strong) NSView *headerBorder;
 @property (nonatomic, strong) NSButton *headerPinButton;
-@property (nonatomic, strong) CSButton *headerStudioButton;
 @property (nonatomic, strong) CanvasView *canvasView;
 @property (nonatomic, strong) ToolbarView *toolbarView;
 @property (nonatomic, strong, nullable) CSPopupPanel *popupPanel;
@@ -148,18 +147,6 @@ static const CGFloat kMinContentWidth = 720.0;
     self.headerSizeLabel.textColor = [CSTheme mutedText];
     [self.headerBar addSubview:self.headerSizeLabel];
 
-    self.headerStudioButton = [CSButton buttonWithTitle:@"Open Studio"
-                                                 symbol:@"slider.horizontal.3"
-                                                   kind:CSButtonKindStudio
-                                                 target:self
-                                                 action:@selector(openInBrowserStudio:)];
-    self.headerStudioButton.accentColor = [CSTheme accent];
-    self.headerStudioButton.hint = @"⌘B";
-    self.headerStudioButton.symbolSize = 11.5;
-    self.headerStudioButton.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
-    [self.headerStudioButton setAccessibilityLabel:@"Open in Browser Studio"];
-    [self.headerBar addSubview:self.headerStudioButton];
-
     self.headerPinButton = [self headerButtonWithTitle:@"Pin"
                                                 symbol:@"pin"
                                                tooltip:@"Keep Window on Top"
@@ -169,10 +156,6 @@ static const CGFloat kMinContentWidth = 720.0;
     [self layoutHeaderBarForWidth:contentWidth displaySize:displaySize];
 
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
-    [tips registerView:self.headerStudioButton
-                 title:@"Open in Browser Studio"
-              shortcut:@"⌘B"
-           explanation:@"Opens Photoshop-style adjustments, layers, mockups, and shareable links in your browser."];
     [tips registerView:self.headerPinButton
                  title:@"Pin on Top"
               shortcut:nil
@@ -419,9 +402,7 @@ static const CGFloat kMinContentWidth = 720.0;
         ? [NSString stringWithFormat:@"%zu × %zu", CGImageGetWidth(pixels), CGImageGetHeight(pixels)] : @"";
     CGFloat rightX = contentWidth - 12.0;
     self.headerPinButton.frame = NSMakeRect(rightX - 24.0, floor(midY - 12.0), 24.0, 24.0);
-    CGFloat studioW = [self.headerStudioButton fittingWidth];
-    self.headerStudioButton.frame = NSMakeRect(NSMinX(self.headerPinButton.frame) - 8.0 - studioW, floor(midY - 13.0), studioW, 26.0);
-    self.headerSizeLabel.frame = NSMakeRect(160.0, floor(midY - 8.0), MAX(60.0, NSMinX(self.headerStudioButton.frame) - 172.0), 16.0);
+    self.headerSizeLabel.frame = NSMakeRect(160.0, floor(midY - 8.0), MAX(60.0, NSMinX(self.headerPinButton.frame) - 172.0), 16.0);
 }
 
 - (void)openInBrowserStudio:(nullable id)sender {

@@ -3,7 +3,7 @@
 #import "CSHoverTooltip.h"
 #import "CSTheme.h"
 
-static const CGFloat kHeight = 44.0;
+static const CGFloat kHeight = 48.0;
 static const CGFloat kFrameWidth = 2.0;
 
 @implementation RecordingControlWindow {
@@ -18,7 +18,8 @@ static const CGFloat kFrameWidth = 2.0;
 
 - (instancetype)initWithRecordedScreenRect:(NSRect)screenRect microphone:(BOOL)microphone systemAudio:(BOOL)systemAudio {
     CGFloat soundWidth = (microphone ? 22.0 : 0.0) + (systemAudio ? 22.0 : 0.0);
-    CGFloat width = 332.0 + soundWidth;
+    // Status + divider(21) + cam(32) + 6 + pause(86) + 6 + stop(76) + divider(15) + discard(32) + pad
+    CGFloat width = 376.0 + soundWidth;
     NSScreen *screen = [NSScreen mainScreen];
     for (NSScreen *candidate in [NSScreen screens]) {
         if (NSPointInRect(NSMakePoint(NSMidX(screenRect), NSMidY(screenRect)), candidate.frame)) {
@@ -51,18 +52,27 @@ static const CGFloat kFrameWidth = 2.0;
     self.sharingType = NSWindowSharingNone;
     self.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 
-    NSView *bar = [CSControls fillViewWithFrame:NSMakeRect(0, 0, width, kHeight) color:[CSTheme hudSurface]];
+    NSView *bar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, kHeight)];
+    bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    bar.wantsLayer = YES;
     bar.layer.cornerRadius = CSRadiusLarge;
     bar.layer.borderWidth = 1.0;
-    bar.layer.borderColor = [CSTheme hudBorder].CGColor;
+    __block NSColor *coral = nil;
+    __block NSColor *hudBorder = nil;
+    [CSTheme drawForView:bar block:^{
+        bar.layer.backgroundColor = [CSTheme hudSurface].CGColor;
+        bar.layer.borderColor = [CSTheme hudBorder].CGColor;
+        coral = [CSTheme videoAccent];
+        hudBorder = [CSTheme hudBorder];
+    }];
     self.contentView = bar;
 
-    _dot = [CSControls fillViewWithFrame:NSMakeRect(16.0, 17.0, 10.0, 10.0) color:[CSTheme videoAccent]];
+    _dot = [CSControls fillViewWithFrame:NSMakeRect(16.0, 19.0, 10.0, 10.0) color:coral];
     _dot.layer.cornerRadius = 5.0;
     [bar addSubview:_dot];
     _clock = [CSControls labelWithString:@"0:00" size:13.0 weight:NSFontWeightSemibold color:[NSColor whiteColor]];
     _clock.font = [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightSemibold];
-    _clock.frame = NSMakeRect(34.0, 14.0, 54.0, 17.0);
+    _clock.frame = NSMakeRect(34.0, 15.5, 52.0, 17.0);
     [bar addSubview:_clock];
 
     CGFloat iconX = 88.0;
@@ -71,18 +81,32 @@ static const CGFloat kFrameWidth = 2.0;
             continue;
         }
         NSImageView *icon = [NSImageView imageViewWithImage:[CSTheme tintedSymbol:name pointSize:11.5 weight:NSFontWeightMedium
-                                                                            color:[NSColor colorWithWhite:1.0 alpha:0.7]]];
-        icon.frame = NSMakeRect(iconX, 13.0, 18.0, 18.0);
-        icon.toolTip = [name hasPrefix:@"mic"] ? @"Recording the microphone" : @"Recording this Mac's sound";
+                                                                            color:[NSColor colorWithWhite:1.0 alpha:0.78]]];
+        icon.frame = NSMakeRect(iconX, 15.0, 18.0, 18.0);
+        icon.toolTip = [name hasPrefix:@"mic"] ? @"Recording microphone" : @"Recording Mac sound";
         [bar addSubview:icon];
         iconX += 22.0;
     }
 
-    _camButton = [self hudButton:nil symbol:@"video.slash" action:@selector(faceCamClicked:) x:iconX width:32.0];
-    _pauseButton = [self hudButton:@"Pause" symbol:@"pause.fill" action:@selector(pauseClicked:) x:iconX + 36.0 width:86.0];
-    _stopButton = [self hudButton:@"Stop" symbol:@"stop.fill" action:@selector(stopClicked:) x:iconX + 126.0 width:76.0];
+    // Crisp hairline divider separating status cluster from action buttons.
+    CGFloat div1X = iconX + 6.0;
+    [bar addSubview:[CSControls fillViewWithFrame:NSMakeRect(div1X, 14.0, 1.0, 20.0) color:hudBorder]];
+    CGFloat btnX = div1X + 11.0;
+
+    _camButton = [self hudButton:nil symbol:@"video.slash" action:@selector(faceCamClicked:) x:btnX width:32.0];
+    btnX += 38.0;
+    _pauseButton = [self hudButton:@"Pause" symbol:@"pause.fill" action:@selector(pauseClicked:) x:btnX width:86.0];
+    btnX += 92.0;
+    _stopButton = [self hudButton:@"Stop" symbol:@"stop.fill" action:@selector(stopClicked:) x:btnX width:76.0];
     _stopButton.kind = CSButtonKindPrimary;
-    _discardButton = [self hudButton:nil symbol:@"trash" action:@selector(discardClicked:) x:iconX + 206.0 width:32.0];
+    btnX += 76.0 + 10.0;
+
+    // Extra separation + divider before Discard prevents accidental clicks next to Stop.
+    [bar addSubview:[CSControls fillViewWithFrame:NSMakeRect(btnX, 14.0, 1.0, 20.0) color:hudBorder]];
+    btnX += 11.0;
+    _discardButton = [self hudButton:nil symbol:@"trash" action:@selector(discardClicked:) x:btnX width:32.0];
+    _discardButton.kind = CSButtonKindGhost;
+
     CSHoverTooltipManager *tips = [CSHoverTooltipManager sharedManager];
     [tips registerView:_camButton title:@"Face cam" shortcut:nil explanation:@"Turns the circular face cam bubble on or off while recording."];
     [tips registerView:_pauseButton title:@"Pause" shortcut:nil explanation:@"Holds the recording. Carry on into the same video when you are ready."];
@@ -96,9 +120,11 @@ static const CGFloat kFrameWidth = 2.0;
 
 - (CSButton *)hudButton:(nullable NSString *)title symbol:(NSString *)symbol action:(SEL)action x:(CGFloat)x width:(CGFloat)width {
     CSButton *button = [CSButton buttonWithTitle:title symbol:symbol kind:CSButtonKindPlain target:self action:action];
-    button.accentColor = [CSTheme videoAccent];
-    button.onAccentColor = [CSTheme onVideoAccent];
-    button.frame = NSMakeRect(x, 7.0, width, 30.0);
+    [CSTheme drawForView:self.contentView block:^{
+        button.accentColor = [CSTheme videoAccent];
+        button.onAccentColor = [CSTheme onVideoAccent];
+    }];
+    button.frame = NSMakeRect(x, 9.0, width, 30.0);
     [self.contentView addSubview:button];
     return button;
 }
@@ -112,6 +138,10 @@ static const CGFloat kFrameWidth = 2.0;
         NSMakeRect(NSMinX(rect) - t, NSMinY(rect), t, NSHeight(rect)),
         NSMakeRect(NSMaxX(rect), NSMinY(rect), t, NSHeight(rect))
     };
+    __block NSColor *coral = nil;
+    [CSTheme drawForView:self.contentView block:^{
+        coral = [CSTheme videoAccent];
+    }];
     NSMutableArray<NSPanel *> *windows = [NSMutableArray array];
     for (int i = 0; i < 4; i++) {
         NSPanel *strip = [[NSPanel alloc] initWithContentRect:strips[i]
@@ -123,7 +153,7 @@ static const CGFloat kFrameWidth = 2.0;
         strip.ignoresMouseEvents = YES;
         strip.hasShadow = NO;
         strip.sharingType = NSWindowSharingNone;
-        strip.backgroundColor = [CSTheme videoAccent];
+        strip.backgroundColor = coral;
         strip.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                    NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
         [strip orderFrontRegardless];
@@ -185,7 +215,10 @@ static const CGFloat kFrameWidth = 2.0;
     }
     _pauseButton.title = paused ? @"Resume" : @"Pause";
     _pauseButton.symbolName = paused ? @"play.fill" : @"pause.fill";
-    NSColor *color = paused ? [CSTheme warning] : [CSTheme videoAccent];
+    __block NSColor *color = nil;
+    [CSTheme drawForView:self.contentView block:^{
+        color = paused ? [CSTheme warning] : [CSTheme videoAccent];
+    }];
     _dot.layer.backgroundColor = color.CGColor;
     for (NSPanel *strip in _frameWindows) {
         strip.backgroundColor = color;
@@ -207,10 +240,17 @@ static const CGFloat kFrameWidth = 2.0;
     // One stray click should not throw away a long recording.
     if (_running && !_armedToDiscard) {
         _armedToDiscard = YES;
-        _discardButton.accentColor = [CSTheme danger];
+        __block NSColor *danger = nil;
+        __block NSColor *coral = nil;
+        [CSTheme drawForView:self.contentView block:^{
+            danger = [CSTheme danger];
+            coral = [CSTheme videoAccent];
+        }];
+        _discardButton.accentColor = danger;
         _discardButton.active = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             self->_armedToDiscard = NO;
+            self->_discardButton.accentColor = coral;
             self->_discardButton.active = NO;
         });
         return;
