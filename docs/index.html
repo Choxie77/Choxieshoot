@@ -3,174 +3,422 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Choxieshoot — Lightweight Screenshots &amp; Screen Recording for Mac</title>
-  <meta name="description" content="Screenshots, 60 fps screen recording with Face Cam, on-device OCR, and a local Browser Studio for macOS 11+. ~1.2 MB, zero accounts, zero telemetry.">
-  <meta property="og:title" content="Choxieshoot — Screenshots &amp; Screen Recording for Mac">
-  <meta property="og:description" content="Native macOS utility in ~1.2 MB. Click-through .pkg installer, Face Cam, OCR, and local Browser Studio.">
+  <title>Choxieshoot: native screenshots, OCR, and 60 fps recording for Mac</title>
+  <meta name="description" content="A native Mac app for screenshots, instant text capture, Clipboard History, 60 fps video, and local Browser Studio in 1.2 MB.">
+  <meta property="og:title" content="Choxieshoot for Mac">
+  <meta property="og:description" content="Screenshots, Quick Text OCR, Clipboard History, 60 fps video, and local Browser Studio in 1.2 MB.">
   <meta property="og:image" content="https://choxie77.github.io/Choxieshoot/social-preview.png">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/png" href="icon.png">
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #080a0a;
-      --surface: #0e1313;
-      --card: #131919;
-      --border: rgba(255, 255, 255, 0.12);
-      --text: #f5f8f7;
-      --muted: #a6b6b2;
-      --accent: #20cbb3;
-      --accent-dark: #031c18;
-      --coral: #ff6b4a;
-      --radius: 14px;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background:
-        radial-gradient(60% 45% at 18% 0%, rgba(32, 203, 179, 0.14), transparent 70%),
-        radial-gradient(50% 40% at 88% 12%, rgba(255, 107, 74, 0.10), transparent 70%),
-        var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-    a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
-    nav {
-      display: flex; align-items: center; justify-content: space-between;
-      height: 68px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; }
-    .brand img { width: 28px; height: 28px; border-radius: 7px; }
-    .nav-links { display: inline-flex; align-items: center; gap: 18px; font-size: 13.5px; color: var(--muted); }
-    .nav-links a:hover { color: var(--text); }
-    .hero { text-align: center; padding: 64px 0 36px; }
-    .badge {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 5px 12px; border-radius: 999px;
-      border: 1px solid rgba(32, 203, 179, 0.42); background: rgba(32, 203, 179, 0.10);
-      color: var(--accent); font-size: 12px; font-weight: 600; margin-bottom: 20px;
-    }
-    h1 {
-      margin: 0 auto; max-width: 720px;
-      font-size: clamp(36px, 5.5vw, 56px); line-height: 1.06; letter-spacing: -0.03em; font-weight: 700;
-    }
-    .sub {
-      margin: 18px auto 30px; max-width: 580px;
-      font-size: 17px; color: var(--muted);
-    }
-    .ctas { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      height: 44px; padding: 0 22px; border-radius: 10px;
-      font-size: 14.5px; font-weight: 600; border: 1px solid var(--border);
-      background: var(--card); color: var(--text); transition: transform 120ms ease, border-color 140ms ease;
-    }
-    .btn:hover { border-color: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
-    .btn-primary {
-      background: var(--accent); color: var(--accent-dark); border-color: transparent;
-      box-shadow: 0 8px 28px rgba(32, 203, 179, 0.24);
-    }
-    .btn-primary:hover { background: #36dbbf; border-color: transparent; }
-    .meta { margin-top: 14px; font-size: 12.5px; color: var(--muted); }
-    .cmd {
-      margin: 26px auto 0; max-width: 640px;
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 10px 12px 10px 16px; border-radius: 11px;
-      background: var(--surface); border: 1px solid var(--border);
-      font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: #d5e2df;
-      overflow-x: auto;
-    }
-    .cmd button {
-      flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 7px;
-      border: 1px solid var(--border); background: #1d2525; color: var(--text);
-      font-size: 12px; font-weight: 600; cursor: pointer;
-    }
-    .cmd button:hover { border-color: var(--accent); color: var(--accent); }
-    .shot {
-      margin: 44px auto 64px; border-radius: 16px; overflow: hidden;
-      border: 1px solid var(--border); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
-    }
-    .shot img { display: block; width: 100%; height: auto; }
-    .grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px; margin-bottom: 64px;
-    }
-    .card {
-      padding: 22px; border-radius: var(--radius);
-      background: var(--card); border: 1px solid var(--border);
-    }
-    .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
-    .card p { margin: 0; font-size: 14px; color: var(--muted); }
-    .dot-mint { color: var(--accent); }
-    .dot-coral { color: var(--coral); }
-    footer {
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding: 26px 0 40px; text-align: center; font-size: 13px; color: var(--muted);
-    }
-    footer a { color: var(--accent); }
-  </style>
+  <link rel="preconnect" href="https://api.fontshare.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://api.fontshare.com/v2/css?f[]=clash-grotesk@500,600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
-  <div class="wrap">
-    <nav>
-      <a class="brand" href="./"><img src="icon.png" alt="Choxieshoot"><span>Choxieshoot</span></a>
-      <div class="nav-links">
-        <a href="watch/">Watch Player</a>
-        <a href="https://github.com/Choxie77/Choxieshoot/releases/latest">Releases</a>
-        <a href="https://github.com/Choxie77/Choxieshoot">GitHub</a>
-      </div>
-    </nav>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./" aria-label="Choxieshoot home">
+        <img src="icon.png" alt="" width="26" height="26">
+        <span>Choxieshoot</span>
+      </a>
 
-    <section class="hero">
-      <div class="badge">v3.2 &middot; Universal Apple Silicon &amp; Intel &middot; macOS 11+</div>
-      <h1>Capture &amp; record faster.<br>Without the bloat.</h1>
-      <p class="sub">Native macOS screenshots, 60 fps screen recording with Face Cam, on-device OCR, and a local Browser Studio — all in ~1.2 MB with zero accounts or telemetry.</p>
-      <div class="ctas">
-        <a class="btn btn-primary" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg">Download Installer (.pkg)</a>
-        <a class="btn" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg">Download DMG</a>
-        <a class="btn" href="https://github.com/Choxie77/Choxieshoot">View Source</a>
-      </div>
-      <div class="meta">~1.2 MB download &middot; ~10 MB idle RAM &middot; MIT License</div>
-      <div class="cmd">
-        <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash</code>
-        <button type="button" id="copy-btn">Copy</button>
-      </div>
-    </section>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#labs">Capture</a>
+        <a href="#studio">Studio</a>
+        <a href="#install">Install</a>
+        <a href="watch/">Watch</a>
+      </nav>
 
-    <div class="shot">
-      <img src="demo.gif" alt="Choxieshoot v3.2 walkthrough">
+      <div class="nav-actions">
+        <button type="button" class="cmd-trigger" id="cmd-open-btn" aria-label="Open command palette">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5"></path>
+          </svg>
+          <span class="cmd-trigger-label">Search</span>
+          <kbd class="key">⌘K</kbd>
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-icon" id="theme-toggle" aria-label="Switch to light theme" title="Toggle theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" hidden>
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a class="btn btn-compact nav-download" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg">Download</a>
+
+        <button type="button" class="btn btn-ghost btn-icon menu-toggle" id="menu-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-nav">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 17h16"></path>
+          </svg>
+        </button>
+      </div>
     </div>
+  </header>
 
-    <section class="grid">
-      <div class="card">
-        <h3><span class="dot-mint">●</span> Frozen-Screen Capture &amp; OCR</h3>
-        <p>Press ⇧⌘2 to freeze menus and tooltips, annotate natively, pixelate secrets, or copy text and QR codes straight off the screen using Apple Vision.</p>
-      </div>
-      <div class="card">
-        <h3><span class="dot-coral">●</span> 60 fps Video &amp; Face Cam</h3>
-        <p>Record mic and Mac sound in tight sync with a draggable, resizable Loom-style Face Cam bubble. Split, crop, boost volume to 200%, and export MP4 or GIF.</p>
-      </div>
-      <div class="card">
-        <h3><span class="dot-mint">●</span> Local Browser Studio (⌘B)</h3>
-        <p>Opens on demand at <code>127.0.0.1</code> with ⌘K Command Palette, color looks, 5-point tone curve, snap guides, Apple Speech captions, and optional watch links.</p>
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile" hidden>
+    <a href="#labs">Capture</a>
+    <a href="#studio">Studio</a>
+    <a href="#showcase">Native app</a>
+    <a href="#install">Install</a>
+    <a href="watch/">Watch Player</a>
+    <a href="https://github.com/Choxie77/Choxieshoot">GitHub</a>
+  </nav>
+
+  <main>
+    <section class="hero" id="top">
+      <canvas class="dot-grid-canvas" id="dot-grid" aria-hidden="true"></canvas>
+
+      <div class="container hero-inner">
+        <div class="hero-header">
+          <h1>Capture, scan, and record in <span class="dm">1.2&nbsp;MB</span>.</h1>
+          <p class="hero-lead">A native Mac app for screenshots, instant text capture, and 60&nbsp;fps video.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" data-specular href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg">Download for Mac</a>
+            <a class="text-link" href="#install">Terminal install</a>
+          </div>
+          <div class="hero-spec-row">
+            <span><strong>1.2 MB</strong> installer</span>
+            <span><strong>10 MB</strong> idle RAM</span>
+            <span><strong>macOS 11+</strong> Universal</span>
+            <span><strong>Zero</strong> accounts</span>
+          </div>
+        </div>
+
+        <div class="hero-stage-perspective">
+          <div class="viewfinder" id="viewfinder" data-specular>
+            <div class="viewfinder-glare" id="vf-glare" aria-hidden="true"></div>
+
+            <div class="viewfinder-bar">
+              <div class="seg" role="tablist" aria-label="Capture mode" data-seg="mode">
+                <div class="seg-indicator" aria-hidden="true"></div>
+                <button type="button" class="seg-btn" role="tab" aria-selected="true" data-mode-choice="photo">Screenshot</button>
+                <button type="button" class="seg-btn" role="tab" aria-selected="false" data-mode-choice="video">Video</button>
+              </div>
+
+              <span class="vf-status" id="vf-status" role="status" aria-live="polite">Drag on frame</span>
+            </div>
+
+            <div class="vf-stage" id="vf-stage">
+              <img id="vf-img" src="editor.png" alt="Choxieshoot native screenshot editor showing an annotated analytics window" width="2496" height="1700" fetchpriority="high">
+
+              <div class="vf-crosshair" id="vf-crosshair" aria-hidden="true">
+                <div class="vf-ch-h" id="vf-ch-h"></div>
+                <div class="vf-ch-v" id="vf-ch-v"></div>
+              </div>
+
+              <div class="vf-mask vf-mask-top" id="vf-mask-top" hidden aria-hidden="true"></div>
+              <div class="vf-mask vf-mask-bottom" id="vf-mask-bottom" hidden aria-hidden="true"></div>
+              <div class="vf-mask vf-mask-left" id="vf-mask-left" hidden aria-hidden="true"></div>
+              <div class="vf-mask vf-mask-right" id="vf-mask-right" hidden aria-hidden="true"></div>
+
+              <div class="vf-reticle" id="vf-reticle" hidden aria-hidden="true">
+                <span class="vf-corner tl"></span>
+                <span class="vf-corner tr"></span>
+                <span class="vf-corner bl"></span>
+                <span class="vf-corner br"></span>
+              </div>
+
+              <span class="vf-dim" id="vf-dim" hidden>0 × 0</span>
+
+              <div class="vf-toolbar" id="vf-toolbar" hidden>
+                <button type="button" class="vf-tool-btn is-primary" id="vf-copy-btn">Copy</button>
+                <button type="button" class="vf-tool-btn" id="vf-reset-btn">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <footer>
-      Open source under MIT &middot; <a href="https://github.com/Choxie77/Choxieshoot">github.com/Choxie77/Choxieshoot</a>
-    </footer>
-  </div>
-  <script>
-    const btn = document.getElementById("copy-btn");
-    const cmd = document.getElementById("install-cmd").textContent;
-    btn.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(cmd); btn.textContent = "Copied!"; }
-      catch { btn.textContent = "Select & Copy"; }
-      setTimeout(() => btn.textContent = "Copy", 1800);
-    });
-  </script>
+    <section class="band band-compact band-lit" id="labs">
+      <div class="container">
+        <div class="section-head">
+          <h2>Grab text. Keep your clipboard.</h2>
+          <p>Hover lines or words on screen to copy them. Pull anything back from local history.</p>
+        </div>
+
+        <div class="labs-grid">
+          <div class="lab-plate" data-specular id="ocr-lab">
+            <div class="lab-head">
+              <h3>Quick Text</h3>
+              <div class="seg" role="tablist" aria-label="OCR scan mode" data-seg="ocr">
+                <div class="seg-indicator" aria-hidden="true"></div>
+                <button type="button" class="seg-btn" role="tab" aria-selected="true" data-ocr-mode="lines">Lines</button>
+                <button type="button" class="seg-btn" role="tab" aria-selected="false" data-ocr-mode="words">Words</button>
+              </div>
+            </div>
+
+            <div class="ocr-canvas" id="ocr-canvas" data-scan-mode="lines" tabindex="0">
+              <span class="ocr-line" data-text="1,284 orders shipped">1,284 orders shipped</span>
+              <span class="ocr-line" data-text="Customer: Mara Lindqvist">Customer: Mara Lindqvist</span>
+              <span class="ocr-line" data-text="Order #20418, Tuesday 9:30">Order #20418, Tuesday 9:30</span>
+              <span class="ocr-line ocr-mono" data-text="brew install --cask choxieshoot">brew install --cask choxieshoot</span>
+            </div>
+          </div>
+
+          <div class="lab-plate" data-specular id="clipboard-lab">
+            <div class="lab-head">
+              <h3>Clipboard</h3>
+              <span class="vf-status num" id="clip-count">4 items</span>
+            </div>
+
+            <div class="clip-search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.5-3.5"></path>
+              </svg>
+              <input type="text" id="clip-search-input" placeholder="Search history…" autocomplete="off" aria-label="Search clipboard history">
+            </div>
+
+            <div class="clip-filters" role="group" aria-label="Clipboard category filter">
+              <button type="button" class="filter-pill" data-clip-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="filter-pill" data-clip-filter="text" aria-pressed="false">Text</button>
+              <button type="button" class="filter-pill" data-clip-filter="color" aria-pressed="false">Colors</button>
+              <button type="button" class="filter-pill" data-clip-filter="image" aria-pressed="false">Images</button>
+            </div>
+
+            <div class="clip-list" id="clip-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="studio">
+      <div class="container">
+        <div class="section-head-row">
+          <div class="section-head">
+            <h2>Local Studio, on demand.</h2>
+            <p>Press ⌘B to open Photo or Video Studio on <code>127.0.0.1</code> while keeping the menu bar app tiny.</p>
+          </div>
+
+          <div class="seg" role="tablist" aria-label="Studio comparison mode" data-seg="studio">
+            <div class="seg-indicator" aria-hidden="true"></div>
+            <button type="button" class="seg-btn" role="tab" aria-selected="true" data-studio-choice="photo">Photo Studio</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-studio-choice="video">Video Studio</button>
+          </div>
+        </div>
+
+        <div class="compare-frame" id="compare-frame" data-specular>
+          <img class="compare-img" id="compare-before" src="editor.png" alt="Native macOS screenshot editor" width="2496" height="1700">
+          <div class="compare-after-wrap" id="compare-after-wrap">
+            <img class="compare-img" id="compare-after" src="studio-photo.png" alt="Browser Photo Studio with color looks and 5-point tone curve" width="1024" height="640">
+          </div>
+
+          <div
+            class="compare-handle"
+            id="compare-handle"
+            role="slider"
+            tabindex="0"
+            aria-label="Compare native editor and Browser Studio"
+            aria-valuemin="5"
+            aria-valuemax="95"
+            aria-valuenow="48"
+          >
+            <span class="compare-knob" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18-6-6 6-6"></path>
+                <path d="m15 6 6 6-6 6"></path>
+              </svg>
+            </span>
+          </div>
+        </div>
+
+        <div class="compare-meta">
+          <strong id="compare-label-before">Native editor</strong>
+          <strong id="compare-label-after">Photo Studio</strong>
+        </div>
+
+        <dl class="studio-facts">
+          <div>
+            <dt>Simple or Advanced</dt>
+            <dd>Start calm, open curves and motion-blur zooms when needed.</dd>
+          </div>
+          <div>
+            <dt>On-device AI</dt>
+            <dd>Apple Vision OCR and Apple Speech captions stay on your Mac.</dd>
+          </div>
+          <div>
+            <dt>Temporary Watch links</dt>
+            <dd>Share over Wi-Fi or publish a link in the <a class="inline-link" href="watch/">Watch Player</a>.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band band-compact band-lit" id="showcase">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built to feel native.</h2>
+          <p>Four focused surfaces in plain Objective-C. Seafoam for stills, Ember Coral for video.</p>
+        </div>
+
+        <div class="accordion-stage" id="accordion-stage">
+          <div class="acc-panel is-active" data-acc-index="0" role="button" tabindex="0" aria-pressed="true">
+            <img src="launcher.png" alt="Choxieshoot Command Deck launcher" width="760" height="560">
+            <div class="acc-scrim" aria-hidden="true"></div>
+            <span class="acc-spine">Command Deck</span>
+            <div class="acc-caption">
+              <div class="acc-caption-text">
+                <strong>Command Deck</strong>
+                <span>One launcher for screenshots, video, OCR, and Library.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="acc-panel" data-acc-index="1" role="button" tabindex="0" aria-pressed="false">
+            <img id="acc-cut-img" src="cut.gif" alt="Splitting and removing a clip on the video timeline" width="680" height="499">
+            <div class="acc-scrim" aria-hidden="true"></div>
+            <span class="acc-spine">Timeline Cut</span>
+            <div class="acc-caption">
+              <div class="acc-caption-text">
+                <strong>Timeline Cut</strong>
+                <span>Split at the playhead and remove pauses in seconds.</span>
+              </div>
+              <button type="button" class="acc-gif-btn" id="acc-gif-toggle" aria-pressed="false">Pause</button>
+            </div>
+          </div>
+
+          <div class="acc-panel" data-acc-index="2" data-accent-zone="video" role="button" tabindex="0" aria-pressed="false">
+            <img src="video.png" alt="Choxieshoot 60 fps video editor with Face Cam and timeline" width="1936" height="1456">
+            <div class="acc-scrim" aria-hidden="true"></div>
+            <span class="acc-spine">60 fps Video</span>
+            <div class="acc-caption">
+              <div class="acc-caption-text">
+                <strong>60 fps Video &amp; Face Cam</strong>
+                <span>Mic and Mac sound in sync, draggable Face Cam, 200% volume boost.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="acc-panel" data-acc-index="3" role="button" tabindex="0" aria-pressed="false">
+            <img src="settings.png" alt="Choxieshoot grouped Settings cards" width="1140" height="740">
+            <div class="acc-scrim" aria-hidden="true"></div>
+            <span class="acc-spine">Grouped Settings</span>
+            <div class="acc-caption">
+              <div class="acc-caption-text">
+                <strong>Grouped Settings</strong>
+                <span>Seafoam and Coral controls in Dark and Light mode.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="install">
+      <div class="container">
+        <div class="keycap-strip" id="keycap-strip">
+          <div class="keycap-tile" data-match="2">
+            <span>Capture screen</span>
+            <kbd class="key">⇧⌘2</kbd>
+          </div>
+          <div class="keycap-tile" data-match="tab">
+            <span>Switch Lines / Words</span>
+            <kbd class="key">Tab</kbd>
+          </div>
+          <div class="keycap-tile" data-match="b">
+            <span>Open Browser Studio</span>
+            <kbd class="key">⌘B</kbd>
+          </div>
+          <div class="keycap-tile" data-match="s">
+            <span>Split video clip</span>
+            <kbd class="key">S</kbd>
+          </div>
+          <button type="button" class="keycap-tile" data-match="k" id="keycap-palette-btn">
+            <span>Command Palette</span>
+            <kbd class="key">⌘K</kbd>
+          </button>
+          <div class="keycap-tile" data-match="v">
+            <span>Copy and close</span>
+            <kbd class="key">⌘V</kbd>
+          </div>
+        </div>
+
+        <div class="install-grid">
+          <div class="section-head">
+            <h2>Install in ten seconds.</h2>
+            <p>Universal for Apple silicon and Intel on macOS 11+. MIT licensed.</p>
+
+            <div class="install-actions">
+              <a class="btn btn-primary" data-specular href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.pkg">Download Installer (.pkg)</a>
+              <div class="install-alt-links">
+                <a class="inline-link" href="https://github.com/Choxie77/Choxieshoot/releases/latest/download/Choxieshoot.dmg">Disk image (.dmg)</a>
+                <a class="inline-link" href="https://github.com/Choxie77/Choxieshoot/releases/latest">Releases</a>
+                <a class="inline-link" href="watch/">Watch Player</a>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="workbench" data-specular>
+              <div class="workbench-top">
+                <div class="seg" role="tablist" aria-label="Install method" data-seg="install">
+                  <div class="seg-indicator" aria-hidden="true"></div>
+                  <button type="button" class="seg-btn" role="tab" aria-selected="true" data-install-tab="terminal">Terminal</button>
+                  <button type="button" class="seg-btn" role="tab" aria-selected="false" data-install-tab="homebrew">Homebrew</button>
+                  <button type="button" class="seg-btn" role="tab" aria-selected="false" data-install-tab="source">Source</button>
+                </div>
+                <button type="button" class="btn btn-compact" id="copy-cmd-btn">Copy</button>
+              </div>
+              <pre class="code-block" id="install-code">curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash</pre>
+            </div>
+
+            <details class="install-note">
+              <summary>Unsigned installer &amp; uninstall</summary>
+              <div class="install-note-body">
+                <p>Choxieshoot is not signed with a paid Apple Developer ID. Right-click the .pkg and choose Open, or use the Terminal command above to verify SHA-256 and skip Gatekeeper prompts.</p>
+                <pre class="code-block">curl -fsSL https://raw.githubusercontent.com/Choxie77/Choxieshoot/main/install.sh | bash -s -- --uninstall</pre>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <a class="brand" href="./" aria-label="Choxieshoot home">
+          <img src="icon.png" alt="" width="22" height="22">
+          <span>Choxieshoot</span>
+        </a>
+        <span>Open source macOS capture utility under the MIT License.</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Choxie77/Choxieshoot">GitHub</a>
+        <a href="https://github.com/Choxie77/Choxieshoot/releases/latest">Releases</a>
+        <a href="https://github.com/Choxie77/Choxieshoot/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="watch/">Watch Player</a>
+        <a href="https://github.com/Choxie77/Choxieshoot/blob/main/LICENSE">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="cmd-dialog" id="cmd-palette" aria-label="Command palette">
+    <div class="cmd-search-row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input type="text" class="cmd-input" id="cmd-input" placeholder="Search commands…" autocomplete="off" spellcheck="false" aria-label="Search commands">
+      <kbd class="key">Esc</kbd>
+    </div>
+    <div class="cmd-list" id="cmd-list" role="listbox" aria-label="Commands"></div>
+    <div class="cmd-foot">
+      <span>Use ↑ ↓ to move, ↩ to run</span>
+      <span>0 ms local palette</span>
+    </div>
+  </dialog>
+
+  <script src="site.js" defer></script>
 </body>
 </html>
