@@ -53,6 +53,7 @@ static const CGFloat kMinContentWidth = 720.0;
 @property (nonatomic, strong, nullable) NSImage *screenshot;
 @property (nonatomic) CGFloat toolbarHeight;
 @property (nonatomic) BOOL ocrInProgress;
+@property (nonatomic) NSUInteger ocrGeneration;
 @property (nonatomic) BOOL hasAnimatedIn;
 @property (nonatomic) BOOL didCleanUp;
 
@@ -372,7 +373,7 @@ static const CGFloat kMinContentWidth = 720.0;
 
 - (TextRecognizerView *)ensureTextRecognizerView {
     if (_textRecognizerView == nil) {
-        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
+        _textRecognizerView = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 320.0, 236.0)];
         _textRecognizerView.delegate = self;
         _textRecognizerView.hidden = YES;
     }
@@ -821,8 +822,15 @@ static const CGFloat kMinContentWidth = 720.0;
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.canCreateDirectories = YES;
     panel.directoryURL = [CSPrefs saveFolder];
-    panel.nameFieldStringValue = [CSPrefs newFileNameWithExtension:[CSPrefs imageExtension]];
-    panel.allowedContentTypes = [[CSPrefs imageExtension] isEqualToString:@"jpg"] ? @[UTTypeJPEG, UTTypePNG] : @[UTTypePNG, UTTypeJPEG];
+    NSString *ext = [CSPrefs imageExtension];
+    panel.nameFieldStringValue = [CSPrefs newFileNameWithExtension:ext];
+    if ([ext isEqualToString:@"jpg"]) {
+        panel.allowedContentTypes = @[UTTypeJPEG, UTTypePNG, UTTypeHEIC];
+    } else if ([ext isEqualToString:@"heic"]) {
+        panel.allowedContentTypes = @[UTTypeHEIC, UTTypeJPEG, UTTypePNG];
+    } else {
+        panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeHEIC];
+    }
     [panel beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
         if (result != NSModalResponseOK || panel.URL == nil) {
             return;
@@ -871,6 +879,7 @@ static const CGFloat kMinContentWidth = 720.0;
     if (!self.ocrInProgress) {
         return;
     }
+    self.ocrGeneration++;
     self.ocrInProgress = NO;
     self.canvasView.ocrScanning = NO;
     [TextRecognizer cancelActiveRecognition];
@@ -920,7 +929,7 @@ static const CGFloat kMinContentWidth = 720.0;
 
     TextRecognizerView *ocrView = [self ensureTextRecognizerView];
     [ocrView updateWithResult:result selectedIndexes:allIndexes];
-    [self showPopupView:ocrView preferredSize:NSMakeSize(352.0, 366.0)];
+    [self showPopupView:ocrView preferredSize:[ocrView preferredSize]];
 
     if (autoCopy) {
         NSString *toCopy = [ocrView effectiveTextToCopy];
@@ -960,6 +969,17 @@ static const CGFloat kMinContentWidth = 720.0;
     }
 }
 
+- (void)presentPrecomputedOCRResult:(CSTextRecognitionResult *)result {
+    if (result == nil) {
+        return;
+    }
+    self.ocrGeneration++;
+    self.ocrInProgress = NO;
+    self.canvasView.ocrScanning = NO;
+    [self.toolbarView setOCRBusy:NO];
+    [self presentOCRResult:result autoCopy:NO];
+}
+
 - (void)openTextRecognizerWithCompletion:(nullable void (^)(BOOL foundText))completion {
     [self openTextRecognizerAutoCopy:NO completion:completion];
 }
@@ -977,9 +997,7 @@ static const CGFloat kMinContentWidth = 720.0;
         return;
     }
 
-    NSTimeInterval minLoadingDuration = (completion != nil) ? 0.16 : 0.42;
-    NSTimeInterval startedAt = [NSDate timeIntervalSinceReferenceDate];
-
+    NSUInteger gen = ++self.ocrGeneration;
     self.ocrInProgress = YES;
     self.canvasView.ocrScanning = YES;
     [self.toolbarView setOCRBusy:YES];
@@ -987,11 +1005,9 @@ static const CGFloat kMinContentWidth = 720.0;
 
     __weak typeof(self) weakSelf = self;
     void (^finishRecognition)(CSTextRecognitionResult * _Nullable, NSError * _Nullable) = ^(CSTextRecognitionResult * _Nullable result, NSError * _Nullable error) {
-        NSTimeInterval elapsed = [NSDate timeIntervalSinceReferenceDate] - startedAt;
-        NSTimeInterval remaining = MAX(0.0, minLoadingDuration - elapsed);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (strongSelf == nil || !strongSelf.ocrInProgress) {
+            if (strongSelf == nil || !strongSelf.ocrInProgress || strongSelf.ocrGeneration != gen) {
                 return;
             }
             strongSelf.ocrInProgress = NO;
@@ -1026,7 +1042,7 @@ static const CGFloat kMinContentWidth = 720.0;
         return;
     }
 
-    [TextRecognizer recognizeObservationsInImage:self.screenshot completion:^(CSTextRecognitionResult *result, NSError *error) {
+    [TextRecognizer recognizeQuickTextInImage:self.screenshot completion:^(CSTextRecognitionResult *result, NSError *error) {
         finishRecognition(result, error);
     }];
 }
@@ -1268,6 +1284,12 @@ static const CGFloat kMinContentWidth = 720.0;
     self.canvasView.ocrHighlightedIndexes = indexes;
 }
 
+- (void)textRecognizerView:(TextRecognizerView *)view didChangePreferredSize:(NSSize)size {
+    if (self.activePopupView == view) {
+        [self showPopupView:view preferredSize:size];
+    }
+}
+
 - (void)textRecognizerViewDidRequestInvertBlocks:(TextRecognizerView *)view {
     NSUInteger count = self.ocrResult.observations.count;
     NSMutableIndexSet *inv = [NSMutableIndexSet indexSet];
@@ -1428,6 +1450,7 @@ static const CGFloat kMinContentWidth = 720.0;
         return;
     }
     self.didCleanUp = YES;
+    self.ocrGeneration++;
     self.ocrInProgress = NO;
     [[CSHoverTooltipManager sharedManager] cancelHover];
 

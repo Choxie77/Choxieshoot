@@ -134,8 +134,10 @@
       fitMode: true,
       compare: false,
       comparePos: 0.5,
-      exportFormat: "png",
-      exportQuality: 0.92,
+      exportFormat: (["jpg", "png", "webp"].includes(session.defaultImageFormat) ? session.defaultImageFormat : "jpg"),
+      exportQuality: (typeof session.defaultImageQuality === "number" && session.defaultImageQuality >= 0.4 && session.defaultImageQuality <= 1.0)
+        ? session.defaultImageQuality
+        : 0.85,
       exportScale: 1
     };
 
@@ -1018,14 +1020,14 @@
           el("span", { class: "control-label", text: "Format" }),
           createSegments(
             isSimple
-              ? [{ label: "PNG", value: "png" }, { label: "JPEG", value: "jpg" }]
-              : [{ label: "PNG", value: "png" }, { label: "JPEG", value: "jpg" }, { label: "WebP", value: "webp" }],
+              ? [{ label: "JPEG", value: "jpg" }, { label: "PNG", value: "png" }]
+              : [{ label: "JPEG", value: "jpg" }, { label: "PNG", value: "png" }, { label: "WebP", value: "webp" }],
             state.exportFormat,
             (v) => { state.exportFormat = v; syncInspectorUI(); }
           )
         ]),
-        !isSimple && state.exportFormat !== "png" ? createSliderRow({
-          label: "Quality", min: 40, max: 100, unit: "%", value: Math.round(state.exportQuality * 100), defaultValue: 92,
+        state.exportFormat !== "png" ? createSliderRow({
+          label: "Quality", min: 40, max: 100, unit: "%", value: Math.round(state.exportQuality * 100), defaultValue: 85,
           onInput: (v) => { state.exportQuality = v / 100; }
         }) : null,
         !isSimple ? el("div", { class: "control-row" }, [

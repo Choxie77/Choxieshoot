@@ -18,6 +18,9 @@ NSString *const CSShowThumbnailKey = @"CSShowThumbnail";
 NSString *const CSAskWhereToSaveKey = @"CSAskWhereToSave";
 NSString *const CSSaveFolderKey = @"CSSaveFolder";
 NSString *const CSImageFormatKey = @"CSImageFormat";
+NSString *const CSImageQualityKey = @"CSImageQuality";
+NSString *const CSImageScaleModeKey = @"CSImageScaleMode";
+NSString *const CSImageOptimizeKey = @"CSImageOptimize";
 NSString *const CSPlaySoundKey = @"CSPlaySound";
 NSString *const CSDelaySecondsKey = @"CSDelaySeconds";
 NSString *const CSLastAreaKey = @"CSLastArea";
@@ -65,7 +68,10 @@ NSString *const CSOCRCloseAfterCopyKey = @"CSOCRCloseAfterCopy";
         CSKeepOnTopKey: @YES,
         CSShowThumbnailKey: @YES,
         CSAskWhereToSaveKey: @YES,
-        CSImageFormatKey: @(CSImageFormatPNG),
+        CSImageFormatKey: @(CSImageFormatJPEG),
+        CSImageQualityKey: @85,
+        CSImageScaleModeKey: @(CSImageScaleModeFull),
+        CSImageOptimizeKey: @YES,
         CSPlaySoundKey: @NO,
         CSDelaySecondsKey: @3,
         CSRecordMicrophoneKey: @NO,
@@ -162,7 +168,18 @@ NSString *const CSOCRCloseAfterCopyKey = @"CSOCRCloseAfterCopy";
 }
 
 + (NSString *)imageExtension {
-    return [self integerForKey:CSImageFormatKey] == CSImageFormatJPEG ? @"jpg" : @"png";
+    switch ([self integerForKey:CSImageFormatKey]) {
+        case CSImageFormatPNG: return @"png";
+        case CSImageFormatHEIC: return @"heic";
+        case CSImageFormatJPEG:
+        default: return @"jpg";
+    }
+}
+
++ (double)imageQuality {
+    NSInteger q = [self integerForKey:CSImageQualityKey];
+    q = MIN(MAX(q, 10), 100);
+    return (double)q / 100.0;
 }
 
 @end

@@ -4,6 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class EditorWindow;
 @class CanvasView;
+@class CSTextRecognitionResult;
 
 typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 
@@ -36,6 +37,7 @@ typedef void (^EditorWindowCloseBlock)(EditorWindow *window);
 - (void)openTextRecognizerForTesting;
 - (void)openTextRecognizerWithCompletion:(nullable void (^)(BOOL foundText))completion;
 - (void)openTextRecognizerAutoCopy:(BOOL)autoCopy completion:(nullable void (^)(BOOL foundText))completion;
+- (void)presentPrecomputedOCRResult:(CSTextRecognitionResult *)result;
 - (BOOL)isOCRBusyForTesting;
 - (void)cancelTextRecognition;
 - (void)toggleTextRecognizer;

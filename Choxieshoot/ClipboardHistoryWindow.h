@@ -2,8 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Lightweight floating panel for browsing, searching, pasting, and promoting
-/// recent clipboard entries to the Choxieshoot Library.
+/// Lightweight standalone Windows Win+V-style clipboard overlay.
+/// Floats near the cursor without activating the full Choxieshoot app.
 @interface ClipboardHistoryWindow : NSPanel
 
 @property (nonatomic, copy, nullable) void (^onClose)(void);
@@ -12,8 +12,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onOpenVideoInEditor)(NSURL *videoURL);
 @property (nonatomic, copy, nullable) void (^onCopiedItem)(void);
 
+- (void)showNearCursor;
 - (void)reloadItems;
 - (void)focusSearchField;
+- (BOOL)isNonActivatingOverlay;
 
 @end
 

@@ -571,6 +571,8 @@ static BOOL gOCRTaskCancelled = NO;
         } else {
             CGImageRef ocrImage = cgImage;
             BOOL ownsOCRImage = NO;
+            CGFloat padNormX = 0.0, padNormY = 0.0;
+            CGFloat contentNormW = 1.0, contentNormH = 1.0;
             size_t srcW = CGImageGetWidth(cgImage);
             size_t srcH = CGImageGetHeight(cgImage);
             if (srcW > 0 && srcH > 0 && (srcW < 240 || srcH < 100)) {
@@ -593,6 +595,10 @@ static BOOL gOCRTaskCancelled = NO;
                     if (padded != NULL) {
                         ocrImage = padded;
                         ownsOCRImage = YES;
+                        padNormX = pad / (CGFloat)dstW;
+                        padNormY = pad / (CGFloat)dstH;
+                        contentNormW = ((CGFloat)srcW * scale) / (CGFloat)dstW;
+                        contentNormH = ((CGFloat)srcH * scale) / (CGFloat)dstH;
                     }
                 }
             }
@@ -632,6 +638,31 @@ static BOOL gOCRTaskCancelled = NO;
                                                                                    cgImage:ocrImage];
                 NSArray<VNRecognizedTextObservation *> *results = textRequest.results ?: @[];
                 finalResult = [self resultFromObservations:results barcodes:barcodes];
+                if (ownsOCRImage && finalResult != nil && contentNormW > 0.0 && contentNormH > 0.0) {
+                    NSRect (^remapBox)(NSRect) = ^NSRect(NSRect b) {
+                        CGFloat rx = MAX(0.0, MIN(1.0, (b.origin.x - padNormX) / contentNormW));
+                        CGFloat ry = MAX(0.0, MIN(1.0, (b.origin.y - padNormY) / contentNormH));
+                        CGFloat rw = MAX(0.0, MIN(1.0 - rx, b.size.width / contentNormW));
+                        CGFloat rh = MAX(0.0, MIN(1.0 - ry, b.size.height / contentNormH));
+                        return NSMakeRect(rx, ry, rw, rh);
+                    };
+                    NSMutableArray<CSTextObservation *> *mappedObs = [NSMutableArray arrayWithCapacity:finalResult.observations.count];
+                    for (CSTextObservation *o in finalResult.observations) {
+                        [mappedObs addObject:[[CSTextObservation alloc] initWithText:o.text
+                                                                         boundingBox:remapBox(o.boundingBox)
+                                                                          confidence:o.confidence
+                                                                           lineIndex:o.lineIndex]];
+                    }
+                    NSMutableArray<CSBarcodeObservation *> *mappedBarcodes = [NSMutableArray arrayWithCapacity:finalResult.barcodes.count];
+                    for (CSBarcodeObservation *bc in finalResult.barcodes) {
+                        [mappedBarcodes addObject:[[CSBarcodeObservation alloc] initWithPayload:bc.payload
+                                                                                      symbology:bc.symbology
+                                                                                    boundingBox:remapBox(bc.boundingBox)]];
+                    }
+                    finalResult = [[CSTextRecognitionResult alloc] initWithObservations:mappedObs
+                                                                               fullText:finalResult.fullText
+                                                                               barcodes:mappedBarcodes];
+                }
             }
             if (ownsOCRImage) {
                 CGImageRelease(ocrImage);

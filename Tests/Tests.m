@@ -23,6 +23,7 @@
 #import "FaceCamBubbleWindow.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
+#import "QuickTextOverlay.h"
 #import "RecordingControlWindow.h"
 #import "ScreenshotCapture.h"
 #import "TextOptionsView.h"
@@ -426,8 +427,61 @@ static int RunSaveTest(void) {
         BOOL pngSignature = data.length > 8 && ((const unsigned char *)data.bytes)[0] == 0x89 &&
                             ((const unsigned char *)data.bytes)[1] == 0x50;
         BOOL ok = wrote && data.length > 1000 && pngSignature;
-        printf("savetest: wrote=%d bytes=%lu png=%d -> %s\n",
-               wrote, (unsigned long)data.length, pngSignature, ok ? "ok" : "FAILED");
+
+        // Verify defaults: JPEG at 85%
+        BOOL defaultsOk = [[CSPrefs imageExtension] isEqualToString:@"jpg"] &&
+                          [CSPrefs integerForKey:CSImageQualityKey] == 85 &&
+                          [CSPrefs boolForKey:CSImageOptimizeKey];
+
+        // Textured image for compression size comparisons
+        NSBitmapImageRep *texRep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:640 pixelsHigh:400
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+            bytesPerRow:0 bitsPerPixel:0];
+        unsigned char *px = texRep.bitmapData;
+        for (NSInteger y = 0; y < 400; y++) {
+            for (NSInteger x = 0; x < 640; x++) {
+                NSInteger idx = y * texRep.bytesPerRow + x * 4;
+                px[idx + 0] = (unsigned char)((x * 3 + y * 5) & 0xFF);
+                px[idx + 1] = (unsigned char)((x * 7 ^ y * 11) & 0xFF);
+                px[idx + 2] = (unsigned char)((x * 13 + y * 17) & 0xFF);
+                px[idx + 3] = 255;
+            }
+        }
+        NSImage *textured = [[NSImage alloc] initWithSize:NSMakeSize(640, 400)];
+        [textured addRepresentation:texRep];
+
+        NSData *jpg85 = [CSImageOutput dataForImage:textured extension:@"jpg" quality:0.85 scaleMode:CSImageScaleModeFull optimize:YES];
+        NSData *jpg50 = [CSImageOutput dataForImage:textured extension:@"jpg" quality:0.50 scaleMode:CSImageScaleModeFull optimize:YES];
+        NSData *jpg95 = [CSImageOutput dataForImage:textured extension:@"jpg" quality:0.95 scaleMode:CSImageScaleModeFull optimize:YES];
+        NSData *pngTex = [CSImageOutput dataForImage:textured extension:@"png" quality:1.0 scaleMode:CSImageScaleModeFull optimize:YES];
+        BOOL jpgSig = jpg85.length > 4 && ((const unsigned char *)jpg85.bytes)[0] == 0xFF &&
+                      ((const unsigned char *)jpg85.bytes)[1] == 0xD8;
+        BOOL jpgSmallerThanPng = (jpg85.length > 0 && jpg85.length < pngTex.length);
+        BOOL qOrderOk = (jpg50.length > 0 && jpg95.length > jpg50.length);
+
+        NSData *heic = [CSImageOutput dataForImage:textured extension:@"heic" quality:0.85 scaleMode:CSImageScaleModeFull optimize:YES];
+        BOOL heicOk = heic.length > 12 && memcmp(((const char *)heic.bytes) + 4, "ftyp", 4) == 0;
+
+        // Verify Max 1280px downscaling
+        NSBitmapImageRep *bigRep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2000 pixelsHigh:1000
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:NO isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+            bytesPerRow:0 bitsPerPixel:0];
+        memset(bigRep.bitmapData, 0x60, (size_t)bigRep.bytesPerRow * 1000);
+        NSImage *bigImg = [[NSImage alloc] initWithSize:NSMakeSize(2000, 1000)];
+        [bigImg addRepresentation:bigRep];
+        NSData *scaledData = [CSImageOutput dataForImage:bigImg extension:@"jpg" quality:0.85 scaleMode:CSImageScaleModeMax1280 optimize:YES];
+        CGImageSourceRef scaledSrc = scaledData ? CGImageSourceCreateWithData((__bridge CFDataRef)scaledData, NULL) : NULL;
+        NSDictionary *scaledProps = scaledSrc ? (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(scaledSrc, 0, NULL) : nil;
+        if (scaledSrc) CFRelease(scaledSrc);
+        BOOL scaleOk = [scaledProps[(id)kCGImagePropertyPixelWidth] integerValue] == 1280 &&
+                       [scaledProps[(id)kCGImagePropertyPixelHeight] integerValue] == 640;
+
+        ok = ok && defaultsOk && jpgSig && jpgSmallerThanPng && qOrderOk && heicOk && scaleOk;
+        printf("savetest: wrote=%d bytes=%lu png=%d defaults=%d jpg85=%lu(<png=%lu:%d) q50=%lu<q95=%lu(%d) heic=%lu(%d) scale1280=%d -> %s\n",
+               wrote, (unsigned long)data.length, pngSignature, defaultsOk,
+               (unsigned long)jpg85.length, (unsigned long)pngTex.length, jpgSmallerThanPng,
+               (unsigned long)jpg50.length, (unsigned long)jpg95.length, qOrderOk,
+               (unsigned long)heic.length, heicOk, scaleOk, ok ? "ok" : "FAILED");
         [editor close];
         return ok ? 0 : 5;
     }
@@ -1232,12 +1286,12 @@ static int RunCaptureFlowTest(void) {
     [[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
     [CSPrefs setSaveFolder:folder];
     [CSPrefs setInteger:CSAfterCaptureCopyAndSave forKey:CSAfterCaptureKey];
-    [delegate handleCaptureResult:Shot()];
-    [CSPrefs setInteger:CSImageFormatJPEG forKey:CSImageFormatKey];
+    [delegate handleCaptureResult:Shot()]; // default is JPEG
+    [CSPrefs setInteger:CSImageFormatPNG forKey:CSImageFormatKey];
     [delegate handleCaptureResult:Shot()];
     NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder.path error:nil];
-    CHECK([[files valueForKey:@"pathExtension"] containsObject:@"png"] && [[files valueForKey:@"pathExtension"] containsObject:@"jpg"],
-          "saves in the chosen format, got %s", [files componentsJoinedByString:@", "].UTF8String);
+    CHECK([[files valueForKey:@"pathExtension"] containsObject:@"jpg"] && [[files valueForKey:@"pathExtension"] containsObject:@"png"],
+          "saves in the chosen format (jpg default + png), got %s", [files componentsJoinedByString:@", "].UTF8String);
 
     [CSPrefs setInteger:CSAfterCaptureEditAndCopy forKey:CSAfterCaptureKey];
     [pasteboard clearContents];
@@ -2331,8 +2385,15 @@ static int RunUIPolishTest(void) {
         [cv tearDown];
     }
 
-    // 9. TextRecognizerView 352x366 zero subview overlap, Light/Dark luminance sync, + Append clipboard action.
+    // 9. TextRecognizerView simple default (320x236) & expanded (352x366) zero overlap, Light/Dark luminance sync, + Append.
+    TextRecognizerView *trvSimple = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 320.0, 236.0)];
+    [trvSimple updateWithResult:sampleRes selectedIndexes:allIdx];
+    [trvSimple layoutSubtreeIfNeeded];
+    CHECK(!trvSimple.expanded && NSEqualSizes([trvSimple preferredSize], NSMakeSize(320.0, 236.0)),
+          "TextRecognizerView defaults to simple 320x236 mode");
+
     TextRecognizerView *trv = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
+    trv.expanded = YES;
     [trv updateWithResult:sampleRes selectedIndexes:allIdx];
     [trv layoutSubtreeIfNeeded];
     {
@@ -2351,7 +2412,7 @@ static int RunUIPolishTest(void) {
             NSApp.appearance = [NSAppearance appearanceNamed:name];
             NSString *tag = [name isEqualToString:NSAppearanceNameDarkAqua] ? @"dark" : @"light";
 
-            TextRecognizerView *snapTrv = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 352.0, 366.0)];
+            TextRecognizerView *snapTrv = [[TextRecognizerView alloc] initWithFrame:NSMakeRect(0, 0, 320.0, 236.0)];
             snapTrv.appearance = [NSAppearance appearanceNamed:name];
             [snapTrv updateWithResult:snapRes selectedIndexes:allIdx];
             [snapTrv layoutSubtreeIfNeeded];
@@ -2366,36 +2427,67 @@ static int RunUIPolishTest(void) {
             }
             if (dir != nil) {
                 NSData *trvPng = [trvRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                [trvPng writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"ocr_trv_%@.png", tag]] atomically:YES];
-            }
-
-            if (dir != nil && [tag isEqualToString:@"dark"]) {
-                NSImage *mockImg = [[NSImage alloc] initWithSize:NSMakeSize(520, 260)];
-                [mockImg lockFocus];
-                [[NSColor colorWithWhite:0.97 alpha:1.0] setFill];
-                NSRectFill(NSMakeRect(0, 0, 520, 260));
-                NSDictionary *a = @{NSFontAttributeName: [NSFont systemFontOfSize:18 weight:NSFontWeightMedium],
-                                    NSForegroundColorAttributeName: [NSColor colorWithWhite:0.1 alpha:1.0]};
-                [@"• Visit https://choxieshoot.local/docs today" drawAtPoint:NSMakePoint(26, 208) withAttributes:a];
-                [@"Email team@choxieshoot.local for support" drawAtPoint:NSMakePoint(26, 180) withAttributes:a];
-                [@"Total: $149.99 (Order #4242)" drawAtPoint:NSMakePoint(26, 102) withAttributes:a];
-                [mockImg unlockFocus];
-                CanvasView *snapCv = [[CanvasView alloc] initWithFrame:NSMakeRect(0, 0, 520, 260)];
-                snapCv.appearance = [NSAppearance appearanceNamed:name];
-                snapCv.backgroundImage = mockImg;
-                snapCv.ocrMode = YES;
-                snapCv.ocrObservations = sampleObs;
-                snapCv.selectedOCRIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)];
-                snapCv.ocrHighlightedIndexes = nil;
-                [snapCv setValue:@(1) forKey:@"hoveredOCRIndex"];
-                [snapCv displayIfNeeded];
-                NSBitmapImageRep *cvRep = [snapCv bitmapImageRepForCachingDisplayInRect:snapCv.bounds];
-                [snapCv cacheDisplayInRect:snapCv.bounds toBitmapImageRep:cvRep];
-                NSData *cvPng = [cvRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                [cvPng writeToFile:[dir stringByAppendingPathComponent:@"ocr_canvas_dark.png"] atomically:YES];
-                [snapCv tearDown];
+                [trvPng writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"ocr_trv_simple_%@.png", tag]] atomically:YES];
             }
         }
+        // Also verify simple default zero overlap.
+        NSArray<NSView *> *simpleSubs = trvSimple.subviews;
+        for (NSUInteger i = 0; i < simpleSubs.count; i++) {
+            NSView *a = simpleSubs[i];
+            if (a.hidden || NSWidth(a.frame) < 1.0 || NSHeight(a.frame) < 1.0) continue;
+            CHECK(NSMinX(a.frame) >= -0.5 && NSMaxX(a.frame) <= 320.5 &&
+                  NSMinY(a.frame) >= -0.5 && NSMaxY(a.frame) <= 236.5,
+                  "TextRecognizerView(simple) subview %lu (%s) inside bounds: %s",
+                  (unsigned long)i, object_getClassName(a), NSStringFromRect(a.frame).UTF8String);
+            for (NSUInteger j = i + 1; j < simpleSubs.count; j++) {
+                NSView *b = simpleSubs[j];
+                if (b.hidden || NSWidth(b.frame) < 1.0 || NSHeight(b.frame) < 1.0) continue;
+                CHECK(!NSIntersectsRect(NSInsetRect(a.frame, 1.0, 1.0), NSInsetRect(b.frame, 1.0, 1.0)),
+                      "TextRecognizerView(simple) overlap: %s %s vs %s %s",
+                      object_getClassName(a), NSStringFromRect(a.frame).UTF8String,
+                      object_getClassName(b), NSStringFromRect(b.frame).UTF8String);
+            }
+        }
+
+        // 10. QuickTextOverlay lightweight pill + region highlight + small-crop bounding box remap in [0, 1].
+        for (CSTextObservation *o in res.observations) {
+            CHECK(NSMinX(o.boundingBox) >= 0.0 && NSMinY(o.boundingBox) >= 0.0 &&
+                  NSMaxX(o.boundingBox) <= 1.001 && NSMaxY(o.boundingBox) <= 1.001,
+                  "small-crop remapped boundingBox stays in [0,1]: %s", NSStringFromRect(o.boundingBox).UTF8String);
+        }
+        QuickTextOverlay *qto = [[QuickTextOverlay alloc] initWithScreenRect:NSMakeRect(200, 300, 420, 140)
+                                                                       image:SampleImage(420, 140)];
+        [qto presentResultForTesting:snapRes];
+        NSView *pill = [qto resultPillViewForTesting];
+        NSView *region = [qto regionOverlayViewForTesting];
+        [pill layoutSubtreeIfNeeded];
+        NSArray<NSView *> *pillSubs = pill.subviews;
+        for (NSUInteger i = 0; i < pillSubs.count; i++) {
+            NSView *a = pillSubs[i];
+            if (a.hidden || NSWidth(a.frame) < 1.0 || NSHeight(a.frame) < 1.0) continue;
+            CHECK(NSMinX(a.frame) >= -0.5 && NSMaxX(a.frame) <= NSWidth(pill.bounds) + 0.5 &&
+                  NSMinY(a.frame) >= -0.5 && NSMaxY(a.frame) <= NSHeight(pill.bounds) + 0.5,
+                  "QuickTextOverlay pill subview %lu (%s) inside bounds: %s",
+                  (unsigned long)i, object_getClassName(a), NSStringFromRect(a.frame).UTF8String);
+            for (NSUInteger j = i + 1; j < pillSubs.count; j++) {
+                NSView *b = pillSubs[j];
+                if (b.hidden || NSWidth(b.frame) < 1.0 || NSHeight(b.frame) < 1.0) continue;
+                CHECK(!NSIntersectsRect(NSInsetRect(a.frame, 1.0, 1.0), NSInsetRect(b.frame, 1.0, 1.0)),
+                      "QuickTextOverlay pill overlap: %s %s vs %s %s",
+                      object_getClassName(a), NSStringFromRect(a.frame).UTF8String,
+                      object_getClassName(b), NSStringFromRect(b.frame).UTF8String);
+            }
+        }
+        [region displayIfNeeded];
+        NSBitmapImageRep *regRep = [region bitmapImageRepForCachingDisplayInRect:region.bounds];
+        CHECK(regRep != nil, "QuickTextOverlay region view renders bitmap");
+        if (dir != nil) {
+            NSBitmapImageRep *pillRep = [pill bitmapImageRepForCachingDisplayInRect:pill.bounds];
+            [pill cacheDisplayInRect:pill.bounds toBitmapImageRep:pillRep];
+            NSData *pillPng = [pillRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            [pillPng writeToFile:[dir stringByAppendingPathComponent:@"quick_text_overlay.png"] atomically:YES];
+        }
+        [qto dismiss];
     }
     NSArray<NSView *> *trvSubs = trv.subviews;
     for (NSUInteger i = 0; i < trvSubs.count; i++) {
@@ -2512,17 +2604,25 @@ static int RunClipboardTest(void) {
     [history handleAppWillTerminate];
     CHECK([history items].count == 0, "session retention wipes items on terminate");
 
-    // 10. ClipboardHistoryWindow builds cleanly in Dark & Light modes with zero overlap
+    // 10. ClipboardHistoryWindow is a lightweight non-activating borderless overlay with zero overlap
     [CSPrefs setInteger:1440 forKey:CSClipboardRetentionMinutesKey];
     [CSPrefs setInteger:25 forKey:CSClipboardMaxItemsKey];
     [pb clearContents];
-    [pb setString:@"UI check item" forType:NSPasteboardTypeString];
+    [pb setString:@"https://choxieshoot.local — shipped v3.2 release installer" forType:NSPasteboardTypeString];
     [history recordPasteboard:pb synchronous:YES];
+    [pb clearContents];
+    [pb setString:@"Order #4242 · $149.99 paid via card" forType:NSPasteboardTypeString];
+    [history recordPasteboard:pb synchronous:YES];
+    [pb clearContents];
+    [pb setData:png forType:NSPasteboardTypePNG];
+    [history recordPasteboard:pb synchronous:YES];
+    const char *clipSnapDir = getenv("CS_OCR_SNAPSHOT_DIR");
     NSAppearance *prev = NSApp.appearance;
     for (NSAppearanceName name in @[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]) {
         NSApp.appearance = [NSAppearance appearanceNamed:name];
         [CSTheme applyAppearancePreference];
         ClipboardHistoryWindow *win = [[ClipboardHistoryWindow alloc] init];
+        CHECK([win isNonActivatingOverlay], "ClipboardHistoryWindow is non-activating borderless overlay");
         [win reloadItems];
         NSView *root = win.contentView;
         NSMutableArray<NSView *> *placed = [NSMutableArray array];
@@ -2537,6 +2637,14 @@ static int RunClipboardTest(void) {
                       NSStringFromRect(sub.frame).UTF8String, NSStringFromRect(earlier.frame).UTF8String);
             }
             [placed addObject:sub];
+        }
+        if (clipSnapDir != NULL && clipSnapDir[0] != '\0' && [name isEqualToString:NSAppearanceNameDarkAqua]) {
+            NSString *dir = [NSString stringWithUTF8String:clipSnapDir];
+            [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            NSBitmapImageRep *rep = [root bitmapImageRepForCachingDisplayInRect:root.bounds];
+            [root cacheDisplayInRect:root.bounds toBitmapImageRep:rep];
+            NSData *pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            [pngData writeToFile:[dir stringByAppendingPathComponent:@"clipboard_overlay.png"] atomically:YES];
         }
         [win close];
     }

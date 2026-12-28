@@ -780,6 +780,9 @@ static NSData *BuildMultipartBody(NSString *boundary, NSDictionary<NSString *, N
     out[@"thumbURL"] = [NSString stringWithFormat:@"/api/thumb/%@", sessionID];
     out[@"studioURL"] = [NSString stringWithFormat:@"/studio/%@", sessionID];
     out[@"saveFolderName"] = [CSPrefs saveFolder].lastPathComponent ?: @"Desktop";
+    NSString *defaultExt = [CSPrefs imageExtension];
+    out[@"defaultImageFormat"] = [defaultExt isEqualToString:@"heic"] ? @"jpg" : defaultExt;
+    out[@"defaultImageQuality"] = @([CSPrefs imageQuality]);
 
     NSURL *mediaURL = [[self sessionDirForID:sessionID] URLByAppendingPathComponent:meta[@"mediaFile"] ?: @""];
     NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:mediaURL.path error:nil];

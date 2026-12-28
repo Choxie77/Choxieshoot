@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)textRecognizerView:(TextRecognizerView *)view didHighlightMatchingIndexes:(nullable NSIndexSet *)indexes;
 - (void)textRecognizerView:(TextRecognizerView *)view didCopyBlockIndexes:(NSIndexSet *)indexes appended:(BOOL)appended;
 - (void)textRecognizerView:(TextRecognizerView *)view didOpenBarcodeURL:(NSURL *)url;
+- (void)textRecognizerView:(TextRecognizerView *)view didChangePreferredSize:(NSSize)size;
 @end
 
 /// Pro interactive OCR inspector: live formatting (Lines / Single line / Paragraphs / Clean),
@@ -27,6 +28,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) CSOCRFormatMode formatMode;
 @property (nonatomic, readonly) CSOCRExtractFilter extractFilter;
 @property (nonatomic, readonly) CSOCRCaseTransform caseTransform;
+@property (nonatomic) BOOL expanded;
+
+- (NSSize)preferredSize;
 
 /// Loads the recognition result and updates the text editor with the selected observation indexes.
 - (void)updateWithResult:(nullable CSTextRecognitionResult *)result

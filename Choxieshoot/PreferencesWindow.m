@@ -35,6 +35,8 @@ static NSInteger gLastTab = 0;
     CSSegments *_tabs;
     NSView *_page;
     NSTextField *_shortcutMessage;
+    NSSlider *_qualitySlider;
+    NSTextField *_qualityLabel;
     NSMutableDictionary<NSValue *, dispatch_block_t> *_toggleActions;
 }
 
@@ -165,6 +167,13 @@ static NSInteger gLastTab = 0;
     return rows;
 }
 
+- (void)qualitySliderChanged:(NSSlider *)sender {
+    NSInteger q = MIN(MAX(lround(sender.doubleValue), 50), 100);
+    sender.integerValue = q;
+    [CSPrefs setInteger:q forKey:CSImageQualityKey];
+    _qualityLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)q];
+}
+
 - (NSArray<CSSettingRow *> *)screenshotRows {
     __weak typeof(self) weakSelf = self;
     CSButton *folder = [CSButton buttonWithTitle:[CSPrefs saveFolder].lastPathComponent symbol:@"folder" kind:CSButtonKindPlain
@@ -172,6 +181,35 @@ static NSInteger gLastTab = 0;
     folder.frame = NSMakeRect(0, 0, kControlRailW, 28.0);
     NSArray<NSNumber *> *delays = @[@3, @5, @10];
     NSUInteger delay = [delays indexOfObject:@([CSPrefs integerForKey:CSDelaySecondsKey])];
+
+    NSArray<NSNumber *> *formats = @[@(CSImageFormatJPEG), @(CSImageFormatPNG), @(CSImageFormatHEIC)];
+    NSInteger currentFormat = [CSPrefs integerForKey:CSImageFormatKey];
+    NSUInteger fmtIdx = [formats indexOfObject:@(currentFormat)];
+    BOOL isLossless = (currentFormat == CSImageFormatPNG);
+
+    NSView *qualityWrap = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kControlRailW, 28.0)];
+    _qualitySlider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 5.0, kControlRailW - 58.0, 18.0)];
+    _qualitySlider.controlSize = NSControlSizeSmall;
+    _qualitySlider.minValue = 50.0;
+    _qualitySlider.maxValue = 100.0;
+    NSInteger qVal = MIN(MAX([CSPrefs integerForKey:CSImageQualityKey], 50), 100);
+    _qualitySlider.doubleValue = (double)qVal;
+    _qualitySlider.trackFillColor = [CSTheme accent];
+    _qualitySlider.target = self;
+    _qualitySlider.action = @selector(qualitySliderChanged:);
+    _qualitySlider.enabled = !isLossless;
+    [_qualitySlider setAccessibilityLabel:@"Compression quality"];
+    [qualityWrap addSubview:_qualitySlider];
+
+    _qualityLabel = [CSControls labelWithString:(isLossless ? @"Lossless" : [NSString stringWithFormat:@"%ld%%", (long)qVal])
+                                           size:11.5 weight:NSFontWeightMedium color:[CSTheme mutedText]];
+    _qualityLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
+    _qualityLabel.alignment = NSTextAlignmentRight;
+    _qualityLabel.frame = NSMakeRect(kControlRailW - 54.0, 6.0, 54.0, 16.0);
+    [qualityWrap addSubview:_qualityLabel];
+
+    NSInteger scaleMode = MIN(MAX([CSPrefs integerForKey:CSImageScaleModeKey], 0), 3);
+
     return @[
         [self grouped:[self row:@"After capture" detail:nil
                         choices:@[@"Open editor", @"Open editor and copy", @"Copy, no window", @"Save, no window", @"Copy and save, no window"]
@@ -181,16 +219,28 @@ static NSInteger gLastTab = 0;
         [self row:@"⌘C also closes editor" detail:@"⌘V and ↩ always copy and close" toggle:CSCloseAfterCopyKey then:nil],
         [self row:@"Keep editor above windows" detail:nil toggle:CSKeepOnTopKey then:nil],
         [self row:@"Show thumbnail after copying" detail:@"Click to edit, or drag into another app" toggle:CSShowThumbnailKey then:nil],
-        [self grouped:[self row:@"Save to" detail:nil control:folder] header:@"Saving"],
+        [self grouped:[self row:@"Save to" detail:nil control:folder] header:@"Saving & Optimization"],
         [self row:@"Ask where to save" detail:nil toggle:CSAskWhereToSaveKey then:nil],
-        [self row:@"File type" detail:nil choices:@[@"PNG", @"JPEG"] width:kControlRailW
-         selected:[CSPrefs integerForKey:CSImageFormatKey] onSelect:^(NSInteger index) {
-             [CSPrefs setInteger:index forKey:CSImageFormatKey];
+        [self row:@"File format" detail:nil choices:@[@"JPEG (Smaller)", @"PNG (Lossless)", @"HEIC (Apple)"] width:kControlRailW
+         selected:fmtIdx == NSNotFound ? 0 : (NSInteger)fmtIdx onSelect:^(NSInteger index) {
+             NSInteger chosen = formats[(NSUInteger)index].integerValue;
+             [CSPrefs setInteger:chosen forKey:CSImageFormatKey];
+             BOOL lossless = (chosen == CSImageFormatPNG);
+             __strong typeof(weakSelf) strongSelf = weakSelf;
+             if (strongSelf != nil) {
+                 strongSelf->_qualitySlider.enabled = !lossless;
+                 strongSelf->_qualityLabel.stringValue = lossless ? @"Lossless" : [NSString stringWithFormat:@"%ld%%", (long)MIN(MAX([CSPrefs integerForKey:CSImageQualityKey], 50), 100)];
+             }
          }],
+        [self row:@"Compression quality" detail:@"85% balances sharpness and file size" control:qualityWrap],
+        [self row:@"Resolution" detail:nil choices:@[@"Full (Retina)", @"1× Standard", @"Max 1920 px", @"Max 1280 px"] width:kControlRailW
+         selected:scaleMode onSelect:^(NSInteger index) {
+             [CSPrefs setInteger:index forKey:CSImageScaleModeKey];
+         }],
+        [self row:@"Optimize for sharing" detail:@"Converts to sRGB and trims metadata for smaller files" toggle:CSImageOptimizeKey then:nil],
         [self grouped:[self row:@"Delayed capture waits" detail:nil choices:@[@"3 seconds", @"5 seconds", @"10 seconds"] width:kControlRailW
                        selected:delay == NSNotFound ? 0 : (NSInteger)delay onSelect:^(NSInteger index) {
                            [CSPrefs setInteger:delays[(NSUInteger)index].integerValue forKey:CSDelaySecondsKey];
-                           (void)weakSelf;
                        }] header:@"Timing & feedback"],
         [self row:@"Play capture sound" detail:nil toggle:CSPlaySoundKey then:nil]
     ];

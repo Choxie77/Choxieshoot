@@ -19,7 +19,15 @@ typedef NS_ENUM(NSInteger, CSAfterCapture) {
 
 typedef NS_ENUM(NSInteger, CSImageFormat) {
     CSImageFormatPNG = 0,
-    CSImageFormatJPEG = 1
+    CSImageFormatJPEG = 1,
+    CSImageFormatHEIC = 2
+};
+
+typedef NS_ENUM(NSInteger, CSImageScaleMode) {
+    CSImageScaleModeFull = 0,
+    CSImageScaleModeStandard1x = 1,
+    CSImageScaleModeMax1920 = 2,
+    CSImageScaleModeMax1280 = 3
 };
 
 // General
@@ -43,6 +51,9 @@ FOUNDATION_EXPORT NSString *const CSShowThumbnailKey;
 FOUNDATION_EXPORT NSString *const CSAskWhereToSaveKey;
 FOUNDATION_EXPORT NSString *const CSSaveFolderKey;
 FOUNDATION_EXPORT NSString *const CSImageFormatKey;
+FOUNDATION_EXPORT NSString *const CSImageQualityKey;
+FOUNDATION_EXPORT NSString *const CSImageScaleModeKey;
+FOUNDATION_EXPORT NSString *const CSImageOptimizeKey;
 FOUNDATION_EXPORT NSString *const CSPlaySoundKey;
 FOUNDATION_EXPORT NSString *const CSDelaySecondsKey;
 FOUNDATION_EXPORT NSString *const CSLastAreaKey;
@@ -91,6 +102,8 @@ FOUNDATION_EXPORT NSString *const CSOCRCloseAfterCopyKey;
 + (NSURL *)newFileURLWithExtension:(NSString *)extension;
 + (NSString *)newFileNameWithExtension:(NSString *)extension;
 + (NSString *)imageExtension;
+/// Lossy compression quality in [0.10, 1.00]. Defaults to 0.85 (85%).
++ (double)imageQuality;
 
 @end
 

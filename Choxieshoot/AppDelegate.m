@@ -12,6 +12,7 @@
 #import "FaceCamBubbleWindow.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
+#import "QuickTextOverlay.h"
 #import "RecordingControlWindow.h"
 #import "ScreenPermission.h"
 #import "TextRecognizer.h"
@@ -40,6 +41,7 @@ static OSStatus HandleHotKey(EventHandlerCallRef next, EventRef event, void *con
     LauncherWindow *_launcher;
     PreferencesWindow *_preferences;
     ClipboardHistoryWindow *_clipboardWindow;
+    QuickTextOverlay *_quickTextOverlay;
     NSMutableArray<EditorWindow *> *_editors;
     NSMutableArray<VideoPreviewWindow *> *_videoEditors;
     NSMutableArray<NSWindow *> *_hiddenWindows;
@@ -225,6 +227,8 @@ static BOOL WasOpenedAtLogin(void) {
     }
     [_recorder cancelRecording];
     [_recordingBar dismissAllOverlays];
+    [_quickTextOverlay dismiss];
+    _quickTextOverlay = nil;
     [_faceCamWindow dismissAll];
     _faceCamWindow = nil;
     [[CSClipboardHistory sharedHistory] handleAppWillTerminate];
@@ -241,7 +245,7 @@ static BOOL WasOpenedAtLogin(void) {
 
 /// Hands memory back once there is nothing left to edit.
 - (void)trimMemoryIfIdle {
-    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _clipboardWindow == nil) {
+    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _clipboardWindow == nil && _quickTextOverlay == nil) {
         malloc_zone_pressure_relief(NULL, 0);
     }
 }
@@ -489,6 +493,8 @@ static BOOL WasOpenedAtLogin(void) {
         return;
     }
     [self cancelDelay];
+    [_quickTextOverlay dismiss];
+    _quickTextOverlay = nil;
     __weak typeof(self) weakSelf = self;
     // Creating the overlay freezes the screen, so do it before touching any window.
     CaptureOverlay *overlay = [[CaptureOverlay alloc] initWithMode:mode completion:^(CSCaptureResult *result) {
@@ -661,14 +667,35 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)copyTextFromImage:(NSImage *)image screenRect:(NSRect)screenRect {
-    // Open the interactive visual Text Selector right where the user captured so they see
-    // the scanning laser, every detected block with reading-order numbers, live hover previews,
-    // and full formatting/filter controls — while still auto-copying instantly if enabled.
-    [self openEditorWithImage:image screenRect:screenRect];
-    EditorWindow *editor = _editors.lastObject;
-    if (editor != nil) {
-        [editor openTextRecognizerAutoCopy:[CSPrefs boolForKey:CSOCRAutoCopyKey] completion:nil];
-    }
+    // Blazing-fast standalone overlay: scans in-process, highlights detected blocks right on screen,
+    // auto-copies immediately, and shows a compact result pill without opening EditorWindow.
+    [_quickTextOverlay dismiss];
+    QuickTextOverlay *overlay = [[QuickTextOverlay alloc] initWithScreenRect:screenRect image:image];
+    __weak typeof(self) weakSelf = self;
+    overlay.onOpenInEditor = ^(NSImage *img, NSRect rect, CSTextRecognitionResult * _Nullable result) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) return;
+        [self openEditorWithImage:img screenRect:rect];
+        EditorWindow *editor = self->_editors.lastObject;
+        if (editor != nil) {
+            if (result != nil) {
+                [editor presentPrecomputedOCRResult:result];
+            } else {
+                [editor openTextRecognizerAutoCopy:NO completion:nil];
+            }
+        }
+    };
+    overlay.onClose = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (self != nil && self->_quickTextOverlay == overlay) {
+                self->_quickTextOverlay = nil;
+                [self trimMemoryIfIdle];
+            }
+        });
+    };
+    _quickTextOverlay = overlay;
+    [overlay startAndPresent];
 }
 
 - (void)openEditorWithImage:(NSImage *)image screenRect:(NSRect)rect {
@@ -838,6 +865,8 @@ static BOOL WasOpenedAtLogin(void) {
     _recorder = nil;
     [_recordingBar dismissAllOverlays];
     _recordingBar = nil;
+    [_quickTextOverlay dismiss];
+    _quickTextOverlay = nil;
     [_faceCamWindow dismissAll];
     _faceCamWindow = nil;
     [self updateStatusItem];
@@ -966,12 +995,10 @@ static BOOL WasOpenedAtLogin(void) {
             [self openVideoEditorWithURL:videoURL screenRect:[self mouseScreen].visibleFrame];
         };
         _clipboardWindow.onCopiedItem = ^{
-            [CSNotice showMessage:@"Copied from history"];
+            [CSNotice showMessage:@"Copied"];
         };
     }
-    [_clipboardWindow reloadItems];
-    [self bringForward:_clipboardWindow];
-    [_clipboardWindow focusSearchField];
+    [_clipboardWindow showNearCursor];
 }
 
 - (void)showPreferences:(nullable id)sender {

@@ -43,6 +43,7 @@
 @property (nonatomic, strong) CSButton *selectionCopyButton;
 @property (nonatomic, strong) CSButton *appendButton;
 @property (nonatomic, strong) CSButton *allCopyButton;
+@property (nonatomic, strong) CSButton *moreButton;
 
 @property (nonatomic) BOOL draggingHeader;
 @property (nonatomic) BOOL draggingChildWindow;
@@ -59,6 +60,7 @@
         _formatMode = (CSOCRFormatMode)[CSPrefs integerForKey:CSOCRFormatModeKey];
         _extractFilter = CSOCRExtractFilterAll;
         _caseTransform = CSOCRCaseTransformOriginal;
+        _expanded = NO;
         [self build];
     }
     return self;
@@ -291,8 +293,38 @@
     self.allCopyButton.toolTip = @"Copy all recognized text using the current format";
     [self addSubview:self.allCopyButton];
 
+    self.moreButton = [CSButton buttonWithTitle:@"More ▾" symbol:nil kind:CSButtonKindGhost
+                                         target:self action:@selector(moreToggleClicked:)];
+    self.moreButton.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+    self.moreButton.toolTip = @"Show formatting, filters, search, and case options";
+    [self addSubview:self.moreButton];
+
     [self applyThemeColors];
     [self layoutControls];
+}
+
+- (NSSize)preferredSize {
+    return self.expanded ? NSMakeSize(352.0, 366.0) : NSMakeSize(320.0, 236.0);
+}
+
+- (void)setExpanded:(BOOL)expanded {
+    if (_expanded == expanded) {
+        return;
+    }
+    _expanded = expanded;
+    self.moreButton.title = expanded ? @"Less ▴" : @"More ▾";
+    self.moreButton.toolTip = expanded
+        ? @"Hide formatting and filter controls"
+        : @"Show formatting, filters, search, and case options";
+    [self layoutControls];
+    if ([self.delegate respondsToSelector:@selector(textRecognizerView:didChangePreferredSize:)]) {
+        [self.delegate textRecognizerView:self didChangePreferredSize:[self preferredSize]];
+    }
+}
+
+- (void)moreToggleClicked:(id)sender {
+    (void)sender;
+    self.expanded = !self.expanded;
 }
 
 - (void)applyThemeColors {
@@ -349,9 +381,10 @@
 }
 
 - (void)layoutControls {
-    CGFloat w = MAX(320.0, NSWidth(self.bounds));
-    CGFloat h = MAX(220.0, NSHeight(self.bounds));
+    CGFloat w = MAX(300.0, NSWidth(self.bounds));
+    CGFloat h = MAX(200.0, NSHeight(self.bounds));
     CGFloat pad = 12.0;
+    BOOL adv = self.expanded;
 
     // Header (32pt)
     self.titleLabel.frame = NSMakeRect(pad, h - 24.0, 74.0, 16.0);
@@ -359,28 +392,45 @@
     self.statusLabel.frame = NSMakeRect(90.0, h - 23.0, w - 122.0, 15.0);
     self.headerDivider.frame = NSMakeRect(0.0, h - 32.0, w, 1.0);
 
-    // Format bar & extract filter bar
-    CGFloat y = h - 32.0 - 8.0 - 24.0;
-    self.formatSegments.frame = NSMakeRect(pad, y, w - pad * 2.0, 24.0);
-    y -= 29.0;
-    self.filterSegments.frame = NSMakeRect(pad, y, w - pad * 2.0, 24.0);
+    // Toggle advanced controls visibility
+    self.formatSegments.hidden = !adv;
+    self.filterSegments.hidden = !adv;
+    self.searchContainer.hidden = !adv;
+    self.selectAllButton.hidden = !adv;
+    self.invertButton.hidden = !adv;
+    self.clearButton.hidden = !adv;
+    self.casePopUp.hidden = !adv;
+    self.autoCopyToggle.hidden = !adv;
+    self.autoCopyLabel.hidden = !adv;
+    self.closeAfterToggle.hidden = !adv;
+    self.closeAfterLabel.hidden = !adv;
+    self.appendButton.hidden = !adv;
 
-    // Search + All / Inv / Clr / Case row
-    y -= 29.0;
-    CGFloat caseW = 54.0;
-    CGFloat miniW = 34.0;
-    CGFloat rightClusterW = miniW * 3.0 + 4.0 * 2.0 + 6.0 + caseW;
-    CGFloat searchW = MAX(80.0, w - pad * 2.0 - rightClusterW - 6.0);
-    self.searchContainer.frame = NSMakeRect(pad, y, searchW, 22.0);
-    CGFloat scW = NSWidth(self.searchContainer.bounds);
-    self.searchIcon.frame = NSMakeRect(6.0, 4.0, 13.0, 14.0);
-    self.searchField.frame = NSMakeRect(21.0, 3.0, MAX(30.0, scW - 38.0), 16.0);
-    self.searchClearButton.frame = NSMakeRect(scW - 18.0, 3.0, 15.0, 16.0);
-    CGFloat rx = pad + searchW + 6.0;
-    self.selectAllButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 4.0;
-    self.invertButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 4.0;
-    self.clearButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 6.0;
-    self.casePopUp.frame = NSMakeRect(rx, y, caseW, 22.0);
+    CGFloat y = h - 32.0;
+    if (adv) {
+        // Format bar & extract filter bar
+        y = h - 32.0 - 8.0 - 24.0;
+        self.formatSegments.frame = NSMakeRect(pad, y, w - pad * 2.0, 24.0);
+        y -= 29.0;
+        self.filterSegments.frame = NSMakeRect(pad, y, w - pad * 2.0, 24.0);
+
+        // Search + All / Inv / Clr / Case row
+        y -= 29.0;
+        CGFloat caseW = 54.0;
+        CGFloat miniW = 34.0;
+        CGFloat rightClusterW = miniW * 3.0 + 4.0 * 2.0 + 6.0 + caseW;
+        CGFloat searchW = MAX(80.0, w - pad * 2.0 - rightClusterW - 6.0);
+        self.searchContainer.frame = NSMakeRect(pad, y, searchW, 22.0);
+        CGFloat scW = NSWidth(self.searchContainer.bounds);
+        self.searchIcon.frame = NSMakeRect(6.0, 4.0, 13.0, 14.0);
+        self.searchField.frame = NSMakeRect(21.0, 3.0, MAX(30.0, scW - 38.0), 16.0);
+        self.searchClearButton.frame = NSMakeRect(scW - 18.0, 3.0, 15.0, 16.0);
+        CGFloat rx = pad + searchW + 6.0;
+        self.selectAllButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 4.0;
+        self.invertButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 4.0;
+        self.clearButton.frame = NSMakeRect(rx, y, miniW, 22.0); rx += miniW + 6.0;
+        self.casePopUp.frame = NSMakeRect(rx, y, caseW, 22.0);
+    }
 
     // Optional QR / barcode bar
     CGFloat scrollTop = y - 8.0;
@@ -398,30 +448,38 @@
         scrollTop = y - 40.0;
     }
 
-    // Bottom footer (30pt buttons) + workflow toggle strip (26pt)
     CGFloat footerY = 10.0;
-    CGFloat toggleY = 44.0;
-    CGFloat scrollBottom = toggleY + 26.0;
+    CGFloat scrollBottom = adv ? 70.0 : 48.0;
     CGFloat scrollH = MAX(56.0, scrollTop - scrollBottom);
     self.scrollView.frame = NSMakeRect(pad, scrollBottom, w - pad * 2.0, scrollH);
     CGFloat innerW = MAX(100.0, w - pad * 2.0 - 4.0);
     self.textView.frame = NSMakeRect(0, 0, innerW, MAX(scrollH, NSHeight(self.textView.frame)));
     self.textView.textContainer.containerSize = NSMakeSize(innerW, CGFLOAT_MAX);
 
-    // Workflow toggles
-    self.autoCopyToggle.frame = NSMakeRect(pad, toggleY + 2.0, 34.0, 19.0);
-    self.autoCopyLabel.frame = NSMakeRect(pad + 40.0, toggleY + 4.0, 74.0, 15.0);
-    self.closeAfterToggle.frame = NSMakeRect(w - pad - 34.0, toggleY + 2.0, 34.0, 19.0);
-    self.closeAfterLabel.frame = NSMakeRect(w - pad - 34.0 - 84.0, toggleY + 4.0, 78.0, 15.0);
-    self.closeAfterLabel.alignment = NSTextAlignmentRight;
+    if (adv) {
+        CGFloat toggleY = 44.0;
+        self.autoCopyToggle.frame = NSMakeRect(pad, toggleY + 2.0, 34.0, 19.0);
+        self.autoCopyLabel.frame = NSMakeRect(pad + 40.0, toggleY + 4.0, 74.0, 15.0);
+        self.closeAfterToggle.frame = NSMakeRect(w - pad - 34.0, toggleY + 2.0, 34.0, 19.0);
+        self.closeAfterLabel.frame = NSMakeRect(w - pad - 34.0 - 84.0, toggleY + 4.0, 78.0, 15.0);
+        self.closeAfterLabel.alignment = NSTextAlignmentRight;
 
-    // Action buttons
-    CGFloat allW = 72.0;
-    CGFloat appendW = 78.0;
-    CGFloat copyW = MAX(108.0, w - pad * 2.0 - allW - appendW - 12.0);
-    self.selectionCopyButton.frame = NSMakeRect(pad, footerY, copyW, 28.0);
-    self.appendButton.frame = NSMakeRect(pad + copyW + 6.0, footerY, appendW, 28.0);
-    self.allCopyButton.frame = NSMakeRect(w - pad - allW, footerY, allW, 28.0);
+        CGFloat moreW = 54.0;
+        CGFloat allW = 64.0;
+        CGFloat appendW = 72.0;
+        CGFloat copyW = MAX(96.0, w - pad * 2.0 - allW - appendW - moreW - 18.0);
+        self.selectionCopyButton.frame = NSMakeRect(pad, footerY, copyW, 28.0);
+        self.appendButton.frame = NSMakeRect(pad + copyW + 6.0, footerY, appendW, 28.0);
+        self.allCopyButton.frame = NSMakeRect(pad + copyW + appendW + 12.0, footerY, allW, 28.0);
+        self.moreButton.frame = NSMakeRect(w - pad - moreW, footerY, moreW, 28.0);
+    } else {
+        CGFloat moreW = 58.0;
+        CGFloat allW = 72.0;
+        CGFloat copyW = MAX(108.0, w - pad * 2.0 - allW - moreW - 12.0);
+        self.selectionCopyButton.frame = NSMakeRect(pad, footerY, copyW, 28.0);
+        self.allCopyButton.frame = NSMakeRect(pad + copyW + 6.0, footerY, allW, 28.0);
+        self.moreButton.frame = NSMakeRect(w - pad - moreW, footerY, moreW, 28.0);
+    }
 }
 
 #pragma mark - Header dragging
