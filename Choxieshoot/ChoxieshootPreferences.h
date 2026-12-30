@@ -77,6 +77,11 @@ FOUNDATION_EXPORT NSString *const CSFaceCamMirroredKey;
 FOUNDATION_EXPORT NSString *const CSFaceCamZoomKey;
 FOUNDATION_EXPORT NSString *const CSFaceCamPositionKey;
 
+// Creator / Full-frame Face Cam
+FOUNDATION_EXPORT NSString *const CSCreatorFaceCamMicKey;
+FOUNDATION_EXPORT NSString *const CSCreatorFaceCamResolutionKey;
+FOUNDATION_EXPORT NSString *const CSCreatorFaceCamPreviewKey;
+
 // OCR / Text Selector
 FOUNDATION_EXPORT NSString *const CSOCRFormatModeKey;
 FOUNDATION_EXPORT NSString *const CSOCRAutoCopyKey;

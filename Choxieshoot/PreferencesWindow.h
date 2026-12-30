@@ -13,12 +13,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)grantPermission:(nullable id)sender;
 - (void)resetPermission:(nullable id)sender;
 - (void)relaunch:(nullable id)sender;
+@optional
+- (void)preferencesToggleFullFrameFaceCam;
+- (BOOL)preferencesIsFullFrameFaceCamRecording;
 @end
 
 @interface PreferencesWindow : NSPanel
 
 - (instancetype)initWithDelegate:(id<PreferencesWindowDelegate>)delegate;
-/// 0 General, 1 Screenshots, 2 Video, 3 Library, 4 Shortcuts
+/// 0 General, 1 Screenshots, 2 Video, 3 Creator, 4 Library, 5 Shortcuts
 - (void)showTab:(NSInteger)index;
 
 @property (nonatomic, copy, nullable) void (^onClose)(void);

@@ -10,6 +10,7 @@
 #import "ClipboardHistoryWindow.h"
 #import "EditorWindow.h"
 #import "FaceCamBubbleWindow.h"
+#import "FaceCamRecorder.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
 #import "QuickTextOverlay.h"
@@ -46,9 +47,11 @@ static OSStatus HandleHotKey(EventHandlerCallRef next, EventRef event, void *con
     NSMutableArray<VideoPreviewWindow *> *_videoEditors;
     NSMutableArray<NSWindow *> *_hiddenWindows;
     VideoRecorder *_recorder;
+    FaceCamRecorder *_faceCamRecorder;
     RecordingControlWindow *_recordingBar;
     FaceCamBubbleWindow *_faceCamWindow;
     NSTimer *_delayTimer;
+    NSTimer *_faceCamCountdownTimer;
     BOOL _testMode;
     BOOL _dockFallbackActive;
     id _statusWindowObserver;
@@ -168,7 +171,8 @@ static BOOL WasOpenedAtLogin(void) {
         NSMutableArray<NSURL *> *candidates = [NSMutableArray array];
         NSArray *keys = @[NSURLContentModificationDateKey];
         for (NSURL *url in [files contentsOfDirectoryAtURL:temporary includingPropertiesForKeys:keys options:0 error:nil]) {
-            if ([url.lastPathComponent hasPrefix:@"Choxieshoot-Recording-"]) {
+            if ([url.lastPathComponent hasPrefix:@"Choxieshoot-Recording-"] ||
+                [url.lastPathComponent hasPrefix:@"Choxieshoot-FaceCam-"]) {
                 [candidates addObject:url];
             }
         }
@@ -200,7 +204,7 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    NSInteger unsaved = _recorder != nil ? 1 : 0;
+    NSInteger unsaved = (_recorder != nil || _faceCamRecorder != nil) ? 1 : 0;
     for (VideoPreviewWindow *window in _videoEditors) {
         unsaved += window.isUnsavedRecording ? 1 : 0;
     }
@@ -209,7 +213,7 @@ static BOOL WasOpenedAtLogin(void) {
     }
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = _recorder != nil ? @"You are still recording" : @"You have a recording you have not saved";
+    alert.messageText = (_recorder != nil || _faceCamRecorder != nil) ? @"You are still recording" : @"You have a recording you have not saved";
     alert.informativeText = @"Quitting now throws it away.";
     [alert addButtonWithTitle:@"Keep Open"];
     [alert addButtonWithTitle:@"Quit Anyway"];
@@ -225,7 +229,11 @@ static BOOL WasOpenedAtLogin(void) {
         [[NSNotificationCenter defaultCenter] removeObserver:_screenObserver];
         _screenObserver = nil;
     }
+    [_faceCamCountdownTimer invalidate];
+    _faceCamCountdownTimer = nil;
     [_recorder cancelRecording];
+    [_faceCamRecorder cancelRecording];
+    _faceCamRecorder = nil;
     [_recordingBar dismissAllOverlays];
     [_quickTextOverlay dismiss];
     _quickTextOverlay = nil;
@@ -245,7 +253,7 @@ static BOOL WasOpenedAtLogin(void) {
 
 /// Hands memory back once there is nothing left to edit.
 - (void)trimMemoryIfIdle {
-    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _clipboardWindow == nil && _quickTextOverlay == nil) {
+    if (_editors.count == 0 && _videoEditors.count == 0 && self.overlay == nil && _recorder == nil && _faceCamRecorder == nil && _clipboardWindow == nil && _quickTextOverlay == nil) {
         [[NSURLCache sharedURLCache] removeAllCachedResponses];
         malloc_zone_pressure_relief(NULL, 0);
     }
@@ -292,6 +300,10 @@ static BOOL WasOpenedAtLogin(void) {
     [menu addItem:[self item:@"Copy Text from Screen" action:@selector(captureText:) hotKey:CSHotKeyActionText symbol:@"text.viewfinder"]];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self item:@"Record Video" action:@selector(recordVideo:) hotKey:CSHotKeyActionVideo symbol:@"record.circle"]];
+    NSMenuItem *faceCamItem = [self item:(_faceCamRecorder != nil ? @"Stop Face Cam Recording" : @"Record Full-Frame Face Cam")
+                                  action:@selector(recordFaceCamFullScreen:) key:@""];
+    faceCamItem.image = [CSTheme symbol:(_faceCamRecorder != nil ? @"stop.circle.fill" : @"web.camera") size:13.0 weight:NSFontWeightRegular];
+    [menu addItem:faceCamItem];
     NSMenuItem *open = [self item:@"Edit a Video…" action:@selector(openVideo:) key:@""];
     open.image = [CSTheme symbol:@"film" size:13.0 weight:NSFontWeightRegular];
     [menu addItem:open];
@@ -365,7 +377,8 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)updateStatusItem {
-    if (![CSPrefs boolForKey:CSShowMenuBarIconKey] && _recorder == nil) {
+    BOOL recordingAny = (_recorder != nil || _faceCamRecorder != nil);
+    if (![CSPrefs boolForKey:CSShowMenuBarIconKey] && !recordingAny) {
         if (_statusWindowObserver != nil) {
             [[NSNotificationCenter defaultCenter] removeObserver:_statusWindowObserver];
             _statusWindowObserver = nil;
@@ -391,12 +404,12 @@ static BOOL WasOpenedAtLogin(void) {
         }
     }
     NSStatusBarButton *button = _statusItem.button;
-    if (_recorder != nil) {
+    if (recordingAny) {
         // While recording, the menu bar icon is a stop button.
         _statusItem.menu = nil;
         button.image = [CSTheme symbol:@"stop.circle.fill" size:14.0 weight:NSFontWeightMedium];
         button.contentTintColor = [CSTheme videoAccent];
-        button.toolTip = @"Stop recording";
+        button.toolTip = _faceCamRecorder != nil ? @"Stop face cam recording" : @"Stop recording";
         button.target = self;
         button.action = @selector(stopRecording:);
     } else {
@@ -450,7 +463,7 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)performHotKey:(CSHotKeyAction)action {
-    if (_recorder != nil) {
+    if (_recorder != nil || _faceCamRecorder != nil) {
         [self stopRecording:nil];
         return;
     }
@@ -489,7 +502,7 @@ static BOOL WasOpenedAtLogin(void) {
         self.overlay.mode = mode;
         return;
     }
-    if (_recorder != nil) {
+    if (_recorder != nil || _faceCamRecorder != nil) {
         [self stopRecording:nil];
         return;
     }
@@ -877,6 +890,10 @@ static BOOL WasOpenedAtLogin(void) {
 - (void)discardRecording { [[self endRecordingInterface] cancelRecording]; }
 
 - (void)stopRecording:(nullable id)sender {
+    if (_faceCamRecorder != nil) {
+        [self stopFaceCamFullScreen];
+        return;
+    }
     VideoRecorder *recorder = [self endRecordingInterface];
     if (!recorder.isRecording) {
         return;  // Stopped during the countdown.
@@ -892,6 +909,143 @@ static BOOL WasOpenedAtLogin(void) {
             return;
         }
         [self openVideoEditorWithURL:url screenRect:rect].isUnsavedRecording = YES;
+    }];
+}
+
+#pragma mark - Full-Frame Face Cam Recorder (Creator)
+
+- (BOOL)preferencesIsFullFrameFaceCamRecording {
+    return _faceCamRecorder != nil || _faceCamCountdownTimer != nil;
+}
+
+- (void)preferencesToggleFullFrameFaceCam {
+    [self recordFaceCamFullScreen:nil];
+}
+
+- (void)recordFaceCamFullScreen:(nullable id)sender {
+    if (_faceCamRecorder != nil || _faceCamCountdownTimer != nil) {
+        [self stopFaceCamFullScreen];
+        return;
+    }
+    if (_recorder != nil) {
+        [CSNotice showMessage:@"Stop screen recording before starting Face Cam recording."];
+        return;
+    }
+    [_launcher close];
+    CSFaceCamRecordingOptions *options = [CSFaceCamRecordingOptions optionsFromPreferences];
+    __weak typeof(self) weakSelf = self;
+    void (^checkMicAndStart)(void) = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) { return; }
+        if (!options.microphone || self->_testMode) {
+            [self beginFaceCamRecordingWithOptions:options];
+            return;
+        }
+        [VideoRecorder requestMicrophoneAccessIfNeeded:^(BOOL granted) {
+            options.microphone = granted;
+            if (!granted) {
+                [CSNotice showMessage:@"Recording face cam without microphone. Allow it in System Settings."];
+            }
+            [self beginFaceCamRecordingWithOptions:options];
+        }];
+    };
+
+    if (_testMode) {
+        checkMicAndStart();
+        return;
+    }
+    [CSMediaDevices requestCameraAccessIfNeeded:^(BOOL granted) {
+        if (!granted) {
+            [CSNotice showMessage:@"Camera access denied. Allow Choxieshoot in System Settings."];
+            return;
+        }
+        checkMicAndStart();
+    }];
+}
+
+- (void)beginFaceCamRecordingWithOptions:(CSFaceCamRecordingOptions *)options {
+    if (_faceCamRecorder != nil || _faceCamCountdownTimer != nil) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    void (^startNow)(void) = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil || self->_faceCamRecorder != nil) { return; }
+        FaceCamRecorder *recorder = [[FaceCamRecorder alloc] initWithOptions:options];
+        recorder.onTick = ^(NSString *clock) { [weakSelf showClock:clock]; };
+        recorder.onInterrupted = ^{ [weakSelf stopFaceCamFullScreen]; };
+        recorder.onRequestStop = ^{ [weakSelf stopFaceCamFullScreen]; };
+        NSError *error = nil;
+        if (![recorder startRecordingWithError:&error]) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"Face cam recording could not start";
+            alert.informativeText = error.localizedDescription ?: @"macOS did not give a reason.";
+            [NSApp activateIgnoringOtherApps:YES];
+            [alert runModal];
+            return;
+        }
+        self->_faceCamRecorder = recorder;
+        [self updateStatusItem];
+        if (!options.showPreview) {
+            [CSNotice showMessage:@"Recording full-frame face cam in background"];
+        }
+    };
+
+    NSInteger countdown = _testMode ? 0 : [CSPrefs integerForKey:CSVideoCountdownKey];
+    if (countdown <= 0) {
+        startNow();
+        return;
+    }
+    __block NSInteger remaining = countdown;
+    [CSNotice showMessage:[NSString stringWithFormat:@"Face cam in %ld", (long)remaining]];
+    _faceCamCountdownTimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) {
+            [timer invalidate];
+            return;
+        }
+        remaining--;
+        if (remaining > 0) {
+            [CSNotice showMessage:[NSString stringWithFormat:@"Face cam in %ld", (long)remaining]];
+        } else {
+            [timer invalidate];
+            self->_faceCamCountdownTimer = nil;
+            [CSNotice dismiss];
+            startNow();
+        }
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:_faceCamCountdownTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopFaceCamFullScreen {
+    if (_faceCamCountdownTimer != nil) {
+        [_faceCamCountdownTimer invalidate];
+        _faceCamCountdownTimer = nil;
+        [CSNotice dismiss];
+        return;
+    }
+    FaceCamRecorder *recorder = _faceCamRecorder;
+    if (recorder == nil) {
+        return;
+    }
+    _faceCamRecorder = nil;
+    [self updateStatusItem];
+    if (!recorder.isRecording) {
+        return;
+    }
+    NSRect visible = [self mouseScreen].visibleFrame;
+    [recorder stopRecordingWithCompletion:^(NSURL *url, NSError *error) {
+        if (url == nil) {
+            if (error != nil) {
+                NSAlert *alert = [[NSAlert alloc] init];
+                alert.messageText = @"The face cam recording could not be finished";
+                alert.informativeText = error.localizedDescription ?: @"macOS did not give a reason.";
+                [NSApp activateIgnoringOtherApps:YES];
+                [alert runModal];
+            }
+            return;
+        }
+        [self openVideoEditorWithURL:url screenRect:visible].isUnsavedRecording = YES;
     }];
 }
 
@@ -978,7 +1132,7 @@ static BOOL WasOpenedAtLogin(void) {
             __strong typeof(weakSelf) self = weakSelf;
             if (self != nil) {
                 [self showPreferences:nil];
-                [self->_preferences showTab:3];
+                [self->_preferences showTab:4];
             }
         };
         _clipboardWindow.onOpenImageInEditor = ^(NSImage *image, NSString *title) {

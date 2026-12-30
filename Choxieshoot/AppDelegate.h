@@ -23,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)takeDelayedScreenshot:(nullable id)sender;
 - (void)captureText:(nullable id)sender;
 - (void)recordVideo:(nullable id)sender;
+- (void)recordFaceCamFullScreen:(nullable id)sender;
 - (void)openVideo:(nullable id)sender;
 - (void)openStudioLibrary:(nullable id)sender;
 - (void)toggleClipboardHistory:(nullable id)sender;

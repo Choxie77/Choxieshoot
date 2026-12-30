@@ -43,6 +43,10 @@ NSString *const CSFaceCamMirroredKey = @"CSFaceCamMirrored";
 NSString *const CSFaceCamZoomKey = @"CSFaceCamZoom";
 NSString *const CSFaceCamPositionKey = @"CSFaceCamPosition";
 
+NSString *const CSCreatorFaceCamMicKey = @"CSCreatorFaceCamMic";
+NSString *const CSCreatorFaceCamResolutionKey = @"CSCreatorFaceCamResolution";
+NSString *const CSCreatorFaceCamPreviewKey = @"CSCreatorFaceCamPreview";
+
 NSString *const CSOCRFormatModeKey = @"CSOCRFormatMode";
 NSString *const CSOCRAutoCopyKey = @"CSOCRAutoCopy";
 NSString *const CSOCRCloseAfterCopyKey = @"CSOCRCloseAfterCopy";
@@ -91,6 +95,9 @@ NSString *const CSOCRCloseAfterCopyKey = @"CSOCRCloseAfterCopy";
         CSFaceCamMirroredKey: @YES,
         CSFaceCamZoomKey: @1.0,
         CSFaceCamPositionKey: @"",
+        CSCreatorFaceCamMicKey: @YES,
+        CSCreatorFaceCamResolutionKey: @1,
+        CSCreatorFaceCamPreviewKey: @YES,
         CSOCRFormatModeKey: @0,
         CSOCRAutoCopyKey: @YES,
         CSOCRCloseAfterCopyKey: @NO

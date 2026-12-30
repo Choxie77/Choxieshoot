@@ -21,6 +21,7 @@
 #import "ColorInspectorView.h"
 #import "EditorWindow.h"
 #import "FaceCamBubbleWindow.h"
+#import "FaceCamRecorder.h"
 #import "LauncherWindow.h"
 #import "PreferencesWindow.h"
 #import "QuickTextOverlay.h"
@@ -1519,6 +1520,37 @@ static int RunFaceCamTest(void) {
     CHECK(options.faceCam == YES && [options.microphoneDeviceID isEqualToString:@"test-mic-uid-123"],
           "recording options read faceCam and microphoneDeviceID from prefs");
 
+    // Full-frame FaceCamRecorder options & lifecycle (test mode avoids touching real camera).
+    BOOL savedCreatorMic = [CSPrefs boolForKey:CSCreatorFaceCamMicKey];
+    NSInteger savedCreatorRes = [CSPrefs integerForKey:CSCreatorFaceCamResolutionKey];
+    BOOL savedCreatorPreview = [CSPrefs boolForKey:CSCreatorFaceCamPreviewKey];
+    [CSPrefs setBool:YES forKey:CSCreatorFaceCamMicKey];
+    [CSPrefs setInteger:CSFaceCamResolution720p forKey:CSCreatorFaceCamResolutionKey];
+    [CSPrefs setBool:NO forKey:CSCreatorFaceCamPreviewKey];
+    CSFaceCamRecordingOptions *fcOpts = [CSFaceCamRecordingOptions optionsFromPreferences];
+    CHECK(fcOpts.microphone == YES && fcOpts.resolution == CSFaceCamResolution720p && fcOpts.showPreview == NO,
+          "full-frame face cam options read Creator prefs");
+    FaceCamRecorder *fcRecorder = [[FaceCamRecorder alloc] initWithOptions:fcOpts];
+    NSError *fcErr = nil;
+    CHECK([fcRecorder startRecordingWithError:&fcErr] && fcErr == nil, "full-frame face cam starts cleanly in test mode");
+    CHECK(fcRecorder.isRecording && !fcRecorder.isPaused, "full-frame face cam state is recording");
+    [fcRecorder pauseRecording];
+    CHECK(fcRecorder.isPaused, "full-frame face cam pause updates state");
+    [fcRecorder resumeRecording];
+    CHECK(!fcRecorder.isPaused, "full-frame face cam resume updates state");
+    CHECK([fcRecorder.outputURL.lastPathComponent hasPrefix:@"Choxieshoot-FaceCam-"], "full-frame face cam temp filename prefix");
+    __block NSURL *fcStoppedURL = nil;
+    __block BOOL fcStoppedCalled = NO;
+    [fcRecorder stopRecordingWithCompletion:^(NSURL *url, NSError *error) {
+        fcStoppedURL = url;
+        fcStoppedCalled = YES;
+    }];
+    Spin(0.15);
+    CHECK(fcStoppedCalled && fcStoppedURL != nil && !fcRecorder.isRecording, "full-frame face cam stops and returns URL");
+    [CSPrefs setBool:savedCreatorMic forKey:CSCreatorFaceCamMicKey];
+    [CSPrefs setInteger:savedCreatorRes forKey:CSCreatorFaceCamResolutionKey];
+    [CSPrefs setBool:savedCreatorPreview forKey:CSCreatorFaceCamPreviewKey];
+
     [CSPrefs setString:savedPos forKey:CSFaceCamPositionKey];
     [CSPrefs setBool:savedCam forKey:CSRecordCameraKey];
     [CSPrefs setString:savedMic forKey:CSMicrophoneDeviceIDKey];
@@ -1851,7 +1883,7 @@ static int RunSettingsTest(void) {
     CHECK(![[CSShortcut shortcutWithKeyCode:kVK_ANSI_V modifiers:shiftKey] isValid], "shift alone is not enough");
 
     PreferencesWindow *window = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
-    for (NSInteger tab = 0; tab < 5; tab++) {
+    for (NSInteger tab = 0; tab < 6; tab++) {
         [window showTab:tab];
         NSMutableArray<NSView *> *views = [NSMutableArray array];
         for (NSView *view in window.contentView.subviews.lastObject.subviews) {
@@ -2307,9 +2339,9 @@ static int RunUIPolishTest(void) {
     }
     [recWin dismissAllOverlays];
 
-    // 5. PreferencesWindow builds all 5 grouped-card tabs cleanly with zero overlap.
+    // 5. PreferencesWindow builds all 6 grouped-card tabs cleanly with zero overlap.
     PreferencesWindow *prefs = [[PreferencesWindow alloc] initWithDelegate:(id)[[AppDelegate alloc] init]];
-    for (NSInteger tab = 0; tab < 5; tab++) {
+    for (NSInteger tab = 0; tab < 6; tab++) {
         [prefs showTab:tab];
         CHECK(prefs.contentView.subviews.count >= 2, "PreferencesWindow tab %ld populated", (long)tab);
     }

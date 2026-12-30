@@ -9,7 +9,7 @@
 #import "ShortcutRecorderView.h"
 #import <ServiceManagement/ServiceManagement.h>
 
-static const CGFloat kWidth = 492.0;
+static const CGFloat kWidth = 524.0;
 static const CGFloat kTop = 86.0;
 static const CGFloat kPad = 20.0;
 static const CGFloat kCardPad = 14.0;
@@ -61,7 +61,7 @@ static NSInteger gLastTab = 0;
 
     _tabs = [[CSSegments alloc] initWithFrame:NSMakeRect(kPad, 400.0 - 74.0, kWidth - kPad * 2.0, 32.0)];
     _tabs.autoresizingMask = NSViewMinYMargin;
-    _tabs.labels = @[@"General", @"Screenshots", @"Video", @"Library", @"Shortcuts"];
+    _tabs.labels = @[@"General", @"Screenshots", @"Video", @"Creator", @"Library", @"Shortcuts"];
     __weak typeof(self) weakSelf = self;
     _tabs.onSelect = ^(NSInteger index) { [weakSelf showTab:index]; };
     [self.contentView addSubview:_tabs];
@@ -357,9 +357,109 @@ static NSInteger gLastTab = 0;
     return wrap;
 }
 
+- (void)toggleFullFrameFaceCamClicked:(id)sender {
+    if ([_owner respondsToSelector:@selector(preferencesToggleFullFrameFaceCam)]) {
+        [_owner preferencesToggleFullFrameFaceCam];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gLastTab == 3) {
+                [self showTab:3];
+            }
+        });
+    }
+}
+
+- (NSArray<CSSettingRow *> *)creatorRows {
+    NSMutableArray<CSSettingRow *> *rows = [NSMutableArray array];
+    NSColor *coral = [CSTheme videoAccent];
+    BOOL isRecording = [_owner respondsToSelector:@selector(preferencesIsFullFrameFaceCamRecording)]
+        && [_owner preferencesIsFullFrameFaceCamRecording];
+
+    CSButton *recordBtn = [CSButton buttonWithTitle:(isRecording ? @"Stop" : @"Record")
+                                             symbol:(isRecording ? @"stop.fill" : @"record.circle")
+                                               kind:CSButtonKindPrimary
+                                             target:self
+                                             action:@selector(toggleFullFrameFaceCamClicked:)];
+    recordBtn.accentColor = coral;
+    recordBtn.onAccentColor = [CSTheme onVideoAccent];
+    recordBtn.frame = NSMakeRect(0, 0, MAX(104.0, [recordBtn fittingWidth]), 28.0);
+    [rows addObject:[self grouped:[self row:@"Full-frame face cam"
+                                     detail:@"Records camera in the background while you keep working"
+                                    control:recordBtn]
+                           header:@"Face Cam Recorder"]];
+
+    NSInteger savedRes = MIN(MAX([CSPrefs integerForKey:CSCreatorFaceCamResolutionKey], 0), 2);
+    [rows addObject:[self row:@"Resolution"
+                       detail:@"Higher resolution uses slightly more CPU and disk space"
+                      choices:@[@"720p (Lightest)", @"1080p (Balanced)", @"Best available"]
+                        width:kControlRailW
+                     selected:savedRes
+                     onSelect:^(NSInteger index) {
+                         [CSPrefs setInteger:index forKey:CSCreatorFaceCamResolutionKey];
+                     }]];
+
+    CSSettingRow *micRow = [self row:@"Record microphone"
+                              detail:@"Capture your voice directly into the face cam file"
+                              toggle:CSCreatorFaceCamMicKey
+                                then:nil];
+    ((CSToggle *)micRow.control).accentColor = coral;
+    [rows addObject:micRow];
+
+    CSSettingRow *previewRow = [self row:@"Show floating preview"
+                                  detail:@"Off hides the window for pure background recording"
+                                  toggle:CSCreatorFaceCamPreviewKey
+                                    then:nil];
+    ((CSToggle *)previewRow.control).accentColor = coral;
+    [rows addObject:previewRow];
+
+    NSArray<CSMediaDevice *> *cameras = [CSMediaDevices videoInputDevices];
+    NSMutableArray<NSString *> *camItems = [NSMutableArray arrayWithObject:@"Default Camera"];
+    NSString *savedCam = [CSPrefs stringForKey:CSCameraDeviceIDKey] ?: @"";
+    NSInteger camSelected = 0;
+    for (NSUInteger i = 0; i < cameras.count; i++) {
+        [camItems addObject:cameras[i].name];
+        if (savedCam.length > 0 && [cameras[i].uniqueID isEqualToString:savedCam]) {
+            camSelected = (NSInteger)i + 1;
+        }
+    }
+    [rows addObject:[self grouped:[self row:@"Camera" detail:nil choices:camItems width:kControlRailW selected:camSelected onSelect:^(NSInteger index) {
+        NSString *uid = (index > 0 && (NSUInteger)(index - 1) < cameras.count) ? cameras[(NSUInteger)(index - 1)].uniqueID : @"";
+        [CSPrefs setString:uid forKey:CSCameraDeviceIDKey];
+    }] header:@"Camera & Audio"]];
+
+    NSArray<CSMediaDevice *> *mics = [CSMediaDevices audioInputDevices];
+    NSMutableArray<NSString *> *micItems = [NSMutableArray arrayWithObject:@"System Default"];
+    NSString *savedMic = [CSPrefs stringForKey:CSMicrophoneDeviceIDKey] ?: @"";
+    NSInteger micSelected = 0;
+    for (NSUInteger i = 0; i < mics.count; i++) {
+        [micItems addObject:mics[i].name];
+        if (savedMic.length > 0 && [mics[i].uniqueID isEqualToString:savedMic]) {
+            micSelected = (NSInteger)i + 1;
+        }
+    }
+    [rows addObject:[self row:@"Input device" detail:nil choices:micItems width:kControlRailW selected:micSelected onSelect:^(NSInteger index) {
+        NSString *uid = (index > 0 && (NSUInteger)(index - 1) < mics.count) ? mics[(NSUInteger)(index - 1)].uniqueID : @"";
+        [CSPrefs setString:uid forKey:CSMicrophoneDeviceIDKey];
+    }]];
+
+    CSSettingRow *mirrorRow = [self row:@"Mirror preview" detail:@"Only flips the live preview, not the saved video" toggle:CSFaceCamMirroredKey then:nil];
+    ((CSToggle *)mirrorRow.control).accentColor = coral;
+    [rows addObject:mirrorRow];
+
+    NSArray<NSNumber *> *countdowns = @[@0, @3, @5];
+    NSUInteger countdown = [countdowns indexOfObject:@([CSPrefs integerForKey:CSVideoCountdownKey])];
+    [rows addObject:[self grouped:[self row:@"Countdown" detail:nil choices:@[@"None", @"3 seconds", @"5 seconds"] width:kControlRailW
+                                   selected:countdown == NSNotFound ? 0 : (NSInteger)countdown onSelect:^(NSInteger index) {
+        [CSPrefs setInteger:countdowns[(NSUInteger)index].integerValue forKey:CSVideoCountdownKey];
+    }] header:@"Output"]];
+    CSSettingRow *hevcRow = [self row:@"Smaller files (HEVC)" detail:@"Uses hardware encoding when available" toggle:CSVideoHEVCKey then:nil];
+    ((CSToggle *)hevcRow.control).accentColor = coral;
+    [rows addObject:hevcRow];
+    return rows;
+}
+
 - (void)cleanLibraryClicked:(id)sender {
     [[CSStudioServer sharedServer] cleanUnpinnedLibrarySessions];
-    [self showTab:3];
+    [self showTab:4];
 }
 
 - (void)clearClipboardClicked:(id)sender {
@@ -367,7 +467,7 @@ static NSInteger gLastTab = 0;
     if ([_owner respondsToSelector:@selector(preferencesClipboardSettingsChanged)]) {
         [_owner preferencesClipboardSettingsChanged];
     }
-    [self showTab:3];
+    [self showTab:4];
 }
 
 - (NSArray<CSSettingRow *> *)libraryRows {
@@ -408,7 +508,7 @@ static NSInteger gLastTab = 0;
                        onSelect:^(NSInteger index) {
                            [CSPrefs setInteger:libDays[(NSUInteger)index].integerValue forKey:CSLibraryRetentionDaysKey];
                            [[CSStudioServer sharedServer] cleanExpiredLibrarySessions];
-                           [weakSelf showTab:3];
+                           [weakSelf showTab:4];
                        }] header:@"Media Library"],
         [self row:@"Library storage" detail:@"Removes unsaved items now" control:libStorage],
 
@@ -423,7 +523,7 @@ static NSInteger gLastTab = 0;
          onSelect:^(NSInteger index) {
              [CSPrefs setInteger:clipMins[(NSUInteger)index].integerValue forKey:CSClipboardRetentionMinutesKey];
              clipChanged();
-             [weakSelf showTab:3];
+             [weakSelf showTab:4];
          }],
         [self row:@"Maximum items" detail:nil
           choices:@[@"15 items", @"25 items", @"50 items", @"100 items"]
@@ -432,7 +532,7 @@ static NSInteger gLastTab = 0;
          onSelect:^(NSInteger index) {
              [CSPrefs setInteger:clipMax[(NSUInteger)index].integerValue forKey:CSClipboardMaxItemsKey];
              clipChanged();
-             [weakSelf showTab:3];
+             [weakSelf showTab:4];
          }],
         [self row:@"Record" detail:nil
           choices:@[@"Text & images", @"Images only"]
@@ -484,14 +584,15 @@ static NSInteger gLastTab = 0;
 - (void)showTab:(NSInteger)index {
     gLastTab = index;
     _tabs.selectedIndex = index;
-    _tabs.accentColor = (index == 2) ? [CSTheme videoAccent] : [CSTheme accent];
+    _tabs.accentColor = (index == 2 || index == 3) ? [CSTheme videoAccent] : [CSTheme accent];
     [_toggleActions removeAllObjects];
     NSArray<CSSettingRow *> *rows;
     switch (index) {
         case 0: rows = [self generalRows]; break;
         case 1: rows = [self screenshotRows]; break;
         case 2: rows = [self videoRows]; break;
-        case 3: rows = [self libraryRows]; break;
+        case 3: rows = [self creatorRows]; break;
+        case 4: rows = [self libraryRows]; break;
         default: rows = [self shortcutRows]; break;
     }
 
@@ -519,7 +620,7 @@ static NSInteger gLastTab = 0;
             body += sectionGap;
         }
     }
-    CGFloat footer = index == 4 ? 52.0 : 20.0;
+    CGFloat footer = index == 5 ? 52.0 : 20.0;
     CGFloat height = kTop + body + footer;
 
     NSRect frame = self.frame;
@@ -583,7 +684,7 @@ static NSInteger gLastTab = 0;
         }
     }
     _shortcutMessage = nil;
-    if (index == 4) {
+    if (index == 5) {
         _shortcutMessage = [NSTextField wrappingLabelWithString:[self shortcutHelp]];
         _shortcutMessage.font = [NSFont systemFontOfSize:11.5];
         _shortcutMessage.textColor = [CSTheme mutedText];
