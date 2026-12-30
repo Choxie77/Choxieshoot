@@ -1055,13 +1055,11 @@ static BOOL WasOpenedAtLogin(void) {
     NSRect visible = [self mouseScreen].visibleFrame;
     [recorder stopRecordingWithCompletion:^(NSURL *url, NSError *error) {
         if (url == nil) {
-            if (error != nil) {
-                NSAlert *alert = [[NSAlert alloc] init];
-                alert.messageText = @"The face cam recording could not be finished";
-                alert.informativeText = error.localizedDescription ?: @"macOS did not give a reason.";
-                [NSApp activateIgnoringOtherApps:YES];
-                [alert runModal];
-            }
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"The face cam recording could not be finished";
+            alert.informativeText = error.localizedDescription ?: @"No video data was captured.";
+            [NSApp activateIgnoringOtherApps:YES];
+            [alert runModal];
             return;
         }
         [self openVideoEditorWithURL:url screenRect:visible].isUnsavedRecording = YES;

@@ -458,6 +458,7 @@
     FaceCamRecorderCompletionBlock _stopCompletion;
     BOOL _cancelled;
     BOOL _testMode;
+    FaceCamRecorder *_stopKeepAlive;
 }
 
 - (instancetype)initWithOptions:(CSFaceCamRecordingOptions *)options {
@@ -731,6 +732,7 @@
     }
 
     _stopCompletion = [completion copy];
+    _stopKeepAlive = self;
     AVCaptureMovieFileOutput *movieOutput = _movieOutput;
     AVCaptureSession *session = _session;
     dispatch_async(_queue, ^{
@@ -745,6 +747,7 @@
                 self->_stopCompletion = nil;
                 self->_session = nil;
                 self->_movieOutput = nil;
+                self->_stopKeepAlive = nil;
                 if (cb != nil) {
                     cb(nil, nil);
                 }
@@ -758,6 +761,7 @@
     self.isRecording = NO;
     self.isPaused = NO;
     _stopCompletion = nil;
+    _stopKeepAlive = nil;
     [self teardownUIAndObservers];
 
     NSURL *url = self.outputURL;
@@ -813,6 +817,7 @@ didFinishRecordingToOutputFileAtURL:(NSURL *)outputFileURL
     dispatch_async(dispatch_get_main_queue(), ^{
         FaceCamRecorderCompletionBlock cb = self->_stopCompletion;
         self->_stopCompletion = nil;
+        self->_stopKeepAlive = nil;
         if (cb != nil) {
             cb(finalURL, finalError);
         }
