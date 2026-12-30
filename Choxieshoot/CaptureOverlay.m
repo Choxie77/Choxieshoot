@@ -659,6 +659,13 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
             [weakSelf.faceCamWindow reloadFromPreferences];
             [weakSelf refreshViews];
         };
+        _videoSettingsPanel.onOpenCreatorSettings = ^{
+            dispatch_block_t action = weakSelf.onRequestCreatorSettings;
+            [weakSelf cancel];
+            if (action != nil) {
+                dispatch_async(dispatch_get_main_queue(), action);
+            }
+        };
         _videoSettingsPanel.onClose = ^{
             [weakSelf refreshViews];
         };

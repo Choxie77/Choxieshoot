@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CSVideoSettingsPanel : NSPanel
 
 @property (nonatomic, copy, nullable) dispatch_block_t onChanged;
+@property (nonatomic, copy, nullable) dispatch_block_t onOpenCreatorSettings;
 @property (nonatomic, copy, nullable) dispatch_block_t onClose;
 
 - (void)reloadDevicesAndState;

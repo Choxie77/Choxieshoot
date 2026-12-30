@@ -84,7 +84,7 @@ static const CGFloat kRowHeight = 32.0;
     CGFloat headerH = 40.0;
     CGFloat faceCamRows = 7 * kRowHeight;
     CGFloat audioRows = (canRecordSystem ? 4 : 3) * kRowHeight;
-    CGFloat recRows = 2 * kRowHeight;
+    CGFloat recRows = 3 * kRowHeight;
     CGFloat sectionHeaders = 3 * 22.0;
     CGFloat dividers = 2 * 13.0;
     CGFloat bottomPad = 12.0;
@@ -268,6 +268,19 @@ static const CGFloat kRowHeight = 32.0;
     _cursorToggle = [CSToggle toggleWithTarget:self action:@selector(toggleChanged:)];
     _cursorToggle.accentColor = coral;
     addRow(@"Show pointer", _cursorToggle);
+
+    CSButton *creatorBtn = [CSButton buttonWithTitle:@"Creator…" symbol:@"slider.horizontal.3" kind:CSButtonKindPlain target:self action:@selector(openCreatorClicked:)];
+    creatorBtn.accentColor = coral;
+    creatorBtn.symbolSize = 11.0;
+    creatorBtn.frame = NSMakeRect(0, 0, MAX(96.0, [creatorBtn fittingWidth]), 24.0);
+    addRow(@"Advanced", creatorBtn);
+}
+
+- (void)openCreatorClicked:(id)sender {
+    [self hidePanel];
+    if (self.onOpenCreatorSettings != nil) {
+        self.onOpenCreatorSettings();
+    }
 }
 
 - (void)toggleChanged:(CSToggle *)sender {

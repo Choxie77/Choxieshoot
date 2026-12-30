@@ -51,7 +51,7 @@ static OSStatus HandleHotKey(EventHandlerCallRef next, EventRef event, void *con
     RecordingControlWindow *_recordingBar;
     FaceCamBubbleWindow *_faceCamWindow;
     NSTimer *_delayTimer;
-    NSTimer *_faceCamCountdownTimer;
+    CSFaceCamCountdownOverlay *_faceCamCountdown;
     BOOL _testMode;
     BOOL _dockFallbackActive;
     id _statusWindowObserver;
@@ -229,8 +229,8 @@ static BOOL WasOpenedAtLogin(void) {
         [[NSNotificationCenter defaultCenter] removeObserver:_screenObserver];
         _screenObserver = nil;
     }
-    [_faceCamCountdownTimer invalidate];
-    _faceCamCountdownTimer = nil;
+    [_faceCamCountdown dismiss];
+    _faceCamCountdown = nil;
     [_recorder cancelRecording];
     [_faceCamRecorder cancelRecording];
     _faceCamRecorder = nil;
@@ -300,13 +300,11 @@ static BOOL WasOpenedAtLogin(void) {
     [menu addItem:[self item:@"Copy Text from Screen" action:@selector(captureText:) hotKey:CSHotKeyActionText symbol:@"text.viewfinder"]];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self item:@"Record Video" action:@selector(recordVideo:) hotKey:CSHotKeyActionVideo symbol:@"record.circle"]];
-    NSMenuItem *faceCamItem = [self item:(_faceCamRecorder != nil ? @"Stop Face Cam Recording" : @"Record Face Cam (Background)")
-                                  action:@selector(recordFaceCamFullScreen:) key:@""];
-    faceCamItem.image = [CSTheme symbol:(_faceCamRecorder != nil ? @"stop.circle.fill" : @"web.camera") size:13.0 weight:NSFontWeightRegular];
-    [menu addItem:faceCamItem];
-    NSMenuItem *creatorItem = [self item:@"Creator Settings…" action:@selector(openCreatorSettings:) key:@""];
-    creatorItem.image = [CSTheme symbol:@"slider.horizontal.3" size:13.0 weight:NSFontWeightRegular];
-    [menu addItem:creatorItem];
+    if (_faceCamRecorder != nil) {
+        NSMenuItem *stopCam = [self item:@"Stop Face Cam Recording" action:@selector(recordFaceCamFullScreen:) key:@""];
+        stopCam.image = [CSTheme symbol:@"stop.circle.fill" size:13.0 weight:NSFontWeightRegular];
+        [menu addItem:stopCam];
+    }
     NSMenuItem *open = [self item:@"Edit a Video…" action:@selector(openVideo:) key:@""];
     open.image = [CSTheme symbol:@"film" size:13.0 weight:NSFontWeightRegular];
     [menu addItem:open];
@@ -380,7 +378,7 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)updateStatusItem {
-    BOOL recordingAny = (_recorder != nil || _faceCamRecorder != nil);
+    BOOL recordingAny = (_recorder != nil || _faceCamRecorder != nil || _faceCamCountdown != nil);
     if (![CSPrefs boolForKey:CSShowMenuBarIconKey] && !recordingAny) {
         if (_statusWindowObserver != nil) {
             [[NSNotificationCenter defaultCenter] removeObserver:_statusWindowObserver];
@@ -528,6 +526,9 @@ static BOOL WasOpenedAtLogin(void) {
     overlay.lastArea = [self lastArea];
     overlay.onRequestFullFrameFaceCam = ^{
         [weakSelf recordFaceCamFullScreen:nil];
+    };
+    overlay.onRequestCreatorSettings = ^{
+        [weakSelf openCreatorSettings:nil];
     };
     self.overlay = overlay;
     [CSNotice dismiss];
@@ -921,7 +922,7 @@ static BOOL WasOpenedAtLogin(void) {
 #pragma mark - Full-Frame Face Cam Recorder (Creator)
 
 - (BOOL)preferencesIsFullFrameFaceCamRecording {
-    return _faceCamRecorder != nil || _faceCamCountdownTimer != nil;
+    return _faceCamRecorder != nil || _faceCamCountdown != nil;
 }
 
 - (void)preferencesToggleFullFrameFaceCam {
@@ -934,7 +935,7 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)recordFaceCamFullScreen:(nullable id)sender {
-    if (_faceCamRecorder != nil || _faceCamCountdownTimer != nil) {
+    if (_faceCamRecorder != nil || _faceCamCountdown != nil) {
         [self stopFaceCamFullScreen];
         return;
     }
@@ -975,7 +976,7 @@ static BOOL WasOpenedAtLogin(void) {
 }
 
 - (void)beginFaceCamRecordingWithOptions:(CSFaceCamRecordingOptions *)options {
-    if (_faceCamRecorder != nil || _faceCamCountdownTimer != nil) {
+    if (_faceCamRecorder != nil || _faceCamCountdown != nil) {
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -986,6 +987,7 @@ static BOOL WasOpenedAtLogin(void) {
         recorder.onTick = ^(NSString *clock) { [weakSelf showClock:clock]; };
         recorder.onInterrupted = ^{ [weakSelf stopFaceCamFullScreen]; };
         recorder.onRequestStop = ^{ [weakSelf stopFaceCamFullScreen]; };
+        recorder.onRequestCancel = ^{ [weakSelf discardFaceCamFullScreen]; };
         NSError *error = nil;
         if (![recorder startRecordingWithError:&error]) {
             NSAlert *alert = [[NSAlert alloc] init];
@@ -1007,32 +1009,38 @@ static BOOL WasOpenedAtLogin(void) {
         startNow();
         return;
     }
-    __block NSInteger remaining = countdown;
-    [CSNotice showMessage:[NSString stringWithFormat:@"Face cam in %ld", (long)remaining]];
-    _faceCamCountdownTimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+    CSFaceCamCountdownOverlay *cd = [[CSFaceCamCountdownOverlay alloc] initWithScreen:[self mouseScreen]];
+    _faceCamCountdown = cd;
+    [self updateStatusItem];
+    [cd startFrom:countdown onTick:^(NSInteger remaining) {
+        [weakSelf showClock:[NSString stringWithFormat:@"in %ld", (long)remaining]];
+    } completion:^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (self == nil) {
-            [timer invalidate];
-            return;
-        }
-        remaining--;
-        if (remaining > 0) {
-            [CSNotice showMessage:[NSString stringWithFormat:@"Face cam in %ld", (long)remaining]];
-        } else {
-            [timer invalidate];
-            self->_faceCamCountdownTimer = nil;
-            [CSNotice dismiss];
-            startNow();
-        }
+        if (self == nil) { return; }
+        self->_faceCamCountdown = nil;
+        startNow();
+    } onCancel:^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) { return; }
+        self->_faceCamCountdown = nil;
+        [self updateStatusItem];
     }];
-    [[NSRunLoop mainRunLoop] addTimer:_faceCamCountdownTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)discardFaceCamFullScreen {
+    [_faceCamCountdown dismiss];
+    _faceCamCountdown = nil;
+    FaceCamRecorder *recorder = _faceCamRecorder;
+    _faceCamRecorder = nil;
+    [recorder cancelRecording];
+    [self updateStatusItem];
 }
 
 - (void)stopFaceCamFullScreen {
-    if (_faceCamCountdownTimer != nil) {
-        [_faceCamCountdownTimer invalidate];
-        _faceCamCountdownTimer = nil;
-        [CSNotice dismiss];
+    if (_faceCamCountdown != nil) {
+        [_faceCamCountdown dismiss];
+        _faceCamCountdown = nil;
+        [self updateStatusItem];
         return;
     }
     FaceCamRecorder *recorder = _faceCamRecorder;

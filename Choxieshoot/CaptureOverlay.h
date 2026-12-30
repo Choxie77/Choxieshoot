@@ -35,6 +35,8 @@ typedef NS_ENUM(NSInteger, CSCaptureMode) {
 @property (nonatomic) NSRect lastArea;
 /// Optional action triggered from the Video bar's full-frame background face cam button.
 @property (nonatomic, copy, nullable) dispatch_block_t onRequestFullFrameFaceCam;
+/// Optional action triggered from the Video Devices popover's Creator button.
+@property (nonatomic, copy, nullable) dispatch_block_t onRequestCreatorSettings;
 
 - (void)show;
 - (void)cancel;

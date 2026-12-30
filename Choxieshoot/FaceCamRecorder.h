@@ -19,6 +19,17 @@ typedef void (^FaceCamRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSEr
 @property (nonatomic) BOOL showPreview;
 @property (nonatomic) BOOL mirroredPreview;
 + (instancetype)optionsFromPreferences;
++ (NSString *)badgeTextForResolution:(CSFaceCamResolution)resolution;
+@end
+
+/// Centered dark frosted countdown overlay (3, 2, 1) with pulsing coral ring.
+@interface CSFaceCamCountdownOverlay : NSPanel
+- (instancetype)initWithScreen:(nullable NSScreen *)screen;
+- (void)startFrom:(NSInteger)seconds
+           onTick:(void (^ _Nullable)(NSInteger remaining))onTick
+       completion:(dispatch_block_t)completion
+         onCancel:(dispatch_block_t)onCancel;
+- (void)dismiss;
 @end
 
 /// Ultra-lightweight standalone full-frame camera recorder backed directly by AVCaptureSession +
@@ -37,8 +48,10 @@ typedef void (^FaceCamRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSEr
 @property (atomic, copy, nullable) void (^onInterrupted)(void);
 /// Called on the main queue roughly once a second with formatted elapsed time (e.g. "0:12").
 @property (nonatomic, copy, nullable) void (^onTick)(NSString *clock);
-/// Called on the main queue when the user clicks Stop on the compact floating preview.
+/// Called on the main queue when the user clicks Stop on the floating preview HUD.
 @property (nonatomic, copy, nullable) void (^onRequestStop)(void);
+/// Called on the main queue when the user confirms Discard on the floating preview HUD.
+@property (nonatomic, copy, nullable) void (^onRequestCancel)(void);
 
 - (BOOL)startRecordingWithError:(NSError * _Nullable * _Nullable)error;
 - (void)pauseRecording;
