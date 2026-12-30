@@ -300,10 +300,13 @@ static BOOL WasOpenedAtLogin(void) {
     [menu addItem:[self item:@"Copy Text from Screen" action:@selector(captureText:) hotKey:CSHotKeyActionText symbol:@"text.viewfinder"]];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self item:@"Record Video" action:@selector(recordVideo:) hotKey:CSHotKeyActionVideo symbol:@"record.circle"]];
-    NSMenuItem *faceCamItem = [self item:(_faceCamRecorder != nil ? @"Stop Face Cam Recording" : @"Record Full-Frame Face Cam")
+    NSMenuItem *faceCamItem = [self item:(_faceCamRecorder != nil ? @"Stop Face Cam Recording" : @"Record Face Cam (Background)")
                                   action:@selector(recordFaceCamFullScreen:) key:@""];
     faceCamItem.image = [CSTheme symbol:(_faceCamRecorder != nil ? @"stop.circle.fill" : @"web.camera") size:13.0 weight:NSFontWeightRegular];
     [menu addItem:faceCamItem];
+    NSMenuItem *creatorItem = [self item:@"Creator Settings…" action:@selector(openCreatorSettings:) key:@""];
+    creatorItem.image = [CSTheme symbol:@"slider.horizontal.3" size:13.0 weight:NSFontWeightRegular];
+    [menu addItem:creatorItem];
     NSMenuItem *open = [self item:@"Edit a Video…" action:@selector(openVideo:) key:@""];
     open.image = [CSTheme symbol:@"film" size:13.0 weight:NSFontWeightRegular];
     [menu addItem:open];
@@ -920,6 +923,11 @@ static BOOL WasOpenedAtLogin(void) {
 
 - (void)preferencesToggleFullFrameFaceCam {
     [self recordFaceCamFullScreen:nil];
+}
+
+- (void)openCreatorSettings:(nullable id)sender {
+    [self showPreferences:nil];
+    [_preferences showTab:3];
 }
 
 - (void)recordFaceCamFullScreen:(nullable id)sender {
