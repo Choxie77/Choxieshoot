@@ -8,6 +8,14 @@ typedef NS_ENUM(NSInteger, CSFaceCamResolution) {
     CSFaceCamResolutionBest = 2
 };
 
+typedef NS_ENUM(NSInteger, CSFaceCamState) {
+    CSFaceCamStateIdle = 0,
+    CSFaceCamStatePreview = 1,
+    CSFaceCamStateCountdown = 2,
+    CSFaceCamStateRecording = 3,
+    CSFaceCamStatePaused = 4
+};
+
 typedef void (^FaceCamRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSError * _Nullable error);
 
 @interface CSFaceCamRecordingOptions : NSObject
@@ -22,42 +30,40 @@ typedef void (^FaceCamRecorderCompletionBlock)(NSURL * _Nullable outputURL, NSEr
 + (NSString *)badgeTextForResolution:(CSFaceCamResolution)resolution;
 @end
 
-/// Centered dark frosted countdown overlay (3, 2, 1) with pulsing coral ring.
-@interface CSFaceCamCountdownOverlay : NSPanel
-- (instancetype)initWithScreen:(nullable NSScreen *)screen;
-- (void)startFrom:(NSInteger)seconds
-           onTick:(void (^ _Nullable)(NSInteger remaining))onTick
-       completion:(dispatch_block_t)completion
-         onCancel:(dispatch_block_t)onCancel;
-- (void)dismiss;
-@end
-
-/// Ultra-lightweight standalone full-frame camera recorder backed directly by AVCaptureSession +
-/// AVCaptureMovieFileOutput. Records the camera sensor at full frame without capturing the screen,
-/// so the user can keep working in any app or Space in the background.
+/// Lightweight standalone full-frame camera studio backed directly by AVCaptureSession +
+/// AVCaptureMovieFileOutput. Opens a live "get ready" preview first so the user can check framing
+/// and mic before starting (with countdown right over the preview), then lets them pause, resize
+/// between Studio and Corner size, stop, or discard while using the computer in the background.
 @interface FaceCamRecorder : NSObject
 
 - (instancetype)initWithOptions:(CSFaceCamRecordingOptions *)options;
 
 @property (nonatomic, strong, readonly) CSFaceCamRecordingOptions *options;
+@property (atomic, readonly) CSFaceCamState state;
 @property (atomic, readonly) BOOL isRecording;
 @property (atomic, readonly) BOOL isPaused;
 @property (nonatomic, readonly, nullable) NSURL *outputURL;
 
 /// Called on the main queue if macOS interrupts the capture session while recording.
 @property (atomic, copy, nullable) void (^onInterrupted)(void);
-/// Called on the main queue roughly once a second with formatted elapsed time (e.g. "0:12").
+/// Called on the main queue with formatted elapsed time or countdown ("in 3", "0:12").
 @property (nonatomic, copy, nullable) void (^onTick)(NSString *clock);
-/// Called on the main queue when the user clicks Stop on the floating preview HUD.
+/// Called on the main queue when recording state changes (for menu bar updates).
+@property (nonatomic, copy, nullable) void (^onStateChanged)(CSFaceCamState state);
+/// Called on the main queue when the user clicks Stop on the studio HUD.
 @property (nonatomic, copy, nullable) void (^onRequestStop)(void);
-/// Called on the main queue when the user confirms Discard on the floating preview HUD.
+/// Called on the main queue when the user cancels preview/countdown or confirms Discard.
 @property (nonatomic, copy, nullable) void (^onRequestCancel)(void);
 
+/// Opens the large live "get ready" preview window with Start Recording and Cancel controls.
+- (BOOL)openPreviewWithError:(NSError * _Nullable * _Nullable)error;
+/// Starts recording immediately (or runs the countdown when `countdownSeconds > 0`).
 - (BOOL)startRecordingWithError:(NSError * _Nullable * _Nullable)error;
+- (void)startWithCountdown:(NSInteger)seconds;
 - (void)pauseRecording;
 - (void)resumeRecording;
 - (void)stopRecordingWithCompletion:(FaceCamRecorderCompletionBlock)completion;
-/// Stops recording immediately and deletes the temporary file.
+/// Stops recording immediately, closes the preview, and deletes the temporary file.
 - (void)cancelRecording;
 
 @end
