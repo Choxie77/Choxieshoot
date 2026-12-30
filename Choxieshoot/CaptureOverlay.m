@@ -45,6 +45,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 @property (nonatomic, strong, readwrite, nullable) FaceCamBubbleWindow *faceCamWindow;
 - (void)refreshViews;
 - (void)finishFullScreen;
+- (void)requestFullFrameFaceCam;
 - (void)hideVideoSettings;
 - (BOOL)isVideoSettingsVisible;
 - (void)syncFaceCamPreview;
@@ -76,7 +77,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 @implementation CSOverlayBar {
     CSSegments *_modes;
     NSView *_divider;
-    CSButton *_cam, *_mic, *_sound, *_devices, *_full, *_close;
+    CSButton *_cam, *_faceCamFull, *_mic, *_sound, *_devices, *_full, *_close;
 }
 
 - (instancetype)initWithOverlay:(CaptureOverlay *)overlay {
@@ -106,6 +107,8 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
 
         _cam = [self button:nil symbol:@"video.slash" action:@selector(toggleCam:) title:@"Face cam" shortcut:@"C"
                 explanation:@"Shows a circular camera bubble over your recording."];
+        _faceCamFull = [self button:nil symbol:@"web.camera" action:@selector(startFullFrameFaceCam:) title:@"Full-frame face cam" shortcut:@"B"
+                        explanation:@"Records your camera full-frame in the background so you can keep working."];
         _mic = [self button:nil symbol:@"mic.fill" action:@selector(toggleMic:) title:@"Microphone" shortcut:@"M"
                 explanation:@"Records your voice along with the screen."];
         _sound = [self button:nil symbol:@"speaker.wave.2.fill" action:@selector(toggleSound:) title:@"Mac sound" shortcut:@"A"
@@ -142,18 +145,20 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         self.layer.backgroundColor = [CSTheme hudSurface].CGColor;
         self.layer.borderColor = [CSTheme hudBorder].CGColor;
         self->_divider.layer.backgroundColor = [CSTheme hudBorder].CGColor;
-        for (CSButton *btn in @[self->_cam, self->_mic, self->_sound, self->_devices, self->_full, self->_close]) {
+        for (CSButton *btn in @[self->_cam, self->_faceCamFull, self->_mic, self->_sound, self->_devices, self->_full, self->_close]) {
             btn.accentColor = video ? [CSTheme videoAccent] : [CSTheme accent];
         }
     }];
     BOOL canRecordSound = NO;
     if (@available(macOS 13.0, *)) { canRecordSound = YES; }
     _cam.hidden = !video;
+    _faceCamFull.hidden = !video;
     _mic.hidden = !video;
     _sound.hidden = !video || !canRecordSound;
     _devices.hidden = !video;
     _cam.active = [CSPrefs boolForKey:CSRecordCameraKey];
     _cam.symbolName = _cam.active ? @"video.fill" : @"video.slash";
+    _faceCamFull.active = NO;
     _mic.active = [CSPrefs boolForKey:CSRecordMicrophoneKey];
     _mic.symbolName = _mic.active ? @"mic.fill" : @"mic.slash";
     _sound.active = [CSPrefs boolForKey:CSRecordSystemAudioKey];
@@ -165,7 +170,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
     x = NSMaxX(_modes.frame) + 10.0;
     _divider.frame = NSMakeRect(x, 14.0, 1.0, 20.0);
     x += 11.0;
-    for (CSButton *button in @[_cam, _mic, _sound, _devices, _full, _close]) {
+    for (CSButton *button in @[_cam, _faceCamFull, _mic, _sound, _devices, _full, _close]) {
         if (button.hidden) {
             continue;
         }
@@ -199,6 +204,7 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         [self.overlay.videoSettingsPanel reloadDevicesAndState];
     }
 }
+- (void)startFullFrameFaceCam:(id)sender { [self.overlay requestFullFrameFaceCam]; }
 - (void)openDevices:(id)sender { [self.overlay toggleVideoSettings]; }
 - (void)fullScreen:(id)sender { [self.overlay finishFullScreen]; }
 - (void)close:(id)sender { [self.overlay cancel]; }
@@ -789,6 +795,8 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         if ([self isVideoSettingsVisible]) {
             [_videoSettingsPanel reloadDevicesAndState];
         }
+    } else if ([key isEqualToString:@"b"] && self.mode == CSCaptureModeVideo) {
+        [self requestFullFrameFaceCam];
     } else if ([key isEqualToString:@","] && self.mode == CSCaptureModeVideo) {
         [self toggleVideoSettings];
     } else if (([key isEqualToString:@"m"] || [key isEqualToString:@"a"]) && self.mode == CSCaptureModeVideo) {
@@ -800,6 +808,14 @@ NSImage * _Nullable CSCaptureArea(NSRect screenRect) {
         }
     }
     return YES;  // Nothing typed here should reach the app underneath.
+}
+
+- (void)requestFullFrameFaceCam {
+    dispatch_block_t action = self.onRequestFullFrameFaceCam;
+    [self cancel];
+    if (action != nil) {
+        dispatch_async(dispatch_get_main_queue(), action);
+    }
 }
 
 - (void)finishFullScreen {

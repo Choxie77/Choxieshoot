@@ -526,6 +526,9 @@ static BOOL WasOpenedAtLogin(void) {
         });
     }];
     overlay.lastArea = [self lastArea];
+    overlay.onRequestFullFrameFaceCam = ^{
+        [weakSelf recordFaceCamFullScreen:nil];
+    };
     self.overlay = overlay;
     [CSNotice dismiss];
     [_launcher close];

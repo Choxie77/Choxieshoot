@@ -18,7 +18,6 @@ static const CGFloat kPad = 20.0;
 @property (nonatomic, strong, nullable) NSColor *tileBorder;
 @property (nonatomic) BOOL isHero;
 @property (nonatomic) BOOL isStudioBar;
-@property (nonatomic, strong, nullable) NSColor *studioAccent;
 @property (nonatomic) BOOL hovered;
 @end
 
@@ -73,7 +72,7 @@ static const CGFloat kPad = 20.0;
             }
             stroke = [[NSColor whiteColor] colorWithAlphaComponent:dark ? 0.18 : 0.24];
         } else if (self.isStudioBar) {
-            NSColor *acc = self.studioAccent ?: [CSTheme accent];
+            NSColor *acc = [CSTheme accent];
             CGFloat alpha = self.isHighlighted ? (dark ? 0.28 : 0.20) : (self.hovered ? (dark ? 0.22 : 0.15) : (dark ? 0.14 : 0.10));
             baseFill = [acc colorWithAlphaComponent:alpha];
             stroke = [acc colorWithAlphaComponent:self.hovered ? 0.85 : 0.55];
@@ -256,7 +255,7 @@ static const CGFloat kPad = 20.0;
 - (void)build {
     BOOL granted = (_granted == 1);
     CGFloat permissionHeight = granted ? 0.0 : 124.0;
-    CGFloat height = 472.0 + permissionHeight;
+    CGFloat height = 412.0 + permissionHeight;
     NSRect frame = self.frame;
     CGFloat top = NSMaxY(frame);
     [self setFrame:NSMakeRect(NSMinX(frame), top - height, kWidth, height) display:NO];
@@ -358,31 +357,6 @@ static const CGFloat kPad = 20.0;
         }
         y -= (row == 0 ? tileGap : 14.0);
     }
-
-    // Creator row: one-click background Face Cam recorder + Creator settings
-    CGFloat creatorH = 50.0;
-    y -= creatorH;
-    CSLauncherDeckTile *faceCamTile = [[CSLauncherDeckTile alloc] initWithFrame:NSMakeRect(kPad, y, halfW, creatorH)];
-    faceCamTile.isStudioBar = YES;
-    faceCamTile.studioAccent = [CSTheme videoAccent];
-    faceCamTile.title = @"Face Cam";
-    faceCamTile.subtitle = @"Full-frame in background";
-    faceCamTile.symbolName = @"web.camera";
-    faceCamTile.target = _target;
-    faceCamTile.action = @selector(recordFaceCamFullScreen:);
-    [content addSubview:faceCamTile];
-
-    CSLauncherDeckTile *creatorTile = [[CSLauncherDeckTile alloc] initWithFrame:NSMakeRect(kPad + halfW + tileGap, y, halfW, creatorH)];
-    creatorTile.title = @"Creator";
-    creatorTile.subtitle = @"Camera, mic & preview";
-    creatorTile.symbolName = @"slider.horizontal.3";
-    creatorTile.tileFill = [CSTheme controlSurface];
-    creatorTile.tileBorder = [CSTheme border];
-    creatorTile.target = _target;
-    creatorTile.action = @selector(openCreatorSettings:);
-    [content addSubview:creatorTile];
-
-    y -= tileGap;
 
     // Bottom row: Studio Library + Clipboard History side-by-side
     CGFloat studioH = 50.0;

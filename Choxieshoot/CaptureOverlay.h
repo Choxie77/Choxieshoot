@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, CSCaptureMode) {
 @property (nonatomic) CSCaptureMode mode;
 /// The area used by the "last area" shortcut (R). NSZeroRect if there is none.
 @property (nonatomic) NSRect lastArea;
+/// Optional action triggered from the Video bar's full-frame background face cam button.
+@property (nonatomic, copy, nullable) dispatch_block_t onRequestFullFrameFaceCam;
 
 - (void)show;
 - (void)cancel;
